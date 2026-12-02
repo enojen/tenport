@@ -4,6 +4,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Display;
 use std::slice;
 
 use sqlx::SqliteConnection;
@@ -14,6 +15,15 @@ use crate::db::Db;
 use crate::{accounts, agents, projects, runs, tasks};
 
 pub use model::{Actor, Entry, Event, EventId};
+
+const APPEND_ATTEMPTS: u32 = 5;
+const UNIQUE_POSITION: &str = "events.position";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Positioned<T> {
+    pub position: i64,
+    pub value: T,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Appended {
@@ -46,9 +56,15 @@ pub enum EventsError {
     Time(#[from] time::error::Format),
     #[error("cannot record the event: {0}")]
     Database(#[from] sqlx::Error),
+    #[error("cannot read the stored event {id}: {reason}")]
+    Unreadable { id: String, reason: String },
 }
 
 impl EventsError {
+    pub fn takes_a_taken_position(&self) -> bool {
+        self.violates_unique(UNIQUE_POSITION)
+    }
+
     pub fn violates_unique(&self, column: &str) -> bool {
         match self {
             Self::Database(sqlx::Error::Database(error)) => {
@@ -80,6 +96,18 @@ pub async fn append_all(
 }
 
 pub async fn append_entries(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>, EventsError> {
+    let mut attempt = 1;
+    loop {
+        match append_once(db, entries).await {
+            Err(error) if error.takes_a_taken_position() && attempt < APPEND_ATTEMPTS => {
+                attempt += 1;
+            }
+            appended => return appended,
+        }
+    }
+}
+
+async fn append_once(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>, EventsError> {
     let mut tx = db.begin().await?;
     let mut appended = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -87,6 +115,39 @@ pub async fn append_entries(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>,
     }
     tx.commit().await?;
     Ok(appended)
+}
+
+pub async fn list_of_subject(
+    db: &Db,
+    subject: &str,
+    after: Option<i64>,
+    limit: i64,
+) -> Result<Vec<Positioned<Entry>>, EventsError> {
+    let rows = store::list_events_of_subject(db, subject, after.unwrap_or(0), limit).await?;
+    rows.iter().map(positioned_entry).collect()
+}
+
+fn positioned_entry(row: &store::PositionedRow) -> Result<Positioned<Entry>, EventsError> {
+    Ok(Positioned {
+        position: row.position,
+        value: entry(row)?,
+    })
+}
+
+fn entry(row: &store::PositionedRow) -> Result<Entry, EventsError> {
+    Ok(Entry {
+        id: EventId::parse(&row.id).map_err(unreadable(&row.id))?,
+        at: OffsetDateTime::parse(&row.at, &Rfc3339).map_err(unreadable(&row.id))?,
+        actor: Actor::parse(&row.actor).map_err(unreadable(&row.id))?,
+        event: serde_json::from_str(&row.body).map_err(unreadable(&row.id))?,
+    })
+}
+
+fn unreadable<E: Display>(id: &str) -> impl FnOnce(E) -> EventsError + '_ {
+    move |error| EventsError::Unreadable {
+        id: id.to_owned(),
+        reason: error.to_string(),
+    }
 }
 
 fn new_entry(actor: Actor, event: Event, at: OffsetDateTime) -> Entry {

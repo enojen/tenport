@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into events (id, type, subject, actor, at, body, position)\n         select ?, ?, ?, ?, ?, ?, coalesce(max(position), 0) + 1 from events where subject = ?\n         on conflict (id) do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "73545a2f31b1e0157f6fcbe031e9fa05e9570288b0170b9379bfd9798669d1cb"
+}
