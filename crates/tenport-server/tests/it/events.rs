@@ -1,6 +1,7 @@
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
+use tenport_server::events::Event;
 
 use crate::server::TestServer;
 
@@ -114,4 +115,137 @@ async fn an_unknown_type_is_a_bad_request() {
     event["type"] = json!("task.renamed");
     let response = post_events(&server, &token, json!([event])).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 14] = [
+    "session.started",
+    "session.stopped",
+    "intent.written",
+    "decision.made",
+    "note.added",
+    "check.finished",
+    "proof.recorded",
+    "review.finished",
+    "try.written",
+    "gate.passed",
+    "try.finished",
+    "pr.opened",
+    "card.opened",
+    "card.answered",
+];
+
+const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+fn task_event_with_fields(id: &str, kind: &str, project: &str) -> Value {
+    json!({
+        "id": id,
+        "at": "2026-12-02T10:00:00Z",
+        "type": kind,
+        "project": project,
+        "task": "TEN-1",
+        "sha": SHA,
+        "text": "any shape",
+        "items": [1, 2],
+        "card": { "question": "Which one?", "options": ["a", "b"] }
+    })
+}
+
+fn event_id(n: usize) -> String {
+    format!("019a8f2e-7c4b-7d21-9a3e-{n:012}")
+}
+
+async fn stored_body(server: &TestServer, id: &str) -> String {
+    sqlx::query_scalar("select body from events where id = ?")
+        .bind(id)
+        .fetch_one(&server.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn each_task_event_with_fields_is_stored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let events: Vec<Value> = TASK_EVENT_TYPES_WITH_FIELDS
+        .iter()
+        .enumerate()
+        .map(|(n, kind)| task_event_with_fields(&event_id(n), kind, &project))
+        .collect();
+    let response = post_events(&server, &token, Value::Array(events)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({ "stored": TASK_EVENT_TYPES_WITH_FIELDS.len(), "skipped": 0 })
+    );
+}
+
+#[tokio::test]
+async fn the_fields_of_an_event_are_stored_and_read_back_as_sent() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let event = task_event_with_fields(FIRST_ID, "card.opened", &project);
+    let response = post_events(&server, &token, json!([event])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = stored_body(&server, FIRST_ID).await;
+    let expected = json!({
+        "type": "card.opened",
+        "project": project,
+        "task": "TEN-1",
+        "sha": SHA,
+        "text": "any shape",
+        "items": [1, 2],
+        "card": { "question": "Which one?", "options": ["a", "b"] }
+    });
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
+    assert_eq!(body.matches("\"type\"").count(), 1, "{body}");
+    let read_back: Event = serde_json::from_str(&body).unwrap();
+    assert_eq!(serde_json::to_string(&read_back).unwrap(), body);
+}
+
+#[tokio::test]
+async fn the_same_event_with_the_same_fields_is_skipped() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let event = task_event_with_fields(FIRST_ID, "note.added", &project);
+    post_events(&server, &token, json!([event.clone()])).await;
+    let again: Value = post_events(&server, &token, json!([event]))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(again, json!({ "stored": 0, "skipped": 1 }));
+}
+
+#[tokio::test]
+async fn a_task_event_without_a_sha_is_stored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut event = task_event_with_fields(FIRST_ID, "note.added", &project);
+    event.as_object_mut().unwrap().remove("sha");
+    let response = post_events(&server, &token, json!([event])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_wrong_shape_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let event = task_event_with_fields(FIRST_ID, "decision.made", &project);
+    let mut short_sha = event.clone();
+    short_sha["sha"] = json!("4b825dc");
+    let mut sha_not_text = event.clone();
+    sha_not_text["sha"] = json!(42);
+    let mut no_project = event.clone();
+    no_project.as_object_mut().unwrap().remove("project");
+    let mut no_task = event;
+    no_task.as_object_mut().unwrap().remove("task");
+    for wrong in [short_sha, sha_not_text, no_project, no_task] {
+        let response = post_events(&server, &token, json!([wrong])).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
 }

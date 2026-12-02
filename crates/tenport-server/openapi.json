@@ -129,6 +129,102 @@
         ],
         "type": "object"
       },
+      "CardAnswered": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "CardOpened": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "CheckFinished": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "DecisionMade": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "DeletedTask": {
         "properties": {
           "archive": {
@@ -149,6 +245,30 @@
         ],
         "type": "object"
       },
+      "GatePassed": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "ok": {
@@ -157,6 +277,30 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "IntentWritten": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
         ],
         "type": "object"
       },
@@ -437,6 +581,54 @@
         ],
         "type": "object"
       },
+      "NoteAdded": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "PrOpened": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "properties": {
           "code": {
@@ -496,6 +688,30 @@
         ],
         "type": "string"
       },
+      "ProofRecorded": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "Recorded": {
         "properties": {
           "skipped": {
@@ -536,6 +752,30 @@
             "type": "object"
           }
         ]
+      },
+      "ReviewFinished": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
       },
       "Role": {
         "enum": [
@@ -695,6 +935,54 @@
         ],
         "type": "object"
       },
+      "SessionStarted": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "SessionStopped": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "TaskArchiveState": {
         "enum": [
           "deleted",
@@ -826,8 +1114,350 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionStarted"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "session.started"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionStopped"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "session.stopped"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IntentWritten"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "intent.written"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DecisionMade"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "decision.made"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NoteAdded"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "note.added"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CheckFinished"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "check.finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProofRecorded"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "proof.recorded"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReviewFinished"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "review.finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TryWritten"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "try.written"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GatePassed"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "gate.passed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TryFinished"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "try.finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrOpened"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "pr.opened"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CardOpened"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "card.opened"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CardAnswered"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "card.answered"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
           }
         ]
+      },
+      "TryFinished": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "TryWritten": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
       },
       "WrittenLogin": {
         "properties": {

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
 use crate::name::{Name, parsed_text};
@@ -42,6 +43,34 @@ pub enum TasksEvent {
     TaskClosed(TaskClosed),
     #[serde(rename = "task.deleted")]
     TaskDeleted(TaskDeleted),
+    #[serde(rename = "session.started")]
+    SessionStarted(SessionStarted),
+    #[serde(rename = "session.stopped")]
+    SessionStopped(SessionStopped),
+    #[serde(rename = "intent.written")]
+    IntentWritten(IntentWritten),
+    #[serde(rename = "decision.made")]
+    DecisionMade(DecisionMade),
+    #[serde(rename = "note.added")]
+    NoteAdded(NoteAdded),
+    #[serde(rename = "check.finished")]
+    CheckFinished(CheckFinished),
+    #[serde(rename = "proof.recorded")]
+    ProofRecorded(ProofRecorded),
+    #[serde(rename = "review.finished")]
+    ReviewFinished(ReviewFinished),
+    #[serde(rename = "try.written")]
+    TryWritten(TryWritten),
+    #[serde(rename = "gate.passed")]
+    GatePassed(GatePassed),
+    #[serde(rename = "try.finished")]
+    TryFinished(TryFinished),
+    #[serde(rename = "pr.opened")]
+    PrOpened(PrOpened),
+    #[serde(rename = "card.opened")]
+    CardOpened(CardOpened),
+    #[serde(rename = "card.answered")]
+    CardAnswered(CardAnswered),
 }
 
 impl TasksEvent {
@@ -50,6 +79,20 @@ impl TasksEvent {
             Self::TaskStarted(_) => "task.started",
             Self::TaskClosed(_) => "task.closed",
             Self::TaskDeleted(_) => "task.deleted",
+            Self::SessionStarted(_) => "session.started",
+            Self::SessionStopped(_) => "session.stopped",
+            Self::IntentWritten(_) => "intent.written",
+            Self::DecisionMade(_) => "decision.made",
+            Self::NoteAdded(_) => "note.added",
+            Self::CheckFinished(_) => "check.finished",
+            Self::ProofRecorded(_) => "proof.recorded",
+            Self::ReviewFinished(_) => "review.finished",
+            Self::TryWritten(_) => "try.written",
+            Self::GatePassed(_) => "gate.passed",
+            Self::TryFinished(_) => "try.finished",
+            Self::PrOpened(_) => "pr.opened",
+            Self::CardOpened(_) => "card.opened",
+            Self::CardAnswered(_) => "card.answered",
         }
     }
 
@@ -62,6 +105,20 @@ impl TasksEvent {
             Self::TaskStarted(started) => &started.project,
             Self::TaskClosed(closed) => &closed.project,
             Self::TaskDeleted(deleted) => &deleted.project,
+            Self::SessionStarted(SessionStarted { project, .. })
+            | Self::SessionStopped(SessionStopped { project, .. })
+            | Self::IntentWritten(IntentWritten { project, .. })
+            | Self::DecisionMade(DecisionMade { project, .. })
+            | Self::NoteAdded(NoteAdded { project, .. })
+            | Self::CheckFinished(CheckFinished { project, .. })
+            | Self::ProofRecorded(ProofRecorded { project, .. })
+            | Self::ReviewFinished(ReviewFinished { project, .. })
+            | Self::TryWritten(TryWritten { project, .. })
+            | Self::GatePassed(GatePassed { project, .. })
+            | Self::TryFinished(TryFinished { project, .. })
+            | Self::PrOpened(PrOpened { project, .. })
+            | Self::CardOpened(CardOpened { project, .. })
+            | Self::CardAnswered(CardAnswered { project, .. }) => project,
         }
     }
 
@@ -70,6 +127,20 @@ impl TasksEvent {
             Self::TaskStarted(started) => &started.task,
             Self::TaskClosed(closed) => &closed.task,
             Self::TaskDeleted(deleted) => &deleted.task,
+            Self::SessionStarted(SessionStarted { task, .. })
+            | Self::SessionStopped(SessionStopped { task, .. })
+            | Self::IntentWritten(IntentWritten { task, .. })
+            | Self::DecisionMade(DecisionMade { task, .. })
+            | Self::NoteAdded(NoteAdded { task, .. })
+            | Self::CheckFinished(CheckFinished { task, .. })
+            | Self::ProofRecorded(ProofRecorded { task, .. })
+            | Self::ReviewFinished(ReviewFinished { task, .. })
+            | Self::TryWritten(TryWritten { task, .. })
+            | Self::GatePassed(GatePassed { task, .. })
+            | Self::TryFinished(TryFinished { task, .. })
+            | Self::PrOpened(PrOpened { task, .. })
+            | Self::CardOpened(CardOpened { task, .. })
+            | Self::CardAnswered(CardAnswered { task, .. }) => task,
         }
     }
 }
@@ -103,3 +174,63 @@ pub struct TaskDeleted {
     #[schema(value_type = String, example = "TEN-301")]
     pub task: TaskId,
 }
+
+macro_rules! task_event_with_fields {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+            pub struct $name {
+                #[schema(value_type = String)]
+                pub project: ProjectId,
+                #[schema(value_type = String, example = "TEN-301")]
+                pub task: TaskId,
+                #[serde(default)]
+                #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+                pub sha: Option<CommitSha>,
+                #[serde(flatten)]
+                pub fields: Map<String, Value>,
+            }
+        )+
+    };
+}
+
+task_event_with_fields!(
+    SessionStarted,
+    SessionStopped,
+    IntentWritten,
+    DecisionMade,
+    NoteAdded,
+    CheckFinished,
+    ProofRecorded,
+    ReviewFinished,
+    TryWritten,
+    GatePassed,
+    TryFinished,
+    PrOpened,
+    CardOpened,
+    CardAnswered,
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CommitSha(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a commit sha is 40 or 64 lower-case hex digits")]
+pub struct CommitShaError;
+
+impl CommitSha {
+    pub fn parse(raw: &str) -> Result<Self, CommitShaError> {
+        let full_length = raw.len() == 40 || raw.len() == 64;
+        let lower_hex = raw
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+        if full_length && lower_hex {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(CommitShaError)
+        }
+    }
+}
+
+parsed_text!(CommitSha, CommitShaError);

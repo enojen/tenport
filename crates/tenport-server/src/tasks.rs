@@ -104,6 +104,20 @@ pub(crate) async fn apply(
             "the task is not open",
         ),
         TasksEvent::TaskDeleted(deleted) => Ok(store::delete_task(conn, deleted).await?),
+        TasksEvent::SessionStarted(_)
+        | TasksEvent::SessionStopped(_)
+        | TasksEvent::IntentWritten(_)
+        | TasksEvent::DecisionMade(_)
+        | TasksEvent::NoteAdded(_)
+        | TasksEvent::CheckFinished(_)
+        | TasksEvent::ProofRecorded(_)
+        | TasksEvent::ReviewFinished(_)
+        | TasksEvent::TryWritten(_)
+        | TasksEvent::GatePassed(_)
+        | TasksEvent::TryFinished(_)
+        | TasksEvent::PrOpened(_)
+        | TasksEvent::CardOpened(_)
+        | TasksEvent::CardAnswered(_) => Ok(()),
     }
 }
 
