@@ -127,9 +127,9 @@ async fn only_a_member_of_the_projects_organization_starts_a_run() {
 
 pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";
 
-fn test_github() -> crate::github::GithubApp {
+fn test_github() -> Arc<crate::github::GithubApp> {
     let key = include_str!("../../tests/github-app-test-key.pem");
-    crate::github::GithubApp::new("1", key, "https://api.example.test").unwrap()
+    Arc::new(crate::github::GithubApp::new("1", key, "https://api.example.test").unwrap())
 }
 
 fn test_bucket() -> TaskArchiveBucket {

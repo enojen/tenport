@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into project_trackers (project_id, kind, queued_status, in_progress_status,\n                                       done_status, list, parent, changed_at, changed_by)\n         values (?, ?, ?, ?, ?, ?, ?, ?, ?)\n         on conflict (project_id)\n         do update set kind = excluded.kind, queued_status = excluded.queued_status,\n                       in_progress_status = excluded.in_progress_status,\n                       done_status = excluded.done_status, list = excluded.list,\n                       parent = excluded.parent, changed_at = excluded.changed_at,\n                       changed_by = excluded.changed_by",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "eb664871072332fcb9dc9872ee8e98d7d8e453f7c03c31ca577622dad5e95b01"
+}

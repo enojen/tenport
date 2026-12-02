@@ -22,6 +22,7 @@ use crate::db::Db;
 use crate::run_credentials::{InjectorToken, RunCredentials};
 use crate::runs::Runs;
 use crate::task_archives::TaskArchiveBucket;
+use crate::tracker::Trackers;
 
 pub use limits::{Limiter, Limits};
 pub use router::router;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub runs: Arc<Runs>,
     pub run_credentials: Arc<RunCredentials>,
     pub task_archives: Arc<TaskArchiveBucket>,
+    pub trackers: Arc<Trackers>,
     pub injector_token: Arc<InjectorToken>,
     pub limiter: Arc<Limiter>,
 }

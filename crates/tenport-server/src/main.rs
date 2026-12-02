@@ -13,6 +13,7 @@ use tenport_server::http::{self, AppState, Limiter, Limits};
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
+use tenport_server::tracker::{CLICKUP_API, Trackers};
 use tenport_server::{accounts, db, logs};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -71,7 +72,7 @@ async fn serve() -> anyhow::Result<()> {
             .as_ref()
             .context("TENPORT_INJECTOR_TOKEN_FILE is not set: the injector needs it to ask")?,
     )?;
-    let github = GithubApp::read(
+    let github = Arc::new(GithubApp::read(
         config
             .github_app_id
             .as_deref()
@@ -81,7 +82,7 @@ async fn serve() -> anyhow::Result<()> {
             .as_ref()
             .context("TENPORT_GITHUB_APP_KEY_FILE is not set: runs need the GitHub App")?,
         GITHUB_API,
-    )?;
+    )?);
     let db = db::open(&config.database).await?;
     let cluster = KubeCluster::connect(&config.run_namespace)
         .await
@@ -95,8 +96,9 @@ async fn serve() -> anyhow::Result<()> {
     let run_credentials = Arc::new(RunCredentials::new(
         cluster.clone(),
         run_credential_key,
-        github,
+        github.clone(),
     ));
+    let trackers = Arc::new(Trackers::new(cluster.clone(), github, CLICKUP_API)?);
     let runs = Runs::new(
         cluster.clone(),
         template,
@@ -120,6 +122,7 @@ async fn serve() -> anyhow::Result<()> {
         runs,
         run_credentials,
         task_archives,
+        trackers,
         injector_token: Arc::new(injector_token),
         limiter: Arc::new(Limiter::new(Limits::default())),
     };

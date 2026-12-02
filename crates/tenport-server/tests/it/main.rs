@@ -1,6 +1,7 @@
 mod accounts;
 mod agents;
 mod bucket;
+mod clickup;
 mod commands;
 mod events;
 mod github;
@@ -13,3 +14,4 @@ mod runs;
 mod secrets;
 mod server;
 mod tasks;
+mod tracker;

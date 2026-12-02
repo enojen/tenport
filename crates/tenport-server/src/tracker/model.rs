@@ -1,0 +1,182 @@
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+
+use crate::name::{Name, parsed_text};
+use crate::tasks::TaskId;
+
+const URL_SCHEMES: [&str; 2] = ["https://", "http://"];
+const MAX_LIST_ID_LENGTH: usize = 64;
+const ISSUE_STATES: [&str; 2] = ["open", "closed"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(try_from = "String", into = "String")]
+#[sqlx(transparent)]
+pub struct TrackerUrl(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a tracker link starts with https:// or http:// and has no spaces")]
+pub struct TrackerUrlError;
+
+impl TrackerUrl {
+    pub fn parse(raw: &str) -> Result<Self, TrackerUrlError> {
+        let url = raw.trim();
+        let has_scheme = URL_SCHEMES
+            .iter()
+            .any(|scheme| url.len() > scheme.len() && url.starts_with(scheme));
+        if has_scheme && !url.contains(char::is_whitespace) {
+            Ok(Self(url.to_owned()))
+        } else {
+            Err(TrackerUrlError)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+parsed_text!(TrackerUrl, TrackerUrlError);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum TrackerKind {
+    ClickUp,
+    Github,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(try_from = "String", into = "String")]
+#[sqlx(transparent)]
+pub struct ListId(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a ClickUp list id has 1 to {MAX_LIST_ID_LENGTH} letters and digits")]
+pub struct ListIdError;
+
+impl ListId {
+    pub fn parse(raw: &str) -> Result<Self, ListIdError> {
+        let length = raw.chars().count();
+        let is_alphanumeric = raw.chars().all(|c| c.is_ascii_alphanumeric());
+        if (1..=MAX_LIST_ID_LENGTH).contains(&length) && is_alphanumeric {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(ListIdError)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+parsed_text!(ListId, ListIdError);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default)]
+pub struct TrackerStatuses {
+    #[schema(value_type = Option<String>, example = "to do")]
+    pub queued: Option<Name>,
+    #[schema(value_type = Option<String>, example = "in progress")]
+    pub in_progress: Option<Name>,
+    #[schema(value_type = Option<String>, example = "complete")]
+    pub done: Option<Name>,
+}
+
+impl TrackerStatuses {
+    fn names(&self) -> impl Iterator<Item = &Name> {
+        [&self.queued, &self.in_progress, &self.done]
+            .into_iter()
+            .flatten()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(try_from = "TrackerFields")]
+pub struct TrackerSettings {
+    pub kind: TrackerKind,
+    #[serde(default)]
+    pub statuses: TrackerStatuses,
+    #[schema(value_type = Option<String>, example = "901234567")]
+    pub list: Option<ListId>,
+    #[schema(value_type = Option<String>, example = "86c1abcde")]
+    pub parent: Option<TaskId>,
+}
+
+#[derive(Deserialize)]
+struct TrackerFields {
+    kind: TrackerKind,
+    #[serde(default)]
+    statuses: TrackerStatuses,
+    #[serde(default)]
+    list: Option<ListId>,
+    #[serde(default)]
+    parent: Option<TaskId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TrackerSettingsError {
+    #[error("list and parent are for ClickUp; a GitHub issue has neither")]
+    ClickUpOnly,
+    #[error(
+        "a GitHub issue is open or closed, so a status of a github tracker is one of them, not {status}"
+    )]
+    NotIssueState { status: String },
+}
+
+impl TryFrom<TrackerFields> for TrackerSettings {
+    type Error = TrackerSettingsError;
+
+    fn try_from(fields: TrackerFields) -> Result<Self, TrackerSettingsError> {
+        let settings = Self {
+            kind: fields.kind,
+            statuses: fields.statuses,
+            list: fields.list,
+            parent: fields.parent,
+        };
+        match settings.kind {
+            TrackerKind::ClickUp => Ok(settings),
+            TrackerKind::Github => require_issue_fields(settings),
+        }
+    }
+}
+
+fn require_issue_fields(
+    settings: TrackerSettings,
+) -> Result<TrackerSettings, TrackerSettingsError> {
+    if settings.list.is_some() || settings.parent.is_some() {
+        return Err(TrackerSettingsError::ClickUpOnly);
+    }
+    let not_issue_state = settings
+        .statuses
+        .names()
+        .find(|name| !is_issue_state(name))
+        .map(Name::to_string);
+    match not_issue_state {
+        Some(status) => Err(TrackerSettingsError::NotIssueState { status }),
+        None => Ok(settings),
+    }
+}
+
+fn is_issue_state(name: &Name) -> bool {
+    ISSUE_STATES
+        .iter()
+        .any(|state| name.as_str().eq_ignore_ascii_case(state))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerTask {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub url: String,
+    pub comments: Vec<TrackerComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerComment {
+    pub author: String,
+    pub date: OffsetDateTime,
+    pub body: String,
+}

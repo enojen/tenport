@@ -15,6 +15,7 @@ use crate::name::Name;
 use crate::projects::{
     self, ProjectId, ProjectSecret, ProjectsError, Repo, SecretState, SecretValue,
 };
+use crate::tracker::TrackerSettings;
 use time::OffsetDateTime;
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -22,6 +23,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(add_project, list_projects))
         .routes(routes!(write_secret, delete_secret))
         .routes(routes!(list_secrets))
+        .routes(routes!(write_tracker, find_tracker, delete_tracker))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -199,13 +201,77 @@ pub async fn list_secrets(
     Ok(Json(found.into_iter().map(Secret::from).collect()))
 }
 
+#[utoipa::path(
+    put,
+    path = "/projects/{project}/tracker",
+    security(("bearer" = [])),
+    params(("project" = String, Path, description = "The id of the project")),
+    request_body = TrackerSettings,
+    responses(
+        (status = OK, description = "The tracker of the project. `statuses` are the tracker's own names; a status left out is not changed. The key is the secret tracker_api_key, for ClickUp only: a github tracker uses the GitHub App on the repository of the project", body = TrackerSettings),
+        (status = BAD_REQUEST, description = "A kind Tenport does not know, list or parent for a github tracker, or a github status that is not open or closed", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, response = NotProjectAdmin),
+    ),
+)]
+pub async fn write_tracker(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(project): Path<ProjectId>,
+    Json(body): Json<TrackerSettings>,
+) -> Result<Json<TrackerSettings>, HttpError> {
+    let written = projects::write_tracker(&state.db, &user.id, &project, body).await?;
+    Ok(Json(written))
+}
+
+#[utoipa::path(
+    get,
+    path = "/projects/{project}/tracker",
+    security(("bearer" = [])),
+    params(("project" = String, Path, description = "The id of the project")),
+    responses(
+        (status = OK, description = "The tracker of the project, never its key", body = TrackerSettings),
+        (status = FORBIDDEN, response = NotMember),
+        (status = NOT_FOUND, description = "The project has no tracker", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn find_tracker(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(project): Path<ProjectId>,
+) -> Result<Json<TrackerSettings>, HttpError> {
+    let found = projects::find_tracker(&state.db, &user.id, &project).await?;
+    Ok(Json(found))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/projects/{project}/tracker",
+    security(("bearer" = [])),
+    params(("project" = String, Path, description = "The id of the project")),
+    responses(
+        (status = NO_CONTENT, description = "The project has no tracker now; the secret tracker_api_key stays until it is deleted"),
+        (status = FORBIDDEN, response = NotProjectAdmin),
+        (status = NOT_FOUND, description = "The project has no tracker", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn delete_tracker(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(project): Path<ProjectId>,
+) -> Result<StatusCode, HttpError> {
+    projects::delete_tracker(&state.db, &user.id, &project).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 impl From<ProjectsError> for HttpError {
     fn from(error: ProjectsError) -> Self {
         match error {
             ProjectsError::NotAdmin { .. }
             | ProjectsError::NotMember { .. }
             | ProjectsError::NotProjectAdmin { .. } => Self::Forbidden(error.to_string()),
-            ProjectsError::SecretNotSet { .. } => Self::NotFound(error.to_string()),
+            ProjectsError::SecretNotSet { .. } | ProjectsError::TrackerNotSet { .. } => {
+                Self::NotFound(error.to_string())
+            }
             other => Self::internal(other),
         }
     }

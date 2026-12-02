@@ -53,6 +53,8 @@ pub enum HttpError {
     BoxNotStarted(String),
     #[error("{0}")]
     JobGone(String),
+    #[error("{0}")]
+    BadGateway(String),
     #[error("the server failed; see its log")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -78,6 +80,7 @@ impl HttpError {
             | Self::MachineBusy(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
+            Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -108,6 +111,7 @@ impl HttpError {
             Self::MachineBusy(_) => "machine-busy",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
+            Self::BadGateway(_) => "bad-gateway",
             Self::Internal(_) => "internal",
         }
     }

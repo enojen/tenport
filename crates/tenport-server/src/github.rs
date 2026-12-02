@@ -25,8 +25,8 @@ pub const GITHUB_HOSTS: [&str; 2] = ["github.com", "api.github.com"];
 const JWT_BACK_SECONDS: i64 = 60;
 const JWT_AHEAD_SECONDS: i64 = 540;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const API_ACCEPT: &str = "application/vnd.github+json";
-const CLIENT_NAME: &str = "tenport";
+pub(crate) const API_ACCEPT: &str = "application/vnd.github+json";
+pub(crate) const CLIENT_NAME: &str = "tenport";
 const PKCS1_HEADER: &str = "-----BEGIN RSA PRIVATE KEY-----";
 
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +86,10 @@ impl GithubApp {
             source,
         })?;
         Self::new(id, &pem, api)
+    }
+
+    pub fn api(&self) -> &str {
+        &self.api
     }
 
     pub async fn repo_token(

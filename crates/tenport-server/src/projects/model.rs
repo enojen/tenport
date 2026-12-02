@@ -8,6 +8,7 @@ use crate::accounts::OrganizationId;
 use crate::cluster::SecretName;
 use crate::id::short_id;
 use crate::name::{Name, parsed_text};
+use crate::tracker::TrackerSettings;
 
 short_id!(ProjectId, "", "a project id");
 
@@ -70,6 +71,10 @@ pub enum ProjectsEvent {
     SecretChanged(SecretChanged),
     #[serde(rename = "project.secret_deleted")]
     SecretDeleted(SecretDeleted),
+    #[serde(rename = "project.tracker_changed")]
+    TrackerChanged(TrackerChanged),
+    #[serde(rename = "project.tracker_deleted")]
+    TrackerDeleted(TrackerDeleted),
 }
 
 impl ProjectsEvent {
@@ -78,6 +83,8 @@ impl ProjectsEvent {
             Self::ProjectAdded(_) => "project.added",
             Self::SecretChanged(_) => "project.secret_changed",
             Self::SecretDeleted(_) => "project.secret_deleted",
+            Self::TrackerChanged(_) => "project.tracker_changed",
+            Self::TrackerDeleted(_) => "project.tracker_deleted",
         }
     }
 
@@ -86,6 +93,8 @@ impl ProjectsEvent {
             Self::ProjectAdded(added) => &added.id,
             Self::SecretChanged(changed) => &changed.project,
             Self::SecretDeleted(deleted) => &deleted.project,
+            Self::TrackerChanged(changed) => &changed.project,
+            Self::TrackerDeleted(deleted) => &deleted.project,
         };
         format!("project:{project}")
     }
@@ -186,6 +195,18 @@ pub struct SecretChanged {
 pub struct SecretDeleted {
     pub project: ProjectId,
     pub secret: ProjectSecret,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackerChanged {
+    pub project: ProjectId,
+    #[serde(flatten)]
+    pub tracker: TrackerSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackerDeleted {
+    pub project: ProjectId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

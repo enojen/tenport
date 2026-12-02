@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from project_trackers where project_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "767fac4f15f649f3d847c72cb73a6e17216134b465c930c4e21c67abd9418697"
+}

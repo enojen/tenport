@@ -104,6 +104,8 @@ pub enum ClusterError {
     Exists(JobName),
     #[error("the pod {} is gone", .0.as_str())]
     NoPod(PodName),
+    #[error("a key of the Secret {} is not UTF-8 text", .0.as_str())]
+    NotText(SecretName),
     #[error("kubernetes: {0}")]
     Kube(#[source] kube::Error),
 }

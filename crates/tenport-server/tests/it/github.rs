@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
@@ -18,6 +18,8 @@ struct Seen {
     installed: BTreeSet<String>,
     mints: Vec<Value>,
     authorizations: Vec<String>,
+    issues: BTreeMap<u64, Value>,
+    issue_comments: BTreeMap<u64, Vec<Value>>,
 }
 
 #[derive(Clone)]
@@ -34,6 +36,11 @@ impl FakeGithub {
         let app = Router::new()
             .route("/repos/{owner}/{repo}/installation", get(installation))
             .route("/app/installations/{id}/access_tokens", post(access_token))
+            .route("/repos/{owner}/{repo}/issues/{number}", get(issue))
+            .route(
+                "/repos/{owner}/{repo}/issues/{number}/comments",
+                get(issue_comments),
+            )
             .with_state(seen.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self { url, seen }
@@ -50,6 +57,48 @@ impl FakeGithub {
     pub fn authorizations(&self) -> Vec<String> {
         self.seen.lock().unwrap().authorizations.clone()
     }
+
+    pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.issues.insert(number, issue);
+        seen.issue_comments.insert(number, comments);
+    }
+}
+
+async fn issue(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, number)): Path<(String, String, u64)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    note_authorization(&seen, &headers);
+    let seen = seen.lock().unwrap();
+    seen.issues
+        .get(&number)
+        .cloned()
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn issue_comments(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, number)): Path<(String, String, u64)>,
+    Query(paging): Query<BTreeMap<String, usize>>,
+    headers: HeaderMap,
+) -> Json<Value> {
+    note_authorization(&seen, &headers);
+    let per_page = paging.get("per_page").copied().unwrap_or(30);
+    let page = paging.get("page").copied().unwrap_or(1);
+    let seen = seen.lock().unwrap();
+    let comments: Vec<Value> = seen
+        .issue_comments
+        .get(&number)
+        .into_iter()
+        .flatten()
+        .skip((page - 1) * per_page)
+        .take(per_page)
+        .cloned()
+        .collect();
+    Json(Value::Array(comments))
 }
 
 fn note_authorization(seen: &Mutex<Seen>, headers: &HeaderMap) {

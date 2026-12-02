@@ -179,6 +179,17 @@ impl Cluster for FakeCluster {
         ready(Ok(())).boxed()
     }
 
+    fn read_secret_key<'a>(
+        &'a self,
+        secret: &'a SecretName,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ClusterError>> {
+        let value = lock(&self.secrets)
+            .get(secret)
+            .and_then(|data| data.get(key).cloned());
+        ready(Ok(value)).boxed()
+    }
+
     fn delete_secret_key<'a>(
         &'a self,
         secret: &'a SecretName,
