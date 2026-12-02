@@ -29,3 +29,24 @@ fn a_github_tracker_takes_no_list_and_only_issue_states() {
             .is_ok()
     );
 }
+
+#[test]
+fn a_task_from_an_agent_has_the_agent_label_once() {
+    let title = crate::name::Name::parse("Add").unwrap();
+    let labels = vec![Label::parse("agent").unwrap()];
+    let task = NewTrackerTask::new(title.clone(), String::new(), labels, true);
+    assert_eq!(task.label_names(), vec!["agent"]);
+    let task = NewTrackerTask::new(title, String::new(), vec![], false);
+    assert!(task.labels.is_empty());
+}
+
+#[test]
+fn a_label_has_1_to_50_characters() {
+    assert_eq!(
+        Label::parse(" needs, triage ").unwrap().as_str(),
+        "needs, triage"
+    );
+    assert!(Label::parse(&"a".repeat(50)).is_ok());
+    assert_eq!(Label::parse(&"a".repeat(51)), Err(LabelError));
+    assert_eq!(Label::parse("  "), Err(LabelError));
+}

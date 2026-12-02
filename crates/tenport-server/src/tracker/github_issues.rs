@@ -1,11 +1,11 @@
 use reqwest::header::{ACCEPT, USER_AGENT};
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use super::model::{TrackerComment, TrackerTask};
+use super::model::{CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerTask};
 use super::{TrackerError, read_json};
 use crate::github::{API_ACCEPT, CLIENT_NAME};
 use crate::name::Name;
@@ -86,6 +86,59 @@ impl<'a> GithubIssues<'a> {
             .json(&json!({ "state": state }));
         let changed: Option<IssueState> = read_json(request, &issue_url).await?;
         Ok(changed.map(|issue| issue.state))
+    }
+
+    pub async fn create_task(
+        &self,
+        task: &NewTrackerTask,
+    ) -> Result<CreatedTrackerTask, TrackerError> {
+        self.create_missing_labels(&task.labels).await?;
+        let body = json!({
+            "title": task.title.as_str(),
+            "body": task.description,
+            "labels": task.label_names(),
+        });
+        let url = format!("{}/repos/{}/issues", self.api, self.repo.as_str());
+        let request = self.with_headers(self.client.post(&url)).json(&body);
+        let created: Issue = read_json(request, &url)
+            .await?
+            .ok_or(TrackerError::Answer {
+                url,
+                status: StatusCode::NOT_FOUND,
+            })?;
+        Ok(CreatedTrackerTask {
+            id: created.number.to_string(),
+            url: created.html_url,
+        })
+    }
+
+    async fn create_missing_labels(&self, labels: &[Label]) -> Result<(), TrackerError> {
+        for label in labels {
+            self.create_label_if_missing(label).await?;
+        }
+        Ok(())
+    }
+
+    async fn create_label_if_missing(&self, label: &Label) -> Result<(), TrackerError> {
+        let labels_url = format!("{}/repos/{}/labels", self.api, self.repo.as_str());
+        let mut label_url = Url::parse(&labels_url)?;
+        label_url
+            .path_segments_mut()
+            .map_err(|()| url::ParseError::RelativeUrlWithCannotBeABaseBase)?
+            .push(label.as_str());
+        if self.get::<Value>(label_url.as_str()).await?.is_some() {
+            return Ok(());
+        }
+        let request = self
+            .with_headers(self.client.post(&labels_url))
+            .json(&json!({ "name": label.as_str() }));
+        match read_json::<Value>(request, &labels_url).await {
+            Err(TrackerError::Answer {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                ..
+            }) => Ok(()),
+            other => other.map(|_| ()),
+        }
     }
 
     async fn list_comments(&self, issue_url: &str) -> Result<Vec<Comment>, TrackerError> {

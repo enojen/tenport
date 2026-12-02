@@ -1,4 +1,5 @@
 use axum::extract::{OriginalUri, State};
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
@@ -12,14 +13,18 @@ use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use crate::events::{EventId, EventsError, Positioned};
 use crate::github::GithubError;
+use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
 use crate::tasks::{self, Reported, TaskId, TasksError, TasksEvent};
-use crate::tracker::{TrackerComment, TrackerError, TrackerTask};
+use crate::tracker::{
+    CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
+};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(read_task, delete_task))
+        .routes(routes!(create_task))
         .routes(routes!(record_events))
         .routes(routes!(list_task_events))
 }
@@ -97,6 +102,65 @@ pub async fn read_task(
         .read_task(&state.db, &user.id, &query.project, &task)
         .await?;
     Ok(Json(found.into()))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewTask {
+    #[schema(value_type = String, example = "Read a task through Tenport")]
+    title: Name,
+    #[schema(
+        example = "**Why**\n\nTenbox needs it.\n\n**What**\n\nGET /tasks/{task}.\n\n**Done when**\n\nTenbox reads a task."
+    )]
+    description: String,
+    #[serde(default)]
+    #[schema(value_type = Vec<String>, example = json!(["tenport"]))]
+    labels: Vec<Label>,
+    #[serde(default)]
+    from_agent: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CreatedTask {
+    #[schema(example = "86c1abcde")]
+    id: String,
+    url: String,
+}
+
+impl From<CreatedTrackerTask> for CreatedTask {
+    fn from(task: CreatedTrackerTask) -> Self {
+        Self {
+            id: task.id,
+            url: task.url,
+        }
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/tasks",
+    security(("bearer" = [])),
+    params(TaskProject),
+    request_body(content = NewTask, description = "A new task. `description` is written as it is. `from_agent` is true when the task is written from inside an agent session: the task then has the label `agent` too, so that a person triages it. A second call with the same title writes a second task"),
+    responses(
+        (status = CREATED, description = "The task is written in the tracker of the project: a ClickUp task in the list, or under the parent, of the tracker (labels are its tags), or a GitHub issue. A label the repository lacks is made first", body = CreatedTask),
+        (status = BAD_REQUEST, description = "Not a project id, an empty or too long title, or a label that is empty or longer than 50 characters", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, response = NotMember),
+        (status = CONFLICT, description = "The project has no tracker, its ClickUp tracker has no tracker_api_key, neither list nor parent, or a list or parent that ClickUp lacks, or the GitHub App is not installed on its repository", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_GATEWAY, description = "The tracker did not answer, or answered with an error, also when the GitHub App may not make a missing label", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn create_task(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(query): Query<TaskProject>,
+    Json(body): Json<NewTask>,
+) -> Result<(StatusCode, Json<CreatedTask>), HttpError> {
+    let task = NewTrackerTask::new(body.title, body.description, body.labels, body.from_agent);
+    let created = state
+        .trackers
+        .create_task(&state.db, &user.id, &query.project, &task)
+        .await?;
+    Ok((StatusCode::CREATED, Json(created.into())))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -278,6 +342,9 @@ impl From<TrackerError> for HttpError {
             TrackerError::NoTask { .. } => Self::NotFound(error.to_string()),
             TrackerError::NoTracker { .. }
             | TrackerError::NoKey { .. }
+            | TrackerError::NoListOrParent { .. }
+            | TrackerError::NoList { .. }
+            | TrackerError::NoParent { .. }
             | TrackerError::Github(GithubError::NotInstalled { .. }) => {
                 Self::Conflict(error.to_string())
             }

@@ -221,6 +221,22 @@
         ],
         "type": "object"
       },
+      "CreatedTask": {
+        "properties": {
+          "id": {
+            "example": "86c1abcde",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url"
+        ],
+        "type": "object"
+      },
       "DecisionMade": {
         "additionalProperties": {},
         "properties": {
@@ -598,6 +614,35 @@
         },
         "required": [
           "value"
+        ],
+        "type": "object"
+      },
+      "NewTask": {
+        "properties": {
+          "description": {
+            "example": "**Why**\n\nTenbox needs it.\n\n**What**\n\nGET /tasks/{task}.\n\n**Done when**\n\nTenbox reads a task.",
+            "type": "string"
+          },
+          "from_agent": {
+            "type": "boolean"
+          },
+          "labels": {
+            "example": [
+              "tenport"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "example": "Read a task through Tenport",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description"
         ],
         "type": "object"
       },
@@ -2859,6 +2904,91 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/tasks": {
+      "post": {
+        "operationId": "create_task",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTask"
+              }
+            }
+          },
+          "description": "A new task. `description` is written as it is. `from_agent` is true when the task is written from inside an agent session: the task then has the label `agent` too, so that a person triages it. A second call with the same title writes a second task",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedTask"
+                }
+              }
+            },
+            "description": "The task is written in the tracker of the project: a ClickUp task in the list, or under the parent, of the tracker (labels are its tags), or a GitHub issue. A label the repository lacks is made first"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a project id, an empty or too long title, or a label that is empty or longer than 50 characters"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The project has no tracker, its ClickUp tracker has no tracker_api_key, neither list nor parent, or a list or parent that ClickUp lacks, or the GitHub App is not installed on its repository"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The tracker did not answer, or answered with an error, also when the GitHub App may not make a missing label"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"

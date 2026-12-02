@@ -7,6 +7,8 @@ use crate::tasks::{TaskId, TrackerTaskStatus};
 
 const URL_SCHEMES: [&str; 2] = ["https://", "http://"];
 const MAX_LIST_ID_LENGTH: usize = 64;
+const MAX_LABEL_LENGTH: usize = 50;
+const AGENT_LABEL: &str = "agent";
 const ISSUE_STATES: [&str; 2] = ["open", "closed"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
@@ -186,4 +188,65 @@ pub struct TrackerComment {
     pub author: String,
     pub date: OffsetDateTime,
     pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Label(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a label has 1 to {MAX_LABEL_LENGTH} characters")]
+pub struct LabelError;
+
+impl Label {
+    pub fn parse(raw: &str) -> Result<Self, LabelError> {
+        let label = raw.trim();
+        let length = label.chars().count();
+        if (1..=MAX_LABEL_LENGTH).contains(&length) {
+            Ok(Self(label.to_owned()))
+        } else {
+            Err(LabelError)
+        }
+    }
+
+    pub fn agent() -> Self {
+        Self(AGENT_LABEL.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+parsed_text!(Label, LabelError);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTrackerTask {
+    pub title: Name,
+    pub description: String,
+    pub labels: Vec<Label>,
+}
+
+impl NewTrackerTask {
+    pub fn new(title: Name, description: String, labels: Vec<Label>, from_agent: bool) -> Self {
+        let mut labels = labels;
+        if from_agent && !labels.contains(&Label::agent()) {
+            labels.push(Label::agent());
+        }
+        Self {
+            title,
+            description,
+            labels,
+        }
+    }
+
+    pub fn label_names(&self) -> Vec<&str> {
+        self.labels.iter().map(Label::as_str).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedTrackerTask {
+    pub id: String,
+    pub url: String,
 }
