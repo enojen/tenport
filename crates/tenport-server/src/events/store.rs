@@ -39,6 +39,27 @@ pub async fn find_event_by_id(
     .await
 }
 
+pub async fn list_events_of_subject(
+    executor: impl SqliteExecutor<'_>,
+    subject: &str,
+    after: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Row>, sqlx::Error> {
+    sqlx::query_as!(
+        Row,
+        r#"select id, type as "kind", subject, actor, at, body from events
+           where subject = ? and (? is null or id > ?)
+           order by id
+           limit ?"#,
+        subject,
+        after,
+        after,
+        limit,
+    )
+    .fetch_all(executor)
+    .await
+}
+
 #[cfg(test)]
 pub async fn count_events(executor: impl SqliteExecutor<'_>) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!("select count(*) from events")

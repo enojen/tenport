@@ -15,6 +15,10 @@ pub struct TaskId(String);
 #[error("a task id starts with a letter or a digit, then has letters, digits, _ and - only")]
 pub struct TaskIdError;
 
+pub fn task_subject(project: &ProjectId, task: &TaskId) -> String {
+    format!("task:{project}/{task}")
+}
+
 impl TaskId {
     pub fn parse(raw: &str) -> Result<Self, TaskIdError> {
         let mut chars = raw.chars();
@@ -97,7 +101,7 @@ impl TasksEvent {
     }
 
     pub fn subject(&self) -> String {
-        format!("task:{}/{}", self.project(), self.task())
+        task_subject(self.project(), self.task())
     }
 
     pub fn project(&self) -> &ProjectId {

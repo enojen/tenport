@@ -89,6 +89,31 @@ pub async fn record_events(
     })
 }
 
+pub async fn list_events(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+    task: &TaskId,
+    after: Option<&EventId>,
+    limit: i64,
+) -> Result<Vec<Reported>, TasksError> {
+    projects::require_member(db, user, project).await?;
+    let subject = model::task_subject(project, task);
+    let entries = events::list_of_subject(db, &subject, after, limit).await?;
+    Ok(entries.into_iter().filter_map(reported).collect())
+}
+
+fn reported(entry: Entry) -> Option<Reported> {
+    match entry.event {
+        Event::Tasks(event) => Some(Reported {
+            id: entry.id,
+            at: entry.at,
+            event,
+        }),
+        _ => None,
+    }
+}
+
 pub(crate) async fn apply(
     conn: &mut SqliteConnection,
     event: &TasksEvent,
