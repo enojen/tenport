@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::events::EventId;
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
 use crate::tracker::TrackerUrl;
@@ -75,6 +77,8 @@ pub enum TasksEvent {
     CardOpened(CardOpened),
     #[serde(rename = "card.answered")]
     CardAnswered(CardAnswered),
+    #[serde(rename = "task.tracker_status_changed")]
+    TrackerStatusChanged(TrackerStatusChanged),
 }
 
 impl TasksEvent {
@@ -97,6 +101,7 @@ impl TasksEvent {
             Self::PrOpened(_) => "pr.opened",
             Self::CardOpened(_) => "card.opened",
             Self::CardAnswered(_) => "card.answered",
+            Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
         }
     }
 
@@ -123,6 +128,7 @@ impl TasksEvent {
             | Self::PrOpened(PrOpened { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. }) => project,
+            Self::TrackerStatusChanged(changed) => &changed.project,
         }
     }
 
@@ -145,6 +151,7 @@ impl TasksEvent {
             | Self::PrOpened(PrOpened { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. }) => task,
+            Self::TrackerStatusChanged(changed) => &changed.task,
         }
     }
 }
@@ -238,3 +245,32 @@ impl CommitSha {
 }
 
 parsed_text!(CommitSha, CommitShaError);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum TrackerTaskStatus {
+    InProgress,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TrackerStatusChanged {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
+    pub event: EventId,
+    pub status: TrackerTaskStatus,
+    #[schema(example = "in progress")]
+    pub result: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerStatusChange {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub status: TrackerTaskStatus,
+    pub event: EventId,
+    pub at: OffsetDateTime,
+}

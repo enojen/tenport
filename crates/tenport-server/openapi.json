@@ -1491,6 +1491,27 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrackerStatusChanged"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "task.tracker_status_changed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
           }
         ]
       },
@@ -1529,6 +1550,36 @@
         ],
         "type": "object"
       },
+      "TrackerStatusChanged": {
+        "properties": {
+          "event": {
+            "example": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "result": {
+            "example": "in progress",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TrackerTaskStatus"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "event",
+          "status",
+          "result"
+        ],
+        "type": "object"
+      },
       "TrackerStatuses": {
         "properties": {
           "done": {
@@ -1557,6 +1608,13 @@
           }
         },
         "type": "object"
+      },
+      "TrackerTaskStatus": {
+        "enum": [
+          "in_progress",
+          "done"
+        ],
+        "type": "string"
       },
       "TryFinished": {
         "additionalProperties": {},

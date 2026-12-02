@@ -32,6 +32,7 @@ pub enum Appended {
 }
 
 pub struct Stamp<'a> {
+    pub id: &'a str,
     pub at: &'a str,
     pub actor: &'a str,
 }
@@ -187,6 +188,7 @@ async fn apply(
     row: &store::Row,
 ) -> Result<(), ApplyError> {
     let stamp = Stamp {
+        id: &row.id,
         at: &row.at,
         actor: &row.actor,
     };

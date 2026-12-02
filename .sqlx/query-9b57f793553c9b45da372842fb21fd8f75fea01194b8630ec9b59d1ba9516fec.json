@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "select changes.project_id as \"project: _\", changes.task_id as \"task: _\",\n                  changes.status as \"status: _\", changes.event_id as \"event!\",\n                  events.at as \"at: _\"\n           from tracker_status_changes as changes join events on events.id = changes.event_id\n           order by events.at",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracker_status_changes",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracker_status_changes",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "status: _",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracker_status_changes",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "event!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracker_status_changes",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "name": "at: _",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9b57f793553c9b45da372842fb21fd8f75fea01194b8630ec9b59d1ba9516fec"
+}

@@ -1,33 +1,39 @@
 mod clickup;
 mod github_issues;
 mod model;
+mod status_changes;
 
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
+use tokio::sync::Notify;
 
 use crate::accounts::UserId;
 use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
+use crate::events::EventId;
 use crate::github::{GithubApp, GithubError};
 use crate::https_client::{HttpsError, https_client};
 use crate::projects::{self, Project, ProjectId, ProjectSecret, ProjectsError, project_secret};
-use crate::tasks::TaskId;
+use crate::tasks::{TaskId, TasksError, TrackerTaskStatus};
 
 use clickup::ClickUp;
 use github_issues::GithubIssues;
+use status_changes::Retry;
 
 pub use clickup::CLICKUP_API;
 pub use model::{
     ListId, ListIdError, TrackerComment, TrackerKind, TrackerSettings, TrackerSettingsError,
     TrackerStatuses, TrackerTask, TrackerUrl, TrackerUrlError,
 };
+pub use status_changes::StatusRetry;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -41,6 +47,13 @@ pub enum TrackerError {
     NoKey { project: ProjectId },
     #[error("a GitHub issue is a number, not {task}")]
     NotIssueNumber { task: TaskId },
+    #[error("the project names no tracker status for {status:?}")]
+    StatusNotNamed { status: TrackerTaskStatus },
+    #[error("the list has no status {status}; its statuses are: {}", .statuses.join(", "))]
+    StatusNotInList {
+        status: String,
+        statuses: Vec<String>,
+    },
     #[error("the tracker has no task {task}")]
     NoTask { task: TaskId },
     #[error("the tracker did not answer {url}: {source}")]
@@ -57,6 +70,33 @@ pub enum TrackerError {
     Cluster(#[from] ClusterError),
     #[error(transparent)]
     Projects(#[from] ProjectsError),
+    #[error("cannot read the tracker of the project: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Tasks(#[from] TasksError),
+}
+
+impl TrackerError {
+    fn is_temporary(&self) -> bool {
+        match self {
+            Self::Request { .. } | Self::Cluster(_) | Self::Projects(_) | Self::Database(_) => true,
+            Self::Answer { status, .. } => is_temporary_status(*status),
+            Self::Github(error) => is_temporary_github_error(error),
+            _ => false,
+        }
+    }
+}
+
+fn is_temporary_github_error(error: &GithubError) -> bool {
+    match error {
+        GithubError::Request { .. } => true,
+        GithubError::Answer { status, .. } => is_temporary_status(*status),
+        _ => false,
+    }
+}
+
+fn is_temporary_status(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 pub struct Trackers {
@@ -64,6 +104,9 @@ pub struct Trackers {
     github: Arc<GithubApp>,
     clickup_api: String,
     client: Client,
+    status_retry: StatusRetry,
+    status_changes_waiting: Notify,
+    status_retries: Mutex<HashMap<EventId, Retry>>,
 }
 
 impl Trackers {
@@ -71,12 +114,16 @@ impl Trackers {
         cluster: Arc<dyn Cluster>,
         github: Arc<GithubApp>,
         clickup_api: &str,
+        status_retry: StatusRetry,
     ) -> Result<Self, TrackerError> {
         Ok(Self {
             cluster,
             github,
             clickup_api: clickup_api.trim_end_matches('/').to_owned(),
             client: https_client(REQUEST_TIMEOUT)?,
+            status_retry,
+            status_changes_waiting: Notify::new(),
+            status_retries: Mutex::default(),
         })
     }
 

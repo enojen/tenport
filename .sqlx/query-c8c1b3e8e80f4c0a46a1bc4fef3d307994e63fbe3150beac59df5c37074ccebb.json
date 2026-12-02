@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into tracker_status_changes (project_id, task_id, status, event_id)\n         values (?, ?, ?, ?)\n         on conflict (project_id, task_id)\n         do update set status = excluded.status, event_id = excluded.event_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "c8c1b3e8e80f4c0a46a1bc4fef3d307994e63fbe3150beac59df5c37074ccebb"
+}

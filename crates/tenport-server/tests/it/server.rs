@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tempfile::TempDir;
 use tenport_server::accounts::{self, GithubLogin, NewUser, Role, Token};
@@ -13,7 +14,7 @@ use tenport_server::name::Name;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
-use tenport_server::tracker::Trackers;
+use tenport_server::tracker::{StatusRetry, Trackers};
 use tokio::net::TcpListener;
 
 use crate::bucket::FakeBucket;
@@ -53,7 +54,14 @@ impl TestServer {
         let github_app =
             Arc::new(GithubApp::new(GITHUB_APP_ID, GITHUB_APP_KEY, &github.url).unwrap());
         let run_credentials = Arc::new(run_credentials_on(cluster.clone(), github_app.clone()));
-        let trackers = Arc::new(Trackers::new(cluster.clone(), github_app, &clickup.url).unwrap());
+        let trackers = Arc::new(
+            Trackers::new(cluster.clone(), github_app, &clickup.url, TEST_STATUS_RETRY).unwrap(),
+        );
+        tokio::spawn(
+            trackers
+                .clone()
+                .send_status_changes_every(db.clone(), Duration::from_secs(3600)),
+        );
         let runs = runs_on(
             cluster.clone(),
             task_archives.clone(),
@@ -138,6 +146,12 @@ fn runs_on(
 fn run_credentials_on(cluster: Arc<FakeCluster>, github: Arc<GithubApp>) -> RunCredentials {
     RunCredentials::new(cluster, RunCredentialKey::new(RUN_CREDENTIAL_KEY), github)
 }
+
+const TEST_STATUS_RETRY: StatusRetry = StatusRetry {
+    first_wait: Duration::from_millis(50),
+    longest_wait: Duration::from_millis(200),
+    give_up_after: time::Duration::hours(24),
+};
 
 pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";
 pub const INJECTOR_TOKEN: &str = "injector-token-for-tests";

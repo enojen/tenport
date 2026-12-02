@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::name::{Name, parsed_text};
-use crate::tasks::TaskId;
+use crate::tasks::{TaskId, TrackerTaskStatus};
 
 const URL_SCHEMES: [&str; 2] = ["https://", "http://"];
 const MAX_LIST_ID_LENGTH: usize = 64;
@@ -85,6 +85,13 @@ pub struct TrackerStatuses {
 }
 
 impl TrackerStatuses {
+    pub fn name_of(&self, status: TrackerTaskStatus) -> Option<&Name> {
+        match status {
+            TrackerTaskStatus::InProgress => self.in_progress.as_ref(),
+            TrackerTaskStatus::Done => self.done.as_ref(),
+        }
+    }
+
     fn names(&self) -> impl Iterator<Item = &Name> {
         [&self.queued, &self.in_progress, &self.done]
             .into_iter()

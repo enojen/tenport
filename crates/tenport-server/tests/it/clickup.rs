@@ -14,6 +14,9 @@ struct Seen {
     tasks: BTreeMap<String, Value>,
     comments: BTreeMap<String, Vec<Value>>,
     authorizations: Vec<String>,
+    lists: BTreeMap<String, Value>,
+    status_changes: Vec<(String, String)>,
+    failures_left: usize,
 }
 
 #[derive(Clone)]
@@ -28,7 +31,8 @@ impl FakeClickUp {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Seen::default()));
         let app = Router::new()
-            .route("/task/{id}", get(task))
+            .route("/task/{id}", get(task).put(change_task))
+            .route("/list/{id}", get(list))
             .route("/task/{id}/comment", get(comments))
             .with_state(seen.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -39,6 +43,24 @@ impl FakeClickUp {
         let mut seen = self.seen.lock().unwrap();
         seen.tasks.insert(id.to_owned(), task);
         seen.comments.insert(id.to_owned(), newest_comments_first);
+    }
+
+    pub fn add_list(&self, id: &str, statuses: &[&str]) {
+        let statuses: Vec<Value> = statuses
+            .iter()
+            .enumerate()
+            .map(|(index, status)| json!({ "status": status, "type": "custom", "orderindex": index }))
+            .collect();
+        let list = json!({ "id": id, "statuses": statuses });
+        self.seen.lock().unwrap().lists.insert(id.to_owned(), list);
+    }
+
+    pub fn fail_next(&self, requests: usize) {
+        self.seen.lock().unwrap().failures_left = requests;
+    }
+
+    pub fn status_changes(&self) -> Vec<(String, String)> {
+        self.seen.lock().unwrap().status_changes.clone()
     }
 
     pub fn authorizations(&self) -> Vec<String> {
@@ -55,12 +77,49 @@ fn note_authorization(seen: &Mutex<Seen>, headers: &HeaderMap) {
     seen.lock().unwrap().authorizations.push(authorization);
 }
 
+fn take_failure(seen: &Mutex<Seen>) -> Result<(), StatusCode> {
+    let mut seen = seen.lock().unwrap();
+    if seen.failures_left == 0 {
+        return Ok(());
+    }
+    seen.failures_left -= 1;
+    Err(StatusCode::SERVICE_UNAVAILABLE)
+}
+
+async fn list(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    take_failure(&seen)?;
+    let seen = seen.lock().unwrap();
+    seen.lists
+        .get(&id)
+        .cloned()
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn change_task(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    take_failure(&seen)?;
+    let mut seen = seen.lock().unwrap();
+    let status = body["status"].as_str().unwrap_or_default().to_owned();
+    seen.status_changes.push((id.clone(), status.clone()));
+    let task = seen.tasks.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
+    task["status"]["status"] = json!(status);
+    Ok(Json(task.clone()))
+}
+
 async fn task(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     note_authorization(&seen, &headers);
+    take_failure(&seen)?;
     let seen = seen.lock().unwrap();
     seen.tasks
         .get(&id)

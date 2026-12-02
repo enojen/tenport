@@ -13,13 +13,14 @@ use tenport_server::http::{self, AppState, Limiter, Limits};
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
-use tenport_server::tracker::{CLICKUP_API, Trackers};
+use tenport_server::tracker::{CLICKUP_API, StatusRetry, Trackers};
 use tenport_server::{accounts, db, logs};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 const USAGE_EXIT: u8 = 2;
 const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
+const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -98,7 +99,12 @@ async fn serve() -> anyhow::Result<()> {
         run_credential_key,
         github.clone(),
     ));
-    let trackers = Arc::new(Trackers::new(cluster.clone(), github, CLICKUP_API)?);
+    let trackers = Arc::new(Trackers::new(
+        cluster.clone(),
+        github,
+        CLICKUP_API,
+        StatusRetry::default(),
+    )?);
     let runs = Runs::new(
         cluster.clone(),
         template,
@@ -115,6 +121,11 @@ async fn serve() -> anyhow::Result<()> {
     tokio::spawn(
         runs.clone()
             .record_finished_runs_every(db.clone(), FINISHED_RUNS_PERIOD),
+    );
+    tokio::spawn(
+        trackers
+            .clone()
+            .send_status_changes_every(db.clone(), STATUS_CHANGES_PERIOD),
     );
     let state = AppState {
         db,

@@ -36,7 +36,10 @@ impl FakeGithub {
         let app = Router::new()
             .route("/repos/{owner}/{repo}/installation", get(installation))
             .route("/app/installations/{id}/access_tokens", post(access_token))
-            .route("/repos/{owner}/{repo}/issues/{number}", get(issue))
+            .route(
+                "/repos/{owner}/{repo}/issues/{number}",
+                get(issue).patch(change_issue),
+            )
             .route(
                 "/repos/{owner}/{repo}/issues/{number}/comments",
                 get(issue_comments),
@@ -58,6 +61,10 @@ impl FakeGithub {
         self.seen.lock().unwrap().authorizations.clone()
     }
 
+    pub fn issue(&self, number: u64) -> Value {
+        self.seen.lock().unwrap().issues[&number].clone()
+    }
+
     pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
         let mut seen = self.seen.lock().unwrap();
         seen.issues.insert(number, issue);
@@ -77,6 +84,17 @@ async fn issue(
         .cloned()
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn change_issue(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, number)): Path<(String, String, u64)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut seen = seen.lock().unwrap();
+    let issue = seen.issues.get_mut(&number).ok_or(StatusCode::NOT_FOUND)?;
+    issue["state"] = body["state"].clone();
+    Ok(Json(issue.clone()))
 }
 
 async fn issue_comments(

@@ -4,7 +4,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqliteExecutor};
 
 use crate::accounts::{self, AccountsError, OrganizationId, Role, UserId};
 use crate::cluster::{Cluster, ClusterError};
@@ -184,10 +184,10 @@ pub async fn find_tracker(
 }
 
 pub async fn find_tracker_of_project(
-    db: &Db,
+    executor: impl SqliteExecutor<'_>,
     project: &ProjectId,
-) -> Result<Option<TrackerSettings>, ProjectsError> {
-    Ok(store::find_tracker(db, project).await?)
+) -> Result<Option<TrackerSettings>, sqlx::Error> {
+    store::find_tracker(executor, project).await
 }
 
 async fn find_secret(

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from tracker_status_changes where project_id = ? and task_id = ? and event_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "10fc88c8d825a6ec9f02fb3e4389fe1149b61aea7d537a17c3bd93cf11b7ab28"
+}
