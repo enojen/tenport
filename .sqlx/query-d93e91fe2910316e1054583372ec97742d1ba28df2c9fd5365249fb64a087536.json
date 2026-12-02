@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "select id, type as \"kind\", subject, actor, at, body from events\n           where subject = ? and (? is null or id > ?)\n           order by id\n           limit ?",
+  "query": "select position, id, actor, at, body from events\n           where subject = ? and position > ?\n           order by position\n           limit ?",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "position",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -15,30 +26,8 @@
         }
       },
       {
-        "name": "kind",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "events",
-            "name": "type"
-          }
-        }
-      },
-      {
-        "name": "subject",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "events",
-            "name": "subject"
-          }
-        }
-      },
-      {
         "name": "actor",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +38,7 @@
       },
       {
         "name": "at",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +49,7 @@
       },
       {
         "name": "body",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,10 +60,9 @@
       }
     ],
     "parameters": {
-      "Right": 4
+      "Right": 3
     },
     "nullable": [
-      false,
       false,
       false,
       false,
@@ -82,5 +70,5 @@
       false
     ]
   },
-  "hash": "ecc0269c47d05840cecc84c27bcdd27d29373b4ff45c36ac6e87b13c6f6fbeed"
+  "hash": "d93e91fe2910316e1054583372ec97742d1ba28df2c9fd5365249fb64a087536"
 }

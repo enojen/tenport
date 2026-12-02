@@ -16,6 +16,15 @@ use crate::{accounts, agents, projects, runs, tasks};
 
 pub use model::{Actor, Entry, Event, EventId};
 
+const APPEND_ATTEMPTS: u32 = 5;
+const UNIQUE_POSITION: &str = "events.position";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Positioned<T> {
+    pub position: i64,
+    pub value: T,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Appended {
     New,
@@ -52,6 +61,10 @@ pub enum EventsError {
 }
 
 impl EventsError {
+    pub fn takes_a_taken_position(&self) -> bool {
+        self.violates_unique(UNIQUE_POSITION)
+    }
+
     pub fn violates_unique(&self, column: &str) -> bool {
         match self {
             Self::Database(sqlx::Error::Database(error)) => {
@@ -83,6 +96,18 @@ pub async fn append_all(
 }
 
 pub async fn append_entries(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>, EventsError> {
+    let mut attempt = 1;
+    loop {
+        match append_once(db, entries).await {
+            Err(error) if error.takes_a_taken_position() && attempt < APPEND_ATTEMPTS => {
+                attempt += 1;
+            }
+            appended => return appended,
+        }
+    }
+}
+
+async fn append_once(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>, EventsError> {
     let mut tx = db.begin().await?;
     let mut appended = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -95,15 +120,21 @@ pub async fn append_entries(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>,
 pub async fn list_of_subject(
     db: &Db,
     subject: &str,
-    after: Option<&EventId>,
+    after: Option<i64>,
     limit: i64,
-) -> Result<Vec<Entry>, EventsError> {
-    let after = after.map(EventId::to_string);
-    let rows = store::list_events_of_subject(db, subject, after.as_deref(), limit).await?;
-    rows.iter().map(entry).collect()
+) -> Result<Vec<Positioned<Entry>>, EventsError> {
+    let rows = store::list_events_of_subject(db, subject, after.unwrap_or(0), limit).await?;
+    rows.iter().map(positioned_entry).collect()
 }
 
-fn entry(row: &store::Row) -> Result<Entry, EventsError> {
+fn positioned_entry(row: &store::PositionedRow) -> Result<Positioned<Entry>, EventsError> {
+    Ok(Positioned {
+        position: row.position,
+        value: entry(row)?,
+    })
+}
+
+fn entry(row: &store::PositionedRow) -> Result<Entry, EventsError> {
     Ok(Entry {
         id: EventId::parse(&row.id).map_err(unreadable(&row.id))?,
         at: OffsetDateTime::parse(&row.at, &Rfc3339).map_err(unreadable(&row.id))?,

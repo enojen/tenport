@@ -11,7 +11,9 @@ use time::OffsetDateTime;
 
 use crate::accounts::UserId;
 use crate::db::Db;
-use crate::events::{self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Stamp};
+use crate::events::{
+    self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
+};
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
@@ -94,21 +96,28 @@ pub async fn list_events(
     user: &UserId,
     project: &ProjectId,
     task: &TaskId,
-    after: Option<&EventId>,
+    after: Option<i64>,
     limit: i64,
-) -> Result<Vec<Reported>, TasksError> {
+) -> Result<Vec<Positioned<Reported>>, TasksError> {
     projects::require_member(db, user, project).await?;
     let subject = model::task_subject(project, task);
     let entries = events::list_of_subject(db, &subject, after, limit).await?;
-    Ok(entries.into_iter().filter_map(reported).collect())
+    Ok(entries
+        .into_iter()
+        .filter_map(positioned_reported)
+        .collect())
 }
 
-fn reported(entry: Entry) -> Option<Reported> {
-    match entry.event {
-        Event::Tasks(event) => Some(Reported {
-            id: entry.id,
-            at: entry.at,
-            event,
+fn positioned_reported(positioned: Positioned<Entry>) -> Option<Positioned<Reported>> {
+    let Positioned { position, value } = positioned;
+    match value.event {
+        Event::Tasks(event) => Some(Positioned {
+            position,
+            value: Reported {
+                id: value.id,
+                at: value.at,
+                event,
+            },
         }),
         _ => None,
     }

@@ -983,6 +983,36 @@
         ],
         "type": "object"
       },
+      "StoredEvent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TasksEvent"
+          },
+          {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "example": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40",
+                "type": "string"
+              },
+              "position": {
+                "example": 3,
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "position",
+              "id",
+              "at"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TaskArchiveState": {
         "enum": [
           "deleted",
@@ -2623,13 +2653,13 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/ReportedEvent"
+                    "$ref": "#/components/schemas/StoredEvent"
                   },
                   "type": "array"
                 }
               }
             },
-            "description": "The events of the task, by event id, the oldest first; `after` takes an event id and gives only the events after it. A Link header with rel=\"next\" gives the next page",
+            "description": "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page",
             "headers": {
               "Link": {
                 "description": "The next page, when there is one",
@@ -2647,7 +2677,7 @@
                 }
               }
             },
-            "description": "Not a task id or a project id, a limit out of 1 to 100, or an after that is not an event id"
+            "description": "Not a task id or a project id, a limit out of 1 to 100, or an after that is not a position"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

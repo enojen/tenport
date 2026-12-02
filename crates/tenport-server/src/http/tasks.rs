@@ -10,7 +10,7 @@ use super::auth::CurrentUser;
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
-use crate::events::{EventId, EventsError};
+use crate::events::{EventId, EventsError, Positioned};
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
 use crate::tasks::{self, Reported, TaskId, TasksError, TasksEvent};
@@ -71,8 +71,21 @@ pub async fn delete_task(
     }))
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct ReportedEvent {
+    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
+    id: EventId,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    at: OffsetDateTime,
+    #[serde(flatten)]
+    event: TasksEvent,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StoredEvent {
+    #[schema(example = 3)]
+    position: i64,
     #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
     id: EventId,
     #[serde(with = "time::serde::rfc3339")]
@@ -126,9 +139,9 @@ pub async fn record_events(
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject, PageQuery),
     responses(
-        (status = OK, description = "The events of the task, by event id, the oldest first; `after` takes an event id and gives only the events after it. A Link header with rel=\"next\" gives the next page", body = Vec<ReportedEvent>,
+        (status = OK, description = "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page", body = Vec<StoredEvent>,
             headers(("Link" = String, description = "The next page, when there is one"))),
-        (status = BAD_REQUEST, description = "Not a task id or a project id, a limit out of 1 to 100, or an after that is not an event id", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_REQUEST, description = "Not a task id or a project id, a limit out of 1 to 100, or an after that is not a position", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, response = NotMember),
     ),
 )]
@@ -139,30 +152,31 @@ pub async fn list_task_events(
     Path(task): Path<TaskId>,
     Query(query): Query<TaskProject>,
     Query(page): Query<PageQuery>,
-) -> Result<Paged<ReportedEvent>, HttpError> {
+) -> Result<Paged<StoredEvent>, HttpError> {
     let page = Page::try_from(page)?;
-    let after = page.parse_after(EventId::parse)?;
+    let after = page.parse_after(str::parse::<i64>)?;
     let found = tasks::list_events(
         &state.db,
         &user.id,
         &query.project,
         &task,
-        after.as_ref(),
+        after,
         page.rows_to_read(),
     )
     .await?;
-    let events = found.into_iter().map(ReportedEvent::from).collect();
+    let events = found.into_iter().map(StoredEvent::from).collect();
     Ok(Paged::new(events, &page, &uri, |event| {
-        event.id.to_string()
+        event.position.to_string()
     }))
 }
 
-impl From<Reported> for ReportedEvent {
-    fn from(reported: Reported) -> Self {
+impl From<Positioned<Reported>> for StoredEvent {
+    fn from(positioned: Positioned<Reported>) -> Self {
         Self {
-            id: reported.id,
-            at: reported.at,
-            event: reported.event,
+            position: positioned.position,
+            id: positioned.value.id,
+            at: positioned.value.at,
+            event: positioned.value.event,
         }
     }
 }
