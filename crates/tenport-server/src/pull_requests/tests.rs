@@ -209,3 +209,86 @@ fn the_statuses_of_tenbox_are_not_ci() {
         CiResult::Pass
     );
 }
+
+use super::expected_ci::{
+    BranchRule, FileContent, FileEntry, decoded_text, has_required_status_checks, is_workflow_file,
+    runs_on_pull_requests,
+};
+
+#[test]
+fn a_workflow_runs_on_a_pull_request_named_alone() {
+    assert!(runs_on_pull_requests("on: pull_request\njobs: {}\n").unwrap());
+    assert!(runs_on_pull_requests("on: pull_request_target\n").unwrap());
+}
+
+#[test]
+fn a_workflow_runs_on_a_pull_request_in_a_list() {
+    assert!(runs_on_pull_requests("on: [push, pull_request]\n").unwrap());
+    assert!(runs_on_pull_requests("on:\n  - push\n  - pull_request\n").unwrap());
+}
+
+#[test]
+fn a_workflow_runs_on_a_pull_request_in_a_map() {
+    let workflow = "name: CI\non:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n";
+    assert!(runs_on_pull_requests(workflow).unwrap());
+    assert!(runs_on_pull_requests("\"on\":\n  pull_request:\n    types: [opened]\n").unwrap());
+}
+
+#[test]
+fn a_workflow_on_push_or_schedule_only_does_not_run_on_pull_requests() {
+    assert!(!runs_on_pull_requests("on: push\n").unwrap());
+    assert!(!runs_on_pull_requests("on: [push, workflow_dispatch]\n").unwrap());
+    assert!(!runs_on_pull_requests("on:\n  schedule:\n    - cron: '0 3 * * *'\n").unwrap());
+    assert!(!runs_on_pull_requests("name: no triggers\n").unwrap());
+}
+
+#[test]
+fn a_workflow_that_is_not_yaml_is_an_error() {
+    assert!(runs_on_pull_requests("on: [push\n").is_err());
+}
+
+#[test]
+fn only_a_required_status_checks_rule_requires_checks() {
+    let rule = |kind: &str| BranchRule {
+        kind: kind.to_owned(),
+    };
+    assert!(has_required_status_checks(&[
+        rule("deletion"),
+        rule("required_status_checks")
+    ]));
+    assert!(!has_required_status_checks(&[
+        rule("deletion"),
+        rule("pull_request")
+    ]));
+    assert!(!has_required_status_checks(&[]));
+}
+
+#[test]
+fn only_yaml_files_are_workflows() {
+    let entry = |path: &str, kind: &str| FileEntry {
+        path: path.to_owned(),
+        kind: kind.to_owned(),
+    };
+    assert!(is_workflow_file(&entry(".github/workflows/ci.yml", "file")));
+    assert!(is_workflow_file(&entry(
+        ".github/workflows/ci.yaml",
+        "file"
+    )));
+    assert!(!is_workflow_file(&entry(
+        ".github/workflows/README.md",
+        "file"
+    )));
+    assert!(!is_workflow_file(&entry(
+        ".github/workflows/old.yml",
+        "dir"
+    )));
+}
+
+#[test]
+fn a_file_in_base64_lines_is_decoded() {
+    let file = FileContent {
+        content: "b246IHB1bGxf\ncmVxdWVzdAo=\n".to_owned(),
+        encoding: "base64".to_owned(),
+    };
+    assert_eq!(decoded_text(&file).as_deref(), Some("on: pull_request\n"));
+}

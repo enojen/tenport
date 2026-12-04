@@ -79,7 +79,7 @@ pub struct PullRequestProject {
     post,
     path = "/pull-requests",
     security(("bearer" = [])),
-    request_body(content = NewPullRequest, description = "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Tenport never merges"),
+    request_body(content = NewPullRequest, description = "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.ci_finished with `none` at once; else the CI stays `pending` until it finishes. Tenport never merges"),
     responses(
         (status = CREATED, description = "A new pull request is open; Tenport wrote pr.opened", body = PullRequest),
         (status = OK, description = "The open pull request of the branch has the new title and body", body = PullRequest),
@@ -154,7 +154,7 @@ pub async fn list_pull_requests(
     security(("bearer" = [])),
     params(("number" = i64, Path, description = "The number of the pull request on GitHub"), PullRequestProject),
     responses(
-        (status = OK, description = "The pull request as Tenport stored it. Tenport polls GitHub every 30 seconds for the open ones: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`", body = PullRequest),
+        (status = OK, description = "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport polls GitHub every 30 seconds for the open ones and takes GitHub's webhooks: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`", body = PullRequest),
         (status = BAD_REQUEST, description = "Not a number or a project id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, response = NotMember),
         (status = NOT_FOUND, description = "Tenport opened no such pull request in the project", body = Problem, content_type = PROBLEM_JSON),
@@ -166,7 +166,10 @@ pub async fn find_pull_request(
     Path(number): Path<PullRequestNumber>,
     Query(query): Query<PullRequestProject>,
 ) -> Result<Json<PullRequest>, HttpError> {
-    let found = pull_requests::find(&state.db, &user.id, &query.project, number).await?;
+    let found = state
+        .pull_requests
+        .find_with_live_mergeable(&state.db, &user.id, &query.project, number)
+        .await?;
     Ok(Json(found.into()))
 }
 

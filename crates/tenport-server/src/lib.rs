@@ -9,6 +9,7 @@ pub mod events;
 #[cfg(test)]
 mod fixtures;
 pub mod github;
+pub mod github_webhooks;
 pub mod http;
 pub mod https_client;
 mod id;

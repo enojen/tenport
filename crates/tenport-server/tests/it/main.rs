@@ -5,6 +5,7 @@ mod clickup;
 mod commands;
 mod events;
 mod github;
+mod github_webhooks;
 mod health;
 mod http;
 mod openapi;

@@ -8,6 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -35,6 +37,8 @@ struct Seen {
     statuses: BTreeMap<String, Vec<Value>>,
     comparisons: BTreeMap<String, String>,
     not_modified: usize,
+    workflows: BTreeMap<String, String>,
+    branches_with_required_checks: BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -80,6 +84,11 @@ impl FakeGithub {
             )
             .route("/repos/{owner}/{repo}/commits/{sha}/status", get(status))
             .route("/repos/{owner}/{repo}/compare/{range}", get(compare))
+            .route(
+                "/repos/{owner}/{repo}/rules/branches/{*branch}",
+                get(branch_rules),
+            )
+            .route("/repos/{owner}/{repo}/contents/{*path}", get(contents))
             .route("/graphql", post(graphql))
             .with_state(seen.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -188,6 +197,16 @@ impl FakeGithub {
     pub fn close_pull(&self, number: u64) {
         let mut seen = self.seen.lock().unwrap();
         seen.pulls.get_mut(&number).unwrap()["state"] = json!("closed");
+    }
+
+    pub fn add_workflow(&self, name: &str, text: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.workflows.insert(name.to_owned(), text.to_owned());
+    }
+
+    pub fn require_status_checks(&self, branch: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.branches_with_required_checks.insert(branch.to_owned());
     }
 
     pub fn not_modified(&self) -> usize {
@@ -510,4 +529,62 @@ async fn compare(
     let seen = seen.lock().unwrap();
     let status = seen.comparisons.get(&range).ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(json!({ "status": status })))
+}
+
+const WORKFLOWS_FOLDER: &str = ".github/workflows";
+
+async fn branch_rules(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, branch)): Path<(String, String, String)>,
+) -> Json<Value> {
+    let seen = seen.lock().unwrap();
+    if !seen.branches_with_required_checks.contains(&branch) {
+        return Json(json!([]));
+    }
+    Json(json!([{
+        "type": "required_status_checks",
+        "parameters": { "required_status_checks": [{ "context": "build" }] }
+    }]))
+}
+
+async fn contents(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, path)): Path<(String, String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let seen = seen.lock().unwrap();
+    if path == WORKFLOWS_FOLDER {
+        return workflow_entries(&seen.workflows);
+    }
+    let name = path
+        .strip_prefix(WORKFLOWS_FOLDER)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let text = seen.workflows.get(name).ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(json!({
+        "type": "file",
+        "path": path,
+        "encoding": "base64",
+        "content": base64_in_lines(text)
+    })))
+}
+
+fn workflow_entries(workflows: &BTreeMap<String, String>) -> Result<Json<Value>, StatusCode> {
+    if workflows.is_empty() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let entries: Vec<Value> = workflows
+        .keys()
+        .map(|name| json!({ "name": name, "path": format!("{WORKFLOWS_FOLDER}/{name}"), "type": "file" }))
+        .collect();
+    Ok(Json(Value::Array(entries)))
+}
+
+fn base64_in_lines(text: &str) -> String {
+    let encoded = STANDARD.encode(text);
+    let lines: Vec<&str> = encoded
+        .as_bytes()
+        .chunks(60)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect();
+    lines.join("\n")
 }

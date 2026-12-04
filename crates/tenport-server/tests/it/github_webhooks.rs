@@ -1,0 +1,495 @@
+use reqwest::{Response, StatusCode};
+use ring::hmac;
+use serde_json::{Value, json};
+use tenport_server::accounts::{Role, Token};
+
+use crate::pull_requests::{
+    HEAD, NEW_HEAD, REPO, post_pull_request, task_with_checks, task_with_checks_and_no_ci, wanted,
+};
+use crate::runs::get;
+use crate::server::{GITHUB_WEBHOOK_SECRET, TestServer};
+
+const MERGE_COMMIT: &str = "7d1f0c2b3a4e5f60718293a4b5c6d7e8f9a0b1c2";
+
+fn signature(secret: &str, body: &[u8]) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    format!("sha256={}", hex::encode(hmac::sign(&key, body).as_ref()))
+}
+
+async fn post_webhook_signed(
+    server: &TestServer,
+    event: &str,
+    payload: &Value,
+    signature: Option<String>,
+) -> Response {
+    let body = payload.to_string();
+    let mut request = reqwest::Client::new()
+        .post(server.url("/github/webhook"))
+        .header("content-type", "application/json")
+        .header("x-github-event", event)
+        .header("x-github-delivery", "72d3162e-cc78-11e3-81ab-4c9367dc0958")
+        .body(body);
+    if let Some(signature) = signature {
+        request = request.header("x-hub-signature-256", signature);
+    }
+    request.send().await.unwrap()
+}
+
+async fn post_webhook(server: &TestServer, event: &str, payload: &Value) -> Response {
+    let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
+    let response = post_webhook_signed(server, event, payload, Some(signed)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    response
+}
+
+fn repository() -> Value {
+    json!({ "full_name": REPO })
+}
+
+fn pull_request_changed(action: &str, number: u64) -> Value {
+    json!({
+        "action": action,
+        "number": number,
+        "pull_request": { "number": number },
+        "repository": repository()
+    })
+}
+
+fn check_run_completed(sha: &str) -> Value {
+    json!({
+        "action": "completed",
+        "check_run": { "head_sha": sha, "status": "completed", "conclusion": "success" },
+        "repository": repository()
+    })
+}
+
+fn check_run(status: &str, conclusion: Option<&str>) -> Value {
+    json!({ "name": "build", "status": status, "conclusion": conclusion })
+}
+
+async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
+    let project = task_with_checks(server, token, None).await;
+    let response = post_pull_request(server, token, wanted(&project, "Adds it.", false)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    project
+}
+
+async fn events_of_type(server: &TestServer, kind: &str) -> Vec<Value> {
+    let bodies: Vec<String> =
+        sqlx::query_scalar("select body from events where type = ? order by rowid")
+            .bind(kind)
+            .fetch_all(&server.db)
+            .await
+            .unwrap();
+    bodies
+        .iter()
+        .map(|body| serde_json::from_str(body).unwrap())
+        .collect()
+}
+
+async fn actors_of_type(server: &TestServer, kind: &str) -> Vec<String> {
+    sqlx::query_scalar("select actor from events where type = ? order by rowid")
+        .bind(kind)
+        .fetch_all(&server.db)
+        .await
+        .unwrap()
+}
+
+async fn count_events(server: &TestServer) -> i64 {
+    sqlx::query_scalar("select count(*) from events")
+        .fetch_one(&server.db)
+        .await
+        .unwrap()
+}
+
+async fn stored_pull_request_12(server: &TestServer, project: &str) -> (String, Option<String>) {
+    sqlx::query_as("select state, ci from pull_requests where project_id = ? and number = 12")
+        .bind(project)
+        .fetch_one(&server.db)
+        .await
+        .unwrap()
+}
+
+fn ci_finished(project: &str, sha: &str, ci: &str) -> Value {
+    json!({
+        "type": "pr.ci_finished",
+        "project": project,
+        "task": "TEN-301",
+        "number": 12,
+        "sha": sha,
+        "ci": ci
+    })
+}
+
+#[tokio::test]
+async fn a_webhook_with_a_bad_or_missing_signature_is_unauthorized() {
+    let server = TestServer::start().await;
+    let payload = json!({ "zen": "Keep it logically awesome." });
+    let wrong = signature("another secret", payload.to_string().as_bytes());
+
+    let bad = post_webhook_signed(&server, "ping", &payload, Some(wrong)).await;
+    let missing = post_webhook_signed(&server, "ping", &payload, None).await;
+
+    assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn ping_is_answered() {
+    let server = TestServer::start().await;
+
+    post_webhook(
+        &server,
+        "ping",
+        &json!({ "zen": "Keep it logically awesome.", "hook_id": 1 }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn without_a_webhook_secret_the_route_is_not_found() {
+    let server = TestServer::start_without_github_webhook_secret().await;
+    let payload = json!({ "zen": "Keep it logically awesome." });
+    let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
+
+    let response = post_webhook_signed(&server, "ping", &payload, Some(signed)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_merged_pull_request_writes_pr_merged_once() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.merged").await,
+        vec![json!({
+            "type": "pr.merged",
+            "project": project,
+            "task": "TEN-301",
+            "number": 12,
+            "merge_commit_sha": MERGE_COMMIT,
+            "head_in_base": true
+        })]
+    );
+    assert_eq!(actors_of_type(&server, "pr.merged").await, vec!["server"]);
+}
+
+#[tokio::test]
+async fn a_merge_with_a_finished_ci_records_the_ci() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("success"))]);
+
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.ci_finished").await,
+        vec![ci_finished(&project, HEAD, "pass")]
+    );
+    assert_eq!(
+        stored_pull_request_12(&server, &project).await,
+        ("merged".to_owned(), Some("pass".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_new_push_writes_pr_synchronized_and_waits_for_the_expected_ci() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.push_branch("TEN-301", NEW_HEAD);
+
+    post_webhook(
+        &server,
+        "pull_request",
+        &pull_request_changed("synchronize", 12),
+    )
+    .await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.synchronized").await,
+        vec![json!({
+            "type": "pr.synchronized",
+            "project": project,
+            "task": "TEN-301",
+            "number": 12,
+            "head_sha": NEW_HEAD
+        })]
+    );
+    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    assert_eq!(
+        stored_pull_request_12(&server, &project).await,
+        ("open".to_owned(), Some("pending".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_completed_check_run_writes_pr_ci_finished_pass() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("success"))]);
+
+    post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
+    post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.ci_finished").await,
+        vec![ci_finished(&project, HEAD, "pass")]
+    );
+    assert_eq!(
+        actors_of_type(&server, "pr.ci_finished").await,
+        vec!["server"]
+    );
+}
+
+#[tokio::test]
+async fn a_check_run_with_other_checks_still_running_writes_nothing() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    opened_pull_request(&server, &token).await;
+    server.github.set_check_runs(
+        HEAD,
+        vec![
+            check_run("completed", Some("success")),
+            check_run("in_progress", None),
+        ],
+    );
+
+    post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
+
+    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_ci_that_finishes_after_the_merge_is_still_recorded() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("in_progress", None)]);
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("failure"))]);
+
+    post_webhook(
+        &server,
+        "check_suite",
+        &json!({
+            "action": "completed",
+            "check_suite": { "head_sha": HEAD, "conclusion": "failure" },
+            "repository": repository()
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.ci_finished").await,
+        vec![ci_finished(&project, HEAD, "fail")]
+    );
+    assert_eq!(
+        stored_pull_request_12(&server, &project).await,
+        ("merged".to_owned(), Some("fail".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_commit_status_finishes_the_ci() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.set_statuses(
+        HEAD,
+        vec![json!({ "state": "success", "context": "ci/build" })],
+    );
+
+    post_webhook(
+        &server,
+        "status",
+        &json!({ "sha": HEAD, "state": "success", "context": "ci/build", "repository": repository() }),
+    )
+    .await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.ci_finished").await,
+        vec![ci_finished(&project, HEAD, "pass")]
+    );
+}
+
+#[tokio::test]
+async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_request_opens() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks_and_no_ci(&server, &token, None).await;
+
+    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
+    assert_eq!(
+        events_of_type(&server, "pr.ci_finished").await,
+        vec![ci_finished(&project, HEAD, "none")]
+    );
+}
+
+#[tokio::test]
+async fn a_workflow_on_pull_request_keeps_the_ci_pending() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks(&server, &token, None).await;
+
+    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+
+    assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
+    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_workflow_on_push_only_is_no_ci_of_the_pull_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    server
+        .github
+        .add_workflow("release.yaml", "on:\n  push:\n    tags: ['v*']\n");
+    let project = task_with_checks_and_no_ci(&server, &token, None).await;
+
+    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+
+    assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
+}
+
+#[tokio::test]
+async fn required_status_checks_of_the_base_keep_the_ci_pending() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    server.github.require_status_checks("main");
+    let project = task_with_checks_and_no_ci(&server, &token, None).await;
+
+    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+
+    assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
+    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+}
+
+#[tokio::test]
+async fn reading_a_pull_request_writes_pr_mergeable_changed() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.set_mergeable(12, Some(false), "dirty");
+
+    let read: Value = get(
+        &server,
+        &token,
+        &format!("/pull-requests/12?project={project}"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    get(
+        &server,
+        &token,
+        &format!("/pull-requests/12?project={project}"),
+    )
+    .await;
+
+    assert_eq!(read["mergeable"], false);
+    assert_eq!(read["mergeable_state"], "dirty");
+    assert_eq!(
+        events_of_type(&server, "pr.mergeable_changed").await,
+        vec![json!({
+            "type": "pr.mergeable_changed",
+            "project": project,
+            "task": "TEN-301",
+            "number": 12,
+            "mergeable": false,
+            "mergeable_state": "dirty"
+        })]
+    );
+}
+
+#[tokio::test]
+async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    opened_pull_request(&server, &token).await;
+    server.github.set_mergeable(12, Some(true), "clean");
+
+    post_webhook(
+        &server,
+        "push",
+        &json!({ "ref": "refs/heads/other", "repository": repository() }),
+    )
+    .await;
+    assert!(
+        events_of_type(&server, "pr.mergeable_changed")
+            .await
+            .is_empty()
+    );
+    post_webhook(
+        &server,
+        "push",
+        &json!({ "ref": "refs/heads/main", "repository": repository() }),
+    )
+    .await;
+
+    let changed = events_of_type(&server, "pr.mergeable_changed").await;
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["mergeable_state"], "clean");
+}
+
+#[tokio::test]
+async fn a_pull_request_that_tenport_does_not_know_is_ignored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    opened_pull_request(&server, &token).await;
+    let before = count_events(&server).await;
+
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 99)).await;
+    post_webhook(
+        &server,
+        "check_run",
+        &check_run_completed("0123456789abcdef0123456789abcdef01234567"),
+    )
+    .await;
+    post_webhook(
+        &server,
+        "pull_request",
+        &pull_request_changed("labeled", 12),
+    )
+    .await;
+    post_webhook(&server, "issues", &json!({ "action": "opened" })).await;
+
+    assert_eq!(count_events(&server).await, before);
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_the_event_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let payload = json!({ "action": "closed" });
+    let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
+
+    let response = post_webhook_signed(&server, "pull_request", &payload, Some(signed)).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}

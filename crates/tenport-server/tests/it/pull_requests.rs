@@ -7,10 +7,12 @@ use crate::server::TestServer;
 
 mod polling;
 
-const REPO: &str = "enojen/tenport";
-const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+pub const REPO: &str = "enojen/tenport";
+pub const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OLD_HEAD: &str = "9b0ab1fa0c3e5e0a3f1b5e2d7c4a8b6e1f0d2c3a";
-const NEW_HEAD: &str = "c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4";
+pub const NEW_HEAD: &str = "c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4";
+pub const PULL_REQUEST_WORKFLOW: &str =
+    "on: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n";
 const STARTED_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const FAST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
 const FULL_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f42";
@@ -26,7 +28,7 @@ async fn post_events(server: &TestServer, token: &Token, body: Value) {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
-async fn post_pull_request(server: &TestServer, token: &Token, body: Value) -> Response {
+pub async fn post_pull_request(server: &TestServer, token: &Token, body: Value) -> Response {
     reqwest::Client::new()
         .post(server.url("/pull-requests"))
         .bearer_auth(token.expose())
@@ -65,11 +67,20 @@ fn check_finished(id: &str, project: &str, tier: &str, sha: &str, summary: &str)
     check
 }
 
-fn wanted(project: &str, description: &str, ready: bool) -> Value {
+pub fn wanted(project: &str, description: &str, ready: bool) -> Value {
     json!({ "project": project, "task": "TEN-301", "description": description, "ready": ready })
 }
 
-async fn task_with_checks(server: &TestServer, token: &Token, title: Option<&str>) -> String {
+pub async fn task_with_checks(server: &TestServer, token: &Token, title: Option<&str>) -> String {
+    server.github.add_workflow("ci.yml", PULL_REQUEST_WORKFLOW);
+    task_with_checks_and_no_ci(server, token, title).await
+}
+
+pub async fn task_with_checks_and_no_ci(
+    server: &TestServer,
+    token: &Token,
+    title: Option<&str>,
+) -> String {
     let project = project_of(server, token).await;
     server.github.install(REPO);
     server.github.push_branch("TEN-301", HEAD);
