@@ -2,10 +2,13 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 
 use super::model::{
     Project, ProjectAdded, ProjectId, ProjectSecret, Repo, SecretChanged, SecretState,
+    TrackerChanged,
 };
 use crate::accounts::{OrganizationId, Role, UserId};
 use crate::events::Stamp;
 use crate::name::Name;
+use crate::tasks::TaskId;
+use crate::tracker::{ListId, TrackerKind, TrackerSettings, TrackerStatuses};
 
 pub async fn insert_project(
     conn: &mut SqliteConnection,
@@ -164,4 +167,80 @@ pub async fn list_secrets_of_project(
     )
     .fetch_all(executor)
     .await
+}
+
+pub async fn insert_tracker(
+    conn: &mut SqliteConnection,
+    changed: &TrackerChanged,
+    stamp: &Stamp<'_>,
+) -> Result<(), sqlx::Error> {
+    let tracker = &changed.tracker;
+    sqlx::query!(
+        "insert into project_trackers (project_id, kind, queued_status, in_progress_status,
+                                       done_status, list, parent, changed_at, changed_by)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict (project_id)
+         do update set kind = excluded.kind, queued_status = excluded.queued_status,
+                       in_progress_status = excluded.in_progress_status,
+                       done_status = excluded.done_status, list = excluded.list,
+                       parent = excluded.parent, changed_at = excluded.changed_at,
+                       changed_by = excluded.changed_by",
+        changed.project,
+        tracker.kind,
+        tracker.statuses.queued,
+        tracker.statuses.in_progress,
+        tracker.statuses.done,
+        tracker.list,
+        tracker.parent,
+        stamp.at,
+        stamp.actor,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_tracker(
+    conn: &mut SqliteConnection,
+    project: &ProjectId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("delete from project_trackers where project_id = ?", project)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+struct TrackerRow {
+    kind: TrackerKind,
+    queued: Option<Name>,
+    in_progress: Option<Name>,
+    done: Option<Name>,
+    list: Option<ListId>,
+    parent: Option<TaskId>,
+}
+
+pub async fn find_tracker(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+) -> Result<Option<TrackerSettings>, sqlx::Error> {
+    let row = sqlx::query_as!(
+        TrackerRow,
+        r#"select kind as "kind: _", queued_status as "queued: _",
+                  in_progress_status as "in_progress: _", done_status as "done: _",
+                  list as "list: _", parent as "parent: _"
+           from project_trackers where project_id = ?"#,
+        project,
+    )
+    .fetch_optional(executor)
+    .await?;
+    Ok(row.map(|row| TrackerSettings {
+        kind: row.kind,
+        statuses: TrackerStatuses {
+            queued: row.queued,
+            in_progress: row.in_progress,
+            done: row.done,
+        },
+        list: row.list,
+        parent: row.parent,
+    }))
 }

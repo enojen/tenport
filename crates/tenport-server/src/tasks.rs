@@ -18,12 +18,17 @@ use crate::projects::{self, ProjectId, ProjectsError};
 use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
-pub use model::{TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent};
+pub use model::{
+    TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
+    TrackerStatusChanged, TrackerTaskStatus,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TasksError {
     #[error("only Tenport writes {kind}: send DELETE /tasks/{{task}}?project=<id>")]
     EventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}, after it changes the status in the tracker")]
+    TrackerEventNotAllowed { kind: &'static str },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
     #[error(transparent)]
@@ -32,6 +37,8 @@ pub enum TasksError {
     TaskArchives(#[from] TaskArchivesError),
     #[error(transparent)]
     Events(#[from] EventsError),
+    #[error("cannot read the tracker status changes: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
 #[derive(Debug, Clone)]
@@ -129,14 +136,34 @@ pub(crate) async fn apply(
     stamp: &Stamp<'_>,
 ) -> Result<(), ApplyError> {
     match event {
-        TasksEvent::TaskStarted(started) => refuse_unless(
-            store::insert_task(conn, started, stamp).await?,
-            "the task is open already",
-        ),
-        TasksEvent::TaskClosed(closed) => refuse_unless(
-            store::update_task_closed(conn, closed, stamp).await?,
-            "the task is not open",
-        ),
+        TasksEvent::TaskStarted(started) => {
+            refuse_unless(
+                store::insert_task(conn, started, stamp).await?,
+                "the task is open already",
+            )?;
+            queue_status_change(
+                conn,
+                &started.project,
+                &started.task,
+                TrackerTaskStatus::InProgress,
+                stamp,
+            )
+            .await
+        }
+        TasksEvent::TaskClosed(closed) => {
+            refuse_unless(
+                store::update_task_closed(conn, closed, stamp).await?,
+                "the task is not open",
+            )?;
+            queue_status_change(
+                conn,
+                &closed.project,
+                &closed.task,
+                TrackerTaskStatus::Done,
+                stamp,
+            )
+            .await
+        }
         TasksEvent::TaskDeleted(deleted) => Ok(store::delete_task(conn, deleted).await?),
         TasksEvent::SessionStarted(_)
         | TasksEvent::SessionStopped(_)
@@ -152,18 +179,43 @@ pub(crate) async fn apply(
         | TasksEvent::PrOpened(_)
         | TasksEvent::CardOpened(_)
         | TasksEvent::CardAnswered(_) => Ok(()),
+        TasksEvent::TrackerStatusChanged(changed) => {
+            Ok(store::delete_tracker_status_change(conn, changed).await?)
+        }
     }
 }
 
+async fn queue_status_change(
+    conn: &mut SqliteConnection,
+    project: &ProjectId,
+    task: &TaskId,
+    status: TrackerTaskStatus,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    let tracker = projects::find_tracker_of_project(&mut *conn, project).await?;
+    let named = tracker.is_some_and(|tracker| tracker.statuses.name_of(status).is_some());
+    if named {
+        store::insert_tracker_status_change(conn, project, task, status, stamp).await?;
+    }
+    Ok(())
+}
+
+pub async fn list_tracker_status_changes(db: &Db) -> Result<Vec<TrackerStatusChange>, TasksError> {
+    Ok(store::list_tracker_status_changes(db).await?)
+}
+
 fn require_allowed_events(reported: &[Reported]) -> Result<(), TasksError> {
-    match reported
+    reported
         .iter()
-        .find(|r| matches!(r.event, TasksEvent::TaskDeleted(_)))
-    {
-        Some(r) => Err(TasksError::EventNotAllowed {
-            kind: r.event.kind(),
-        }),
-        None => Ok(()),
+        .try_for_each(|reported| require_allowed_event(&reported.event))
+}
+
+fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
+    let kind = event.kind();
+    match event {
+        TasksEvent::TaskDeleted(_) => Err(TasksError::EventNotAllowed { kind }),
+        TasksEvent::TrackerStatusChanged(_) => Err(TasksError::TrackerEventNotAllowed { kind }),
+        _ => Ok(()),
     }
 }
 

@@ -1,0 +1,515 @@
+use reqwest::{Response, StatusCode};
+use serde_json::{Value, json};
+use tenport_server::accounts::{Role, Token};
+
+use crate::runs::{get, project_of};
+use crate::server::TestServer;
+
+const CLICKUP_KEY: &str = "pk_not_a_real_key";
+
+async fn put(server: &TestServer, token: &Token, path: &str, body: Value) -> Response {
+    reqwest::Client::new()
+        .put(server.url(path))
+        .bearer_auth(token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn delete(server: &TestServer, token: &Token, path: &str) -> Response {
+    reqwest::Client::new()
+        .delete(server.url(path))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+}
+
+fn clickup_tracker() -> Value {
+    json!({
+        "kind": "clickup",
+        "statuses": { "queued": "to do", "in_progress": "in progress", "done": "complete" },
+        "list": "901234567",
+        "parent": null
+    })
+}
+
+async fn with_clickup_tracker(server: &TestServer, token: &Token) -> String {
+    let project = project_of(server, token).await;
+    let tracker = format!("/projects/{project}/tracker");
+    assert_eq!(
+        put(server, token, &tracker, clickup_tracker())
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let key = format!("/projects/{project}/secrets/tracker_api_key");
+    let written = put(server, token, &key, json!({ "value": CLICKUP_KEY })).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    project
+}
+
+async fn with_github_tracker(server: &TestServer, token: &Token) -> String {
+    let project = project_of(server, token).await;
+    let body = json!({ "kind": "github", "statuses": { "done": "closed" } });
+    let written = put(server, token, &format!("/projects/{project}/tracker"), body).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    project
+}
+
+#[tokio::test]
+async fn an_admin_sets_the_tracker_and_a_member_reads_it() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let member = server.add_user("Wegobi", "ali", Role::Member).await;
+    let project = project_of(&server, &admin).await;
+    let path = format!("/projects/{project}/tracker");
+    let written = put(&server, &admin, &path, clickup_tracker()).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    let read = get(&server, &member, &path).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(read.json::<Value>().await.unwrap(), clickup_tracker());
+}
+
+#[tokio::test]
+async fn a_member_cannot_set_the_tracker() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let member = server.add_user("Wegobi", "ali", Role::Member).await;
+    let project = project_of(&server, &admin).await;
+    let path = format!("/projects/{project}/tracker");
+    let written = put(&server, &member, &path, clickup_tracker()).await;
+    assert_eq!(written.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        get(&server, &admin, &path).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_github_tracker_has_open_and_closed_only() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &admin).await;
+    let path = format!("/projects/{project}/tracker");
+    for body in [
+        json!({ "kind": "github", "statuses": { "done": "complete" } }),
+        json!({ "kind": "github", "list": "901234567" }),
+        json!({ "kind": "linear" }),
+    ] {
+        let written = put(&server, &admin, &path, body.clone()).await;
+        assert_eq!(written.status(), StatusCode::BAD_REQUEST, "{body}");
+    }
+    let closed = json!({ "kind": "github", "statuses": { "done": "Closed" } });
+    assert_eq!(
+        put(&server, &admin, &path, closed).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_tracker_is_gone() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    let path = format!("/projects/{project}/tracker");
+    assert_eq!(
+        delete(&server, &admin, &path).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        get(&server, &admin, &path).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        delete(&server, &admin, &path).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_clickup_task_is_read_with_its_comments_oldest_first() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server.clickup.add_task(
+        "86c1abcde",
+        json!({
+            "id": "86c1abcde",
+            "name": "Add the tracker",
+            "markdown_description": "**Why**\n\nTenbox needs it.",
+            "url": "https://app.clickup.com/t/86c1abcde",
+            "status": { "status": "to do" },
+            "list": { "id": "901234567" }
+        }),
+        vec![
+            json!({ "comment_text": "second", "user": { "username": "ali" }, "date": "1764669600000" }),
+            json!({ "comment_text": "first", "user": { "username": "enojen" }, "date": "1764666000000" }),
+        ],
+    );
+    let read = get(
+        &server,
+        &admin,
+        &format!("/tasks/86c1abcde?project={project}"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(
+        read.json::<Value>().await.unwrap(),
+        json!({
+            "id": "86c1abcde",
+            "title": "Add the tracker",
+            "description": "**Why**\n\nTenbox needs it.",
+            "url": "https://app.clickup.com/t/86c1abcde",
+            "comments": [
+                { "author": "enojen", "date": "2025-12-02T09:00:00Z", "body": "first" },
+                { "author": "ali", "date": "2025-12-02T10:00:00Z", "body": "second" }
+            ]
+        })
+    );
+    assert!(
+        server
+            .clickup
+            .authorizations()
+            .iter()
+            .all(|authorization| authorization == CLICKUP_KEY)
+    );
+}
+
+#[tokio::test]
+async fn a_clickup_task_the_tracker_lacks_is_not_found() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    let read = get(
+        &server,
+        &admin,
+        &format!("/tasks/86c1zzzzz?project={project}"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_clickup_tracker_without_a_key_is_a_conflict() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &admin).await;
+    let path = format!("/projects/{project}/tracker");
+    put(&server, &admin, &path, clickup_tracker()).await;
+    let read = get(
+        &server,
+        &admin,
+        &format!("/tasks/86c1abcde?project={project}"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::CONFLICT);
+    let problem: Value = read.json().await.unwrap();
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("tracker_api_key"),
+        "{problem}"
+    );
+}
+
+#[tokio::test]
+async fn a_project_without_a_tracker_has_no_task_to_read() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &admin).await;
+    let read = get(&server, &admin, &format!("/tasks/7?project={project}")).await;
+    assert_eq!(read.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_github_issue_is_read_with_all_its_comments() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    let comments: Vec<Value> = (1..=101)
+        .map(|n| {
+            json!({
+                "user": { "login": "enojen" },
+                "created_at": "2026-12-02T09:00:00Z",
+                "body": format!("comment {n}")
+            })
+        })
+        .collect();
+    server.github.add_issue(
+        7,
+        json!({
+            "number": 7,
+            "title": "Add the tracker",
+            "body": null,
+            "html_url": "https://github.com/enojen/tenport/issues/7",
+            "state": "open"
+        }),
+        comments,
+    );
+    let read = get(&server, &admin, &format!("/tasks/7?project={project}")).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let task: Value = read.json().await.unwrap();
+    assert_eq!(task["id"], "7");
+    assert_eq!(task["title"], "Add the tracker");
+    assert_eq!(task["description"], Value::Null);
+    assert_eq!(task["url"], "https://github.com/enojen/tenport/issues/7");
+    let comments = task["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 101);
+    assert_eq!(comments[0]["body"], "comment 1");
+    assert_eq!(comments[100]["body"], "comment 101");
+    assert_eq!(comments[0]["author"], "enojen");
+}
+
+#[tokio::test]
+async fn a_github_task_id_is_an_issue_number() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    let read = get(
+        &server,
+        &admin,
+        &format!("/tasks/TEN-301?project={project}"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_github_tracker_needs_the_github_app_on_the_repository() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    let read = get(&server, &admin, &format!("/tasks/7?project={project}")).await;
+    assert_eq!(read.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn only_a_member_reads_a_task() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let stranger = server.add_user("Other", "ayse", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    let read = get(&server, &stranger, &format!("/tasks/7?project={project}")).await;
+    assert_eq!(read.status(), StatusCode::FORBIDDEN);
+}
+
+const STARTED_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
+const CLOSED_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
+
+async fn post_event(
+    server: &TestServer,
+    token: &Token,
+    id: &str,
+    kind: &str,
+    project: &str,
+    task: &str,
+) {
+    let body = json!([{ "id": id, "at": now(), "type": kind, "project": project, "task": task }]);
+    let response = reqwest::Client::new()
+        .post(server.url("/events"))
+        .bearer_auth(token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+fn now() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+async fn status_change_results(server: &TestServer) -> Vec<Value> {
+    let bodies: Vec<String> = sqlx::query_scalar(
+        "select body from events where type = 'task.tracker_status_changed' order by rowid",
+    )
+    .fetch_all(&server.db)
+    .await
+    .unwrap();
+    bodies
+        .iter()
+        .map(|body| serde_json::from_str(body).unwrap())
+        .collect()
+}
+
+async fn waiting_changes(server: &TestServer) -> i64 {
+    sqlx::query_scalar("select count(*) from tracker_status_changes")
+        .fetch_one(&server.db)
+        .await
+        .unwrap()
+}
+
+async fn results_after_sending(server: &TestServer, expected: usize) -> Vec<Value> {
+    for _ in 0..100 {
+        let results = status_change_results(server).await;
+        if results.len() >= expected {
+            return results;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("no tracker status change was recorded");
+}
+
+fn clickup_task_in_list() -> Value {
+    json!({
+        "id": "86c1abcde",
+        "name": "Add the tracker",
+        "markdown_description": null,
+        "url": "https://app.clickup.com/t/86c1abcde",
+        "status": { "status": "to do" },
+        "list": { "id": "901234567" }
+    })
+}
+
+#[tokio::test]
+async fn a_started_task_moves_to_in_progress_in_clickup() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server
+        .clickup
+        .add_task("86c1abcde", clickup_task_in_list(), vec![]);
+    server
+        .clickup
+        .add_list("901234567", &["to do", "In Progress", "complete"]);
+    post_event(
+        &server,
+        &admin,
+        STARTED_ID,
+        "task.started",
+        &project,
+        "86c1abcde",
+    )
+    .await;
+    let results = results_after_sending(&server, 1).await;
+    assert_eq!(results[0]["event"], STARTED_ID);
+    assert_eq!(results[0]["status"], "in_progress");
+    assert_eq!(results[0]["result"], "In Progress");
+    assert_eq!(
+        server.clickup.status_changes(),
+        vec![("86c1abcde".to_owned(), "In Progress".to_owned())]
+    );
+    assert_eq!(waiting_changes(&server).await, 0);
+}
+
+#[tokio::test]
+async fn a_tracker_that_answers_503_is_asked_again() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server
+        .clickup
+        .add_task("86c1abcde", clickup_task_in_list(), vec![]);
+    server
+        .clickup
+        .add_list("901234567", &["to do", "in progress", "complete"]);
+    server.clickup.fail_next(2);
+    post_event(
+        &server,
+        &admin,
+        STARTED_ID,
+        "task.started",
+        &project,
+        "86c1abcde",
+    )
+    .await;
+    let results = results_after_sending(&server, 1).await;
+    assert_eq!(results[0]["result"], "in progress");
+    assert_eq!(waiting_changes(&server).await, 0);
+}
+
+#[tokio::test]
+async fn a_status_the_list_lacks_fails_at_once() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server
+        .clickup
+        .add_task("86c1abcde", clickup_task_in_list(), vec![]);
+    server
+        .clickup
+        .add_list("901234567", &["to do", "doing", "complete"]);
+    post_event(
+        &server,
+        &admin,
+        STARTED_ID,
+        "task.started",
+        &project,
+        "86c1abcde",
+    )
+    .await;
+    let results = results_after_sending(&server, 1).await;
+    assert_eq!(
+        results[0]["result"],
+        "failed: the list has no status in progress; its statuses are: to do, doing, complete"
+    );
+    assert!(server.clickup.status_changes().is_empty());
+    assert_eq!(waiting_changes(&server).await, 0);
+}
+
+#[tokio::test]
+async fn only_the_last_status_is_sent() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server
+        .clickup
+        .add_task("86c1abcde", clickup_task_in_list(), vec![]);
+    server
+        .clickup
+        .add_list("901234567", &["to do", "in progress", "complete"]);
+    server.clickup.fail_next(usize::MAX);
+    post_event(
+        &server,
+        &admin,
+        STARTED_ID,
+        "task.started",
+        &project,
+        "86c1abcde",
+    )
+    .await;
+    post_event(
+        &server,
+        &admin,
+        CLOSED_ID,
+        "task.closed",
+        &project,
+        "86c1abcde",
+    )
+    .await;
+    server.clickup.fail_next(0);
+    let results = results_after_sending(&server, 1).await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["event"], CLOSED_ID);
+    assert_eq!(results[0]["result"], "complete");
+    assert_eq!(
+        server.clickup.status_changes(),
+        vec![("86c1abcde".to_owned(), "complete".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_closed_task_closes_its_github_issue() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    server.github.add_issue(
+        7,
+        json!({ "number": 7, "title": "Add", "body": null,
+                "html_url": "https://github.com/enojen/tenport/issues/7", "state": "open" }),
+        vec![],
+    );
+    post_event(&server, &admin, STARTED_ID, "task.started", &project, "7").await;
+    post_event(&server, &admin, CLOSED_ID, "task.closed", &project, "7").await;
+    let results = results_after_sending(&server, 1).await;
+    assert_eq!(results[0]["result"], "closed");
+    assert_eq!(server.github.issue(7)["state"], "closed");
+}

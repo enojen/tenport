@@ -11,13 +11,15 @@ use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use crate::events::{EventId, EventsError, Positioned};
+use crate::github::GithubError;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
 use crate::tasks::{self, Reported, TaskId, TasksError, TasksEvent};
+use crate::tracker::{TrackerComment, TrackerError, TrackerTask};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(delete_task))
+        .routes(routes!(read_task, delete_task))
         .routes(routes!(record_events))
         .routes(routes!(list_task_events))
 }
@@ -27,6 +29,74 @@ pub fn routes() -> OpenApiRouter<AppState> {
 pub struct TaskProject {
     #[param(value_type = String)]
     project: ProjectId,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Task {
+    #[schema(example = "86c1abcde")]
+    id: String,
+    title: String,
+    description: Option<String>,
+    url: String,
+    comments: Vec<Comment>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Comment {
+    author: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    date: OffsetDateTime,
+    body: String,
+}
+
+impl From<TrackerTask> for Task {
+    fn from(task: TrackerTask) -> Self {
+        Self {
+            id: task.id,
+            title: task.title,
+            description: task.description,
+            url: task.url,
+            comments: task.comments.into_iter().map(Comment::from).collect(),
+        }
+    }
+}
+
+impl From<TrackerComment> for Comment {
+    fn from(comment: TrackerComment) -> Self {
+        Self {
+            author: comment.author,
+            date: comment.date,
+            body: comment.body,
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/tasks/{task}",
+    security(("bearer" = [])),
+    params(("task" = String, Path, description = "The task id in the tracker of the project: the native id of a ClickUp task, or the number of a GitHub issue"), TaskProject),
+    responses(
+        (status = OK, description = "The task as the tracker has it, comments oldest first. ClickUp gives its 25 newest top-level comments, GitHub all of them", body = Task),
+        (status = BAD_REQUEST, description = "Not a task id or a project id, or not a number for a github tracker", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, response = NotMember),
+        (status = NOT_FOUND, description = "The tracker has no such task", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "The project has no tracker, its ClickUp tracker has no tracker_api_key, or the GitHub App is not installed on its repository", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_GATEWAY, description = "The tracker did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn read_task(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(task): Path<TaskId>,
+    Query(query): Query<TaskProject>,
+) -> Result<Json<Task>, HttpError> {
+    let found = state
+        .trackers
+        .read_task(&state.db, &user.id, &query.project, &task)
+        .await?;
+    Ok(Json(found.into()))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -127,6 +197,9 @@ pub async fn record_events(
         })
         .collect();
     let recorded = tasks::record_events(&state.db, &user.id, reported).await?;
+    if recorded.stored > 0 {
+        state.trackers.wake_status_sender();
+    }
     Ok(Json(Recorded {
         stored: recorded.stored,
         skipped: recorded.skipped,
@@ -186,10 +259,32 @@ impl From<TasksError> for HttpError {
         match error {
             TasksError::Projects(error) => error.into(),
             TasksError::Runs(error) => error.into(),
-            TasksError::EventNotAllowed { .. } => Self::BadRequest(error.to_string()),
+            TasksError::EventNotAllowed { .. } | TasksError::TrackerEventNotAllowed { .. } => {
+                Self::BadRequest(error.to_string())
+            }
             TasksError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
                 Self::Conflict(error.to_string())
             }
+            other => Self::internal(other),
+        }
+    }
+}
+
+impl From<TrackerError> for HttpError {
+    fn from(error: TrackerError) -> Self {
+        match error {
+            TrackerError::Projects(error) => error.into(),
+            TrackerError::NotIssueNumber { .. } => Self::BadRequest(error.to_string()),
+            TrackerError::NoTask { .. } => Self::NotFound(error.to_string()),
+            TrackerError::NoTracker { .. }
+            | TrackerError::NoKey { .. }
+            | TrackerError::Github(GithubError::NotInstalled { .. }) => {
+                Self::Conflict(error.to_string())
+            }
+            TrackerError::Request { .. }
+            | TrackerError::Answer { .. }
+            | TrackerError::Date { .. }
+            | TrackerError::Github(_) => Self::BadGateway(error.to_string()),
             other => Self::internal(other),
         }
     }

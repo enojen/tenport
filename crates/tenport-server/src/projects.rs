@@ -4,17 +4,19 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqliteExecutor};
 
 use crate::accounts::{self, AccountsError, OrganizationId, Role, UserId};
 use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
 use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
 use crate::name::Name;
+use crate::tracker::TrackerSettings;
 
 pub use model::{
     Project, ProjectAdded, ProjectId, ProjectSecret, ProjectsEvent, Repo, RepoError, SecretChanged,
-    SecretDeleted, SecretState, SecretValue, SecretValueError, project_secret,
+    SecretDeleted, SecretState, SecretValue, SecretValueError, TrackerChanged, TrackerDeleted,
+    project_secret,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +32,8 @@ pub enum ProjectsError {
         project: ProjectId,
         secret: ProjectSecret,
     },
+    #[error("the project {project} has no tracker")]
+    TrackerNotSet { project: ProjectId },
     #[error(transparent)]
     Cluster(#[from] ClusterError),
     #[error(transparent)]
@@ -131,6 +135,61 @@ pub async fn list_secrets(
     Ok(store::list_secrets_of_project(db, project).await?)
 }
 
+pub async fn write_tracker(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+    tracker: TrackerSettings,
+) -> Result<TrackerSettings, ProjectsError> {
+    require_project_admin(db, user, project).await?;
+    let changed = TrackerChanged {
+        project: project.clone(),
+        tracker: tracker.clone(),
+    };
+    let event = Event::Projects(ProjectsEvent::TrackerChanged(changed));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(tracker)
+}
+
+pub async fn delete_tracker(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+) -> Result<(), ProjectsError> {
+    require_project_admin(db, user, project).await?;
+    if find_tracker_of_project(db, project).await?.is_none() {
+        return Err(ProjectsError::TrackerNotSet {
+            project: project.clone(),
+        });
+    }
+    let deleted = TrackerDeleted {
+        project: project.clone(),
+    };
+    let event = Event::Projects(ProjectsEvent::TrackerDeleted(deleted));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(())
+}
+
+pub async fn find_tracker(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+) -> Result<TrackerSettings, ProjectsError> {
+    require_member(db, user, project).await?;
+    find_tracker_of_project(db, project)
+        .await?
+        .ok_or_else(|| ProjectsError::TrackerNotSet {
+            project: project.clone(),
+        })
+}
+
+pub async fn find_tracker_of_project(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+) -> Result<Option<TrackerSettings>, sqlx::Error> {
+    store::find_tracker(executor, project).await
+}
+
 async fn find_secret(
     db: &Db,
     project: &ProjectId,
@@ -149,6 +208,12 @@ pub(crate) async fn apply(
         ProjectsEvent::SecretChanged(changed) => store::insert_secret(conn, changed, stamp).await?,
         ProjectsEvent::SecretDeleted(deleted) => {
             store::delete_secret(conn, &deleted.project, deleted.secret).await?
+        }
+        ProjectsEvent::TrackerChanged(changed) => {
+            store::insert_tracker(conn, changed, stamp).await?
+        }
+        ProjectsEvent::TrackerDeleted(deleted) => {
+            store::delete_tracker(conn, &deleted.project).await?
         }
     }
     Ok(())

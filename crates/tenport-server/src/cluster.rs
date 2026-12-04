@@ -45,6 +45,11 @@ pub trait Cluster: Send + Sync {
         key: &'a str,
         value: &'a str,
     ) -> BoxFuture<'a, Result<(), ClusterError>>;
+    fn read_secret_key<'a>(
+        &'a self,
+        secret: &'a SecretName,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ClusterError>>;
     fn delete_secret_key<'a>(
         &'a self,
         secret: &'a SecretName,

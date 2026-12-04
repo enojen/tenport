@@ -183,6 +183,28 @@ impl Cluster for KubeCluster {
         .boxed()
     }
 
+    fn read_secret_key<'a>(
+        &'a self,
+        secret: &'a SecretName,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ClusterError>> {
+        async move {
+            let found = self
+                .secrets
+                .get_opt(secret.as_str())
+                .await
+                .map_err(ClusterError::Kube)?;
+            let value = found
+                .and_then(|secret| secret.data)
+                .and_then(|mut data| data.remove(key))
+                .map(|bytes| String::from_utf8(bytes.0))
+                .transpose()
+                .map_err(|_| ClusterError::NotText(secret.clone()))?;
+            Ok(value)
+        }
+        .boxed()
+    }
+
     fn delete_secret_key<'a>(
         &'a self,
         secret: &'a SecretName,

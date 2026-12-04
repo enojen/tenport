@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "select kind as \"kind: _\", queued_status as \"queued: _\",\n                  in_progress_status as \"in_progress: _\", done_status as \"done: _\",\n                  list as \"list: _\", parent as \"parent: _\"\n           from project_trackers where project_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_trackers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "queued: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_trackers",
+            "name": "queued_status"
+          }
+        }
+      },
+      {
+        "name": "in_progress: _",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_trackers",
+            "name": "in_progress_status"
+          }
+        }
+      },
+      {
+        "name": "done: _",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_trackers",
+            "name": "done_status"
+          }
+        }
+      },
+      {
+        "name": "list: _",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_trackers",
+            "name": "list"
+          }
+        }
+      },
+      {
+        "name": "parent: _",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_trackers",
+            "name": "parent"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "7b8a923f5f56ba235d850857a7eb393aece8ea49a3201706c5f7e48694856cb6"
+}

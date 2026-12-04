@@ -118,3 +118,40 @@ fn the_secret_of_a_project_is_named_after_its_id() {
     let project = ProjectId::parse("abc123").unwrap();
     assert_eq!(project_secret(&project).as_str(), "project-abc123");
 }
+
+#[tokio::test]
+async fn a_tracker_change_is_an_event_with_its_fields_at_the_top() {
+    let (db, _dir) = db::temp().await;
+    let admin = add_user(&db, "Wegobi", "enojen", Role::Admin).await;
+    let project = add(
+        &db,
+        &admin.user,
+        new_project(&admin.organization, "Tenport"),
+    )
+    .await
+    .unwrap();
+    let tracker: TrackerSettings = serde_json::from_value(serde_json::json!({
+        "kind": "clickup",
+        "statuses": { "done": "complete" },
+        "parent": "86c1abcde"
+    }))
+    .unwrap();
+    write_tracker(&db, &admin.user, &project.id, tracker.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        find_tracker(&db, &admin.user, &project.id).await.unwrap(),
+        tracker
+    );
+    let event = ProjectsEvent::TrackerChanged(TrackerChanged {
+        project: project.id.clone(),
+        tracker,
+    });
+    let body = serde_json::to_value(&event).unwrap();
+    assert_eq!(body["type"], "project.tracker_changed");
+    assert_eq!(body["kind"], "clickup");
+    assert_eq!(
+        serde_json::from_value::<ProjectsEvent>(body).unwrap(),
+        event
+    );
+}

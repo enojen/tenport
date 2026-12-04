@@ -40,12 +40,12 @@ pub enum RunCredentialsError {
 pub struct RunCredentials {
     cluster: Arc<dyn Cluster>,
     key: RunCredentialKey,
-    github: GithubApp,
+    github: Arc<GithubApp>,
     repo_tokens: Mutex<HashMap<JobUid, RepoToken>>,
 }
 
 impl RunCredentials {
-    pub fn new(cluster: Arc<dyn Cluster>, key: RunCredentialKey, github: GithubApp) -> Self {
+    pub fn new(cluster: Arc<dyn Cluster>, key: RunCredentialKey, github: Arc<GithubApp>) -> Self {
         Self {
             cluster,
             key,

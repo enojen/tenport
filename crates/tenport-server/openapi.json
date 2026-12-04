@@ -201,6 +201,26 @@
         ],
         "type": "object"
       },
+      "Comment": {
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "date": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "date",
+          "body"
+        ],
+        "type": "object"
+      },
       "DecisionMade": {
         "additionalProperties": {},
         "properties": {
@@ -1013,6 +1033,39 @@
           }
         ]
       },
+      "Task": {
+        "properties": {
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "86c1abcde",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "url",
+          "comments"
+        ],
+        "type": "object"
+      },
       "TaskArchiveState": {
         "enum": [
           "deleted",
@@ -1438,8 +1491,130 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrackerStatusChanged"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "task.tracker_status_changed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
           }
         ]
+      },
+      "TrackerKind": {
+        "enum": [
+          "clickup",
+          "github"
+        ],
+        "type": "string"
+      },
+      "TrackerSettings": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TrackerKind"
+          },
+          "list": {
+            "example": "901234567",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent": {
+            "example": "86c1abcde",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statuses": {
+            "$ref": "#/components/schemas/TrackerStatuses"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "TrackerStatusChanged": {
+        "properties": {
+          "event": {
+            "example": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "result": {
+            "example": "in progress",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TrackerTaskStatus"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "event",
+          "status",
+          "result"
+        ],
+        "type": "object"
+      },
+      "TrackerStatuses": {
+        "properties": {
+          "done": {
+            "default": null,
+            "example": "complete",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "in_progress": {
+            "default": null,
+            "example": "in progress",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queued": {
+            "default": null,
+            "example": "to do",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "TrackerTaskStatus": {
+        "enum": [
+          "in_progress",
+          "done"
+        ],
+        "type": "string"
       },
       "TryFinished": {
         "additionalProperties": {},
@@ -2133,6 +2308,170 @@
         ]
       }
     },
+    "/projects/{project}/tracker": {
+      "delete": {
+        "operationId": "delete_tracker",
+        "parameters": [
+          {
+            "description": "The id of the project",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The project has no tracker now; the secret tracker_api_key stays until it is deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotProjectAdmin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The project has no tracker"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "find_tracker",
+        "parameters": [
+          {
+            "description": "The id of the project",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerSettings"
+                }
+              }
+            },
+            "description": "The tracker of the project, never its key"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The project has no tracker"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "write_tracker",
+        "parameters": [
+          {
+            "description": "The id of the project",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerSettings"
+                }
+              }
+            },
+            "description": "The tracker of the project. `statuses` are the tracker's own names; a status left out is not changed. The key is the secret tracker_api_key, for ClickUp only: a github tracker uses the GitHub App on the repository of the project"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A kind Tenport does not know, list or parent for a github tracker, or a github status that is not open or closed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotProjectAdmin"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/run-credentials": {
       "post": {
         "operationId": "run_credential",
@@ -2593,6 +2932,97 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "read_task",
+        "parameters": [
+          {
+            "description": "The task id in the tracker of the project: the native id of a ClickUp task, or the number of a GitHub issue",
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            },
+            "description": "The task as the tracker has it, comments oldest first. ClickUp gives its 25 newest top-level comments, GitHub all of them"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a task id or a project id, or not a number for a github tracker"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The tracker has no such task"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The project has no tracker, its ClickUp tracker has no tracker_api_key, or the GitHub App is not installed on its repository"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The tracker did not answer, or answered with an error"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
