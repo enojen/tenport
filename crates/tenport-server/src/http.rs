@@ -9,6 +9,7 @@ mod limits;
 mod openapi;
 mod page;
 mod projects;
+mod pull_requests;
 mod router;
 mod run_credentials;
 mod runs;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 use crate::cluster::Cluster;
 use crate::db::Db;
+use crate::pull_requests::PullRequests;
 use crate::run_credentials::{InjectorToken, RunCredentials};
 use crate::runs::Runs;
 use crate::task_archives::TaskArchiveBucket;
@@ -35,6 +37,7 @@ pub struct AppState {
     pub run_credentials: Arc<RunCredentials>,
     pub task_archives: Arc<TaskArchiveBucket>,
     pub trackers: Arc<Trackers>,
+    pub pull_requests: Arc<PullRequests>,
     pub injector_token: Arc<InjectorToken>,
     pub limiter: Arc<Limiter>,
 }

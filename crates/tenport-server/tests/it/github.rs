@@ -24,6 +24,10 @@ struct Seen {
     labels_forbidden: bool,
     created_labels: Vec<String>,
     created_issues: Vec<Value>,
+    branches: BTreeMap<String, String>,
+    pulls: BTreeMap<u64, Value>,
+    pull_writes: Vec<Value>,
+    marked_ready: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -51,6 +55,19 @@ impl FakeGithub {
                 "/repos/{owner}/{repo}/issues/{number}/comments",
                 get(issue_comments),
             )
+            .route(
+                "/repos/{owner}/{repo}/git/ref/heads/{*branch}",
+                get(branch_reference),
+            )
+            .route(
+                "/repos/{owner}/{repo}/pulls",
+                get(list_pulls).post(create_pull),
+            )
+            .route(
+                "/repos/{owner}/{repo}/pulls/{number}",
+                axum::routing::patch(change_pull),
+            )
+            .route("/graphql", post(graphql))
             .with_state(seen.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self { url, seen }
@@ -86,6 +103,28 @@ impl FakeGithub {
 
     pub fn issue(&self, number: u64) -> Value {
         self.seen.lock().unwrap().issues[&number].clone()
+    }
+
+    pub fn push_branch(&self, branch: &str, sha: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.branches.insert(branch.to_owned(), sha.to_owned());
+        for pull in seen.pulls.values_mut() {
+            if pull["head"]["ref"] == branch {
+                pull["head"]["sha"] = json!(sha);
+            }
+        }
+    }
+
+    pub fn pull(&self, number: u64) -> Value {
+        self.seen.lock().unwrap().pulls[&number].clone()
+    }
+
+    pub fn pull_writes(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().pull_writes.clone()
+    }
+
+    pub fn marked_ready(&self) -> Vec<String> {
+        self.seen.lock().unwrap().marked_ready.clone()
     }
 
     pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
@@ -231,4 +270,88 @@ async fn access_token(
         "token": format!("ghs_test_{}", seen.mints.len()),
         "expires_at": expires,
     })))
+}
+
+async fn branch_reference(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, branch)): Path<(String, String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let seen = seen.lock().unwrap();
+    let sha = seen.branches.get(&branch).ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(json!({
+        "ref": format!("refs/heads/{branch}"),
+        "object": { "sha": sha, "type": "commit" }
+    })))
+}
+
+async fn list_pulls(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((owner, _)): Path<(String, String)>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Json<Value> {
+    let seen = seen.lock().unwrap();
+    let found: Vec<Value> = seen
+        .pulls
+        .values()
+        .filter(|pull| {
+            let head = format!("{owner}:{}", pull["head"]["ref"].as_str().unwrap());
+            query.get("head") == Some(&head)
+                && query.get("state").map(String::as_str) == pull["state"].as_str()
+        })
+        .cloned()
+        .collect();
+    Json(Value::Array(found))
+}
+
+async fn create_pull(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut seen = seen.lock().unwrap();
+    seen.pull_writes.push(body.clone());
+    let number = 12 + seen.pulls.len() as u64;
+    let branch = body["head"].as_str().unwrap().to_owned();
+    let sha = seen.branches.get(&branch).cloned().unwrap_or_default();
+    let pull = json!({
+        "number": number,
+        "node_id": format!("PR_node_{number}"),
+        "html_url": format!("https://github.com/enojen/tenport/pull/{number}"),
+        "state": "open",
+        "draft": body["draft"],
+        "title": body["title"],
+        "body": body["body"],
+        "head": { "ref": branch, "sha": sha },
+        "base": { "ref": body["base"] }
+    });
+    seen.pulls.insert(number, pull.clone());
+    (StatusCode::CREATED, Json(pull))
+}
+
+async fn change_pull(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, number)): Path<(String, String, u64)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut seen = seen.lock().unwrap();
+    seen.pull_writes.push(body.clone());
+    let pull = seen.pulls.get_mut(&number).ok_or(StatusCode::NOT_FOUND)?;
+    pull["title"] = body["title"].clone();
+    pull["body"] = body["body"].clone();
+    Ok(Json(pull.clone()))
+}
+
+async fn graphql(State(seen): State<Arc<Mutex<Seen>>>, Json(body): Json<Value>) -> Json<Value> {
+    let mut seen = seen.lock().unwrap();
+    let id = body["variables"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let Some(pull) = seen.pulls.values_mut().find(|pull| pull["node_id"] == id) else {
+        return Json(json!({ "data": null, "errors": [{ "message": "no such pull request" }] }));
+    };
+    pull["draft"] = json!(false);
+    seen.marked_ready.push(id);
+    Json(json!({
+        "data": { "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } } }
+    }))
 }

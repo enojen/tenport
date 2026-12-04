@@ -39,6 +39,10 @@ impl Repo {
     pub fn name(&self) -> &str {
         self.0.split_once('/').map_or(&self.0, |(_, name)| name)
     }
+
+    pub fn owner(&self) -> &str {
+        self.0.split_once('/').map_or(&self.0, |(owner, _)| owner)
+    }
 }
 
 fn is_owner(owner: &str) -> bool {

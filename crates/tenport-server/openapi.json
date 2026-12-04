@@ -483,6 +483,30 @@
         ],
         "type": "object"
       },
+      "NewPullRequest": {
+        "properties": {
+          "description": {
+            "example": "Adds the pull requests to Tenport.",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "description"
+        ],
+        "type": "object"
+      },
       "NewRun": {
         "properties": {
           "agent": {
@@ -703,6 +727,20 @@
       "PrOpened": {
         "additionalProperties": {},
         "properties": {
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "project": {
             "type": "string"
           },
@@ -716,11 +754,40 @@
           "task": {
             "example": "TEN-301",
             "type": "string"
+          },
+          "url": {
+            "example": "https://github.com/enojen/tenport/pull/12",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "PrReadyForReview": {
+        "properties": {
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "number"
         ],
         "type": "object"
       },
@@ -806,6 +873,48 @@
           "task"
         ],
         "type": "object"
+      },
+      "PullRequest": {
+        "properties": {
+          "draft": {
+            "type": "boolean"
+          },
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PullRequestState"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "url": {
+            "example": "https://github.com/enojen/tenport/pull/12",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "number",
+          "url",
+          "draft",
+          "state"
+        ],
+        "type": "object"
+      },
+      "PullRequestState": {
+        "enum": [
+          "open",
+          "closed"
+        ],
+        "type": "string"
       },
       "Recorded": {
         "properties": {
@@ -1528,6 +1637,27 @@
                   "type": {
                     "enum": [
                       "pr.opened"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrReadyForReview"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "pr.ready_for_review"
                     ],
                     "type": "string"
                   }
@@ -2546,6 +2676,257 @@
           },
           "403": {
             "$ref": "#/components/responses/NotProjectAdmin"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/pull-requests": {
+      "get": {
+        "operationId": "list_pull_requests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "example": "TEN-301",
+            "in": "query",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PullRequest"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The pull requests Tenport opened for the task, the newest first; a Link header with rel=\"next\" gives the next page",
+            "headers": {
+              "Link": {
+                "description": "The next page, when there is one",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No project or task, an id that is not valid, a limit out of 1 to 100, or an after that is not a number"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "open_pull_request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPullRequest"
+              }
+            }
+          },
+          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Tenport never merges",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequest"
+                }
+              }
+            },
+            "description": "The open pull request of the branch has the new title and body"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequest"
+                }
+              }
+            },
+            "description": "A new pull request is open; Tenport wrote pr.opened"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a project id or a task id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The task has no branch and base, the branch is not on GitHub, the task has no check.finished of the fast tier, that check is not at the branch head (stale checks), or the GitHub App is not installed on the repository"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "GitHub did not answer, or answered with an error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/pull-requests/{number}": {
+      "get": {
+        "operationId": "find_pull_request",
+        "parameters": [
+          {
+            "description": "The number of the pull request on GitHub",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequest"
+                }
+              }
+            },
+            "description": "The pull request as Tenport stored it"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a number or a project id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Tenport opened no such pull request in the project"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

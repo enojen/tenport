@@ -69,6 +69,23 @@ pub async fn list_events_of_subject(
     .await
 }
 
+pub async fn list_events_of_subject_and_type(
+    executor: impl SqliteExecutor<'_>,
+    subject: &str,
+    kind: &str,
+) -> Result<Vec<PositionedRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PositionedRow,
+        r#"select position, id, actor, at, body from events
+           where subject = ? and type = ?
+           order by position"#,
+        subject,
+        kind,
+    )
+    .fetch_all(executor)
+    .await
+}
+
 #[cfg(test)]
 pub async fn list_positions_of_subject(
     executor: impl SqliteExecutor<'_>,

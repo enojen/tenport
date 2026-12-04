@@ -11,6 +11,7 @@ use tenport_server::events::Actor;
 use tenport_server::github::GithubApp;
 use tenport_server::http::{AppState, Limiter, Limits, router};
 use tenport_server::name::Name;
+use tenport_server::pull_requests::PullRequests;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
@@ -55,8 +56,15 @@ impl TestServer {
             Arc::new(GithubApp::new(GITHUB_APP_ID, GITHUB_APP_KEY, &github.url).unwrap());
         let run_credentials = Arc::new(run_credentials_on(cluster.clone(), github_app.clone()));
         let trackers = Arc::new(
-            Trackers::new(cluster.clone(), github_app, &clickup.url, TEST_STATUS_RETRY).unwrap(),
+            Trackers::new(
+                cluster.clone(),
+                github_app.clone(),
+                &clickup.url,
+                TEST_STATUS_RETRY,
+            )
+            .unwrap(),
         );
+        let pull_requests = Arc::new(PullRequests::new(github_app, trackers.clone()).unwrap());
         tokio::spawn(
             trackers
                 .clone()
@@ -74,6 +82,7 @@ impl TestServer {
             run_credentials,
             task_archives,
             trackers,
+            pull_requests,
             injector_token: Arc::new(InjectorToken::new(INJECTOR_TOKEN)),
             limiter: Arc::new(Limiter::new(limits)),
         });

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "select title as \"title: _\", branch as \"branch: _\", base as \"base: _\"\n           from tasks where project_id = ? and id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "title: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "branch: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "name": "base: _",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "2a6fa4a1648a0221a3436d7fcb71bbd01a9fb80fa1708401340eb6a796d985d1"
+}

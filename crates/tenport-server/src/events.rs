@@ -128,6 +128,15 @@ pub async fn list_of_subject(
     rows.iter().map(positioned_entry).collect()
 }
 
+pub async fn list_of_subject_and_kind(
+    db: &Db,
+    subject: &str,
+    kind: &str,
+) -> Result<Vec<Entry>, EventsError> {
+    let rows = store::list_events_of_subject_and_type(db, subject, kind).await?;
+    rows.iter().map(entry).collect()
+}
+
 fn positioned_entry(row: &store::PositionedRow) -> Result<Positioned<Entry>, EventsError> {
     Ok(Positioned {
         position: row.position,

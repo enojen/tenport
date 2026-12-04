@@ -1,0 +1,350 @@
+mod github_pulls;
+mod model;
+mod store;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::{Client, StatusCode};
+use serde_json::Map;
+use sqlx::SqliteConnection;
+use time::OffsetDateTime;
+
+use crate::accounts::UserId;
+use crate::db::Db;
+use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
+use crate::github::{GithubApp, GithubError};
+use crate::https_client::{HttpsError, https_client};
+use crate::name::Name;
+use crate::projects::{self, Project, ProjectId, ProjectsError};
+use crate::runs::Branch;
+use crate::tasks::{
+    self, LastChecks, PrOpened, PrReadyForReview, StartedTask, TaskId, TasksError, TasksEvent,
+};
+use crate::tracker::Trackers;
+
+use github_pulls::{GithubPull, GithubPulls, NewPull};
+
+pub use model::{
+    OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
+    pull_request_body,
+};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, thiserror::Error)]
+pub enum PullRequestsError {
+    #[error("the task {task} has no branch and base: send task.started with branch and base first")]
+    NoBranch { task: TaskId },
+    #[error("the branch {branch} is not on GitHub: push it first")]
+    BranchNotPushed { branch: Branch },
+    #[error(
+        "the task {task} has no check.finished of the fast tier: run the checks at the branch head {head}"
+    )]
+    NoFastCheck { task: TaskId, head: String },
+    #[error(
+        "the checks are stale: the last check.finished of the fast tier is at {checked}, but the branch head on GitHub is {head}"
+    )]
+    StaleChecks { checked: String, head: String },
+    #[error("the project {project} has no pull request {number}")]
+    NotFound {
+        project: ProjectId,
+        number: PullRequestNumber,
+    },
+    #[error("GitHub did not answer {url}: {source}")]
+    Request { url: String, source: reqwest::Error },
+    #[error("GitHub answered {url} with {status}")]
+    Answer { url: String, status: StatusCode },
+    #[error("GitHub cannot mark the pull request ready: {messages}")]
+    Graphql { messages: String },
+    #[error(transparent)]
+    Github(#[from] GithubError),
+    #[error(transparent)]
+    Client(#[from] HttpsError),
+    #[error(transparent)]
+    Projects(#[from] ProjectsError),
+    #[error(transparent)]
+    Tasks(#[from] TasksError),
+    #[error(transparent)]
+    Events(#[from] EventsError),
+    #[error("cannot read the pull requests: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+pub struct PullRequests {
+    github: Arc<GithubApp>,
+    trackers: Arc<Trackers>,
+    client: Client,
+}
+
+struct TaskBranch {
+    title: Option<Name>,
+    branch: Branch,
+    base: Branch,
+}
+
+impl PullRequests {
+    pub fn new(github: Arc<GithubApp>, trackers: Arc<Trackers>) -> Result<Self, PullRequestsError> {
+        Ok(Self {
+            github,
+            trackers,
+            client: https_client(REQUEST_TIMEOUT)?,
+        })
+    }
+
+    pub async fn open_or_update(
+        &self,
+        db: &Db,
+        user: &UserId,
+        wanted: &WantedPullRequest,
+    ) -> Result<OpenedOrUpdated, PullRequestsError> {
+        let project = projects::require_member(db, user, &wanted.project).await?;
+        let task = task_branch(db, &project.id, &wanted.task).await?;
+        let pulls = self.github_pulls(&project).await?;
+        let existing = pulls.find_open(&task.branch).await?;
+        let head = branch_head(&pulls, existing.as_ref(), &task.branch).await?;
+        let checks = tasks::find_last_checks(db, &project.id, &wanted.task).await?;
+        require_fresh_checks(&wanted.task, &checks, &head)?;
+        let title = self.title(db, user, wanted, task.title).await;
+        let body = pull_request_body(&wanted.description, &checks);
+        match existing {
+            Some(found) => {
+                let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;
+                Ok(OpenedOrUpdated::Updated(updated))
+            }
+            None => {
+                let new = NewPull {
+                    title: &title,
+                    body: &body,
+                    branch: &task.branch,
+                    base: &task.base,
+                    draft: !wanted.ready,
+                };
+                let opened = open(db, user, wanted, &pulls, &new, &checks).await?;
+                Ok(OpenedOrUpdated::Opened(opened))
+            }
+        }
+    }
+
+    async fn title(
+        &self,
+        db: &Db,
+        user: &UserId,
+        wanted: &WantedPullRequest,
+        stored: Option<Name>,
+    ) -> String {
+        if let Some(title) = stored {
+            return title.to_string();
+        }
+        match self
+            .trackers
+            .read_task(db, user, &wanted.project, &wanted.task)
+            .await
+        {
+            Ok(task) => task.title,
+            Err(error) => {
+                tracing::info!(task = %wanted.task, %error, "the pull request takes the task id as its title");
+                wanted.task.to_string()
+            }
+        }
+    }
+
+    async fn github_pulls(&self, project: &Project) -> Result<GithubPulls<'_>, PullRequestsError> {
+        let token = self
+            .github
+            .repo_token(&project.repo, OffsetDateTime::now_utc())
+            .await?;
+        Ok(GithubPulls::new(
+            &self.client,
+            self.github.api(),
+            project.repo.clone(),
+            token.token,
+        ))
+    }
+}
+
+pub async fn find(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+    number: PullRequestNumber,
+) -> Result<PullRequest, PullRequestsError> {
+    projects::require_member(db, user, project).await?;
+    store::find_pull_request(db, project, number)
+        .await?
+        .ok_or_else(|| PullRequestsError::NotFound {
+            project: project.clone(),
+            number,
+        })
+}
+
+pub async fn list_of_task(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+    task: &TaskId,
+    after: Option<PullRequestNumber>,
+    limit: i64,
+) -> Result<Vec<PullRequest>, PullRequestsError> {
+    projects::require_member(db, user, project).await?;
+    Ok(store::list_pull_requests_of_task(db, project, task, after, limit).await?)
+}
+
+pub(crate) async fn apply_opened(
+    conn: &mut SqliteConnection,
+    opened: &PrOpened,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    let pull_request = opened_pull_request(opened)
+        .ok_or(ApplyError::Refused("pr.opened needs number, url and draft"))?;
+    Ok(store::insert_pull_request(conn, &pull_request, stamp).await?)
+}
+
+pub(crate) async fn apply_ready_for_review(
+    conn: &mut SqliteConnection,
+    ready: &PrReadyForReview,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_ready(conn, &ready.project, ready.number).await?)
+}
+
+fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
+    Some(PullRequest {
+        project: opened.project.clone(),
+        task: opened.task.clone(),
+        number: opened.number?,
+        url: opened.url.clone()?,
+        draft: opened.draft?,
+        state: PullRequestState::Open,
+    })
+}
+
+async fn task_branch(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<TaskBranch, PullRequestsError> {
+    let no_branch = || PullRequestsError::NoBranch { task: task.clone() };
+    let started: StartedTask = tasks::find_task(db, project, task)
+        .await?
+        .ok_or_else(no_branch)?;
+    match (started.branch, started.base) {
+        (Some(branch), Some(base)) => Ok(TaskBranch {
+            title: started.title,
+            branch,
+            base,
+        }),
+        _ => Err(no_branch()),
+    }
+}
+
+async fn branch_head(
+    pulls: &GithubPulls<'_>,
+    open: Option<&GithubPull>,
+    branch: &Branch,
+) -> Result<String, PullRequestsError> {
+    if let Some(open) = open {
+        return Ok(open.head.sha.clone());
+    }
+    pulls
+        .read_branch_head(branch)
+        .await?
+        .ok_or_else(|| PullRequestsError::BranchNotPushed {
+            branch: branch.clone(),
+        })
+}
+
+fn require_fresh_checks(
+    task: &TaskId,
+    checks: &LastChecks,
+    head: &str,
+) -> Result<(), PullRequestsError> {
+    let fast = checks
+        .fast
+        .as_ref()
+        .ok_or_else(|| PullRequestsError::NoFastCheck {
+            task: task.clone(),
+            head: head.to_owned(),
+        })?;
+    let checked = fast.sha.as_ref().map_or("no sha", |sha| sha.as_str());
+    if checked == head {
+        return Ok(());
+    }
+    Err(PullRequestsError::StaleChecks {
+        checked: checked.to_owned(),
+        head: head.to_owned(),
+    })
+}
+
+async fn update(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    pulls: &GithubPulls<'_>,
+    found: GithubPull,
+    title: &str,
+    body: &str,
+) -> Result<PullRequest, PullRequestsError> {
+    let updated = pulls.update(found.number, title, body).await?;
+    if !(wanted.ready && updated.draft) {
+        return Ok(pull_request_of(wanted, updated));
+    }
+    pulls.mark_ready(&updated).await?;
+    record_ready_for_review(db, user, wanted, updated.number).await?;
+    Ok(PullRequest {
+        draft: false,
+        ..pull_request_of(wanted, updated)
+    })
+}
+
+async fn record_ready_for_review(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    number: PullRequestNumber,
+) -> Result<(), PullRequestsError> {
+    let ready = PrReadyForReview {
+        project: wanted.project.clone(),
+        task: wanted.task.clone(),
+        number,
+    };
+    let event = Event::Tasks(TasksEvent::PrReadyForReview(ready));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(())
+}
+
+fn pull_request_of(wanted: &WantedPullRequest, pull: GithubPull) -> PullRequest {
+    PullRequest {
+        project: wanted.project.clone(),
+        task: wanted.task.clone(),
+        number: pull.number,
+        url: pull.html_url,
+        draft: pull.draft,
+        state: pull.state,
+    }
+}
+
+async fn open(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    pulls: &GithubPulls<'_>,
+    new: &NewPull<'_>,
+    checks: &LastChecks,
+) -> Result<PullRequest, PullRequestsError> {
+    let created = pulls.create(new).await?;
+    let opened = PrOpened {
+        project: wanted.project.clone(),
+        task: wanted.task.clone(),
+        sha: checks.fast.as_ref().and_then(|fast| fast.sha.clone()),
+        number: Some(created.number),
+        url: Some(created.html_url.clone()),
+        draft: Some(created.draft),
+        fields: Map::new(),
+    };
+    let event = Event::Tasks(TasksEvent::PrOpened(opened));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(pull_request_of(wanted, created))
+}

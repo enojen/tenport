@@ -418,3 +418,35 @@ async fn a_client_cannot_report_a_tracker_status_change() {
         "{error}"
     );
 }
+
+fn fast_check(project: &ProjectId, summary: &str, at: OffsetDateTime) -> Reported {
+    let body = serde_json::json!({
+        "type": "check.finished",
+        "project": project,
+        "task": "TEN-1",
+        "tier": "fast",
+        "summary": summary
+    });
+    Reported {
+        at,
+        ..reported(serde_json::from_value(body).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn the_last_check_is_the_one_made_last_also_when_it_came_first() {
+    let (db, _dir) = db::temp().await;
+    let owner = add_user(&db, "Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&db, &owner).await;
+    let now = OffsetDateTime::now_utc();
+    let newer = fast_check(&project, "newer", now);
+    let older = fast_check(&project, "older", now - time::Duration::minutes(5));
+    record_events(&db, &owner.user, vec![newer, older])
+        .await
+        .unwrap();
+    let task = TaskId::parse("TEN-1").unwrap();
+    let last = find_last_checks(&db, &project, &task).await.unwrap();
+    let summary = last.fast.and_then(|fast| fast.summary);
+    assert_eq!(summary.as_deref(), Some("newer"));
+    assert!(last.full.is_none());
+}

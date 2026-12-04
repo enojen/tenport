@@ -2,8 +2,8 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::model::{
-    TaskClosed, TaskDeleted, TaskId, TaskStarted, TrackerStatusChange, TrackerStatusChanged,
-    TrackerTaskStatus,
+    StartedTask, TaskClosed, TaskDeleted, TaskId, TaskStarted, TrackerStatusChange,
+    TrackerStatusChanged, TrackerTaskStatus,
 };
 use crate::events::{EventId, Stamp};
 use crate::projects::ProjectId;
@@ -32,6 +32,22 @@ pub async fn insert_task(
     .execute(conn)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+pub async fn find_task(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<StartedTask>, sqlx::Error> {
+    sqlx::query_as!(
+        StartedTask,
+        r#"select title as "title: _", branch as "branch: _", base as "base: _"
+           from tasks where project_id = ? and id = ?"#,
+        project,
+        task,
+    )
+    .fetch_optional(executor)
+    .await
 }
 
 pub async fn update_task_closed(
