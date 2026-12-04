@@ -5,11 +5,12 @@ use tenport_server::accounts::{Role, Token};
 use crate::runs::{get, project_of};
 use crate::server::TestServer;
 
-mod polling;
+mod refresh_open;
 
 pub const REPO: &str = "enojen/tenport";
 pub const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OLD_HEAD: &str = "9b0ab1fa0c3e5e0a3f1b5e2d7c4a8b6e1f0d2c3a";
+pub const MERGE_COMMIT: &str = "7d1f0c2b3a4e5f60718293a4b5c6d7e8f9a0b1c2";
 pub const NEW_HEAD: &str = "c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4";
 pub const PULL_REQUEST_WORKFLOW: &str =
     "on: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n";
@@ -170,7 +171,7 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        pull_request_12(&project, true, None)
+        pull_request_12(&project, true, Some("pending"))
     );
     let pull = server.github.pull(12);
     assert_eq!(pull["title"], "Open the PR from Tenport");
@@ -194,7 +195,7 @@ async fn ready_marks_an_open_draft_ready() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        pull_request_12(&project, false, None)
+        pull_request_12(&project, false, Some("pending"))
     );
     assert_eq!(server.github.marked_ready(), vec!["PR_node_12".to_owned()]);
     let read = get(
@@ -223,6 +224,27 @@ async fn ready_marks_an_open_draft_ready() {
 }
 
 #[tokio::test]
+async fn the_answer_of_an_update_is_the_stored_pull_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks_and_no_ci(&server, &token, None).await;
+    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+
+    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", true)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let updated: Value = response.json().await.unwrap();
+    assert_eq!(updated, pull_request_12(&project, false, Some("none")));
+    let read = get(
+        &server,
+        &token,
+        &format!("/pull-requests/12?project={project}"),
+    )
+    .await;
+    assert_eq!(read.json::<Value>().await.unwrap(), updated);
+}
+
+#[tokio::test]
 async fn a_client_cannot_send_pr_ready_for_review() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
@@ -239,6 +261,43 @@ async fn a_client_cannot_send_pr_ready_for_review() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_client_cannot_send_the_pr_events_that_tenport_writes() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let mut finished = event(STARTED_ID, "pr.ci_finished", &project);
+    finished["number"] = json!(12);
+    finished["sha"] = json!(HEAD);
+    finished["ci"] = json!("pass");
+    let mut merged = event(FAST_ID, "pr.merged", &project);
+    merged["number"] = json!(12);
+    merged["merge_commit_sha"] = json!(MERGE_COMMIT);
+    merged["head_in_base"] = json!(true);
+    let mut closed = event(FULL_ID, "pr.closed", &project);
+    closed["number"] = json!(12);
+    let mut synchronized = event(STARTED_ID, "pr.synchronized", &project);
+    synchronized["number"] = json!(12);
+    synchronized["head_sha"] = json!(HEAD);
+    let mut converted = event(FAST_ID, "pr.converted_to_draft", &project);
+    converted["number"] = json!(12);
+    let mut mergeable = event(FULL_ID, "pr.mergeable_changed", &project);
+    mergeable["number"] = json!(12);
+    mergeable["mergeable"] = json!(true);
+    mergeable["mergeable_state"] = json!("clean");
+
+    for sent in [finished, merged, closed, synchronized, converted, mergeable] {
+        let response = reqwest::Client::new()
+            .post(server.url("/events"))
+            .bearer_auth(token.expose())
+            .json(&json!([sent]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
 }
 
 #[tokio::test]

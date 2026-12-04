@@ -105,7 +105,6 @@ pub async fn open_pull_request(
         .pull_requests
         .open_or_update(&state.db, &user.id, &wanted)
         .await?;
-    state.pull_requests.wake_poller();
     Ok(match written {
         OpenedOrUpdated::Opened(opened) => (StatusCode::CREATED, Json(opened.into())),
         OpenedOrUpdated::Updated(updated) => (StatusCode::OK, Json(updated.into())),
@@ -154,7 +153,7 @@ pub async fn list_pull_requests(
     security(("bearer" = [])),
     params(("number" = i64, Path, description = "The number of the pull request on GitHub"), PullRequestProject),
     responses(
-        (status = OK, description = "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport polls GitHub every 30 seconds for the open ones and takes GitHub's webhooks: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`", body = PullRequest),
+        (status = OK, description = "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport takes GitHub's webhooks, and when it starts it reads each open one from GitHub once: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`", body = PullRequest),
         (status = BAD_REQUEST, description = "Not a number or a project id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, response = NotMember),
         (status = NOT_FOUND, description = "Tenport opened no such pull request in the project", body = Problem, content_type = PROBLEM_JSON),

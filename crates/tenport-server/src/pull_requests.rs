@@ -3,7 +3,6 @@ mod ci;
 mod expected_ci;
 mod github_pulls;
 mod model;
-mod polling;
 mod refresh;
 mod store;
 
@@ -17,7 +16,7 @@ use reqwest::{Client, StatusCode};
 use serde_json::Map;
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Mutex;
 
 use crate::accounts::UserId;
 use crate::db::Db;
@@ -36,13 +35,10 @@ use crate::tracker::Trackers;
 
 use github_pulls::{GithubPull, GithubPulls, NewPull};
 
-use polling::PollState;
-
 pub use model::{
     CiResult, OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
     pull_request_body,
 };
-pub use polling::CiWait;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -102,9 +98,6 @@ pub struct PullRequests {
     github: Arc<GithubApp>,
     trackers: Arc<Trackers>,
     client: Client,
-    ci_wait: CiWait,
-    poll_waiting: Notify,
-    poll_state: Mutex<PollState>,
     recording: Mutex<()>,
 }
 
@@ -115,18 +108,11 @@ struct TaskBranch {
 }
 
 impl PullRequests {
-    pub fn new(
-        github: Arc<GithubApp>,
-        trackers: Arc<Trackers>,
-        ci_wait: CiWait,
-    ) -> Result<Self, PullRequestsError> {
+    pub fn new(github: Arc<GithubApp>, trackers: Arc<Trackers>) -> Result<Self, PullRequestsError> {
         Ok(Self {
             github,
             trackers,
             client: https_client(REQUEST_TIMEOUT)?,
-            ci_wait,
-            poll_waiting: Notify::new(),
-            poll_state: Mutex::default(),
             recording: Mutex::default(),
         })
     }
@@ -149,9 +135,10 @@ impl PullRequests {
         match existing {
             Some(found) => {
                 let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;
-                self.settle_ci_of_push(db, &pulls, &updated, &task.base, &head)
+                let stored = self
+                    .settle_ci_of_push(db, &pulls, updated, &task.base, &head)
                     .await;
-                Ok(OpenedOrUpdated::Updated(updated))
+                Ok(OpenedOrUpdated::Updated(stored))
             }
             None => {
                 let new = NewPull {
@@ -162,10 +149,10 @@ impl PullRequests {
                     draft: !wanted.ready,
                 };
                 let opened = open(db, user, wanted, &pulls, &new, &checks).await?;
-                let ci = self
-                    .settle_ci_of_push(db, &pulls, &opened, &task.base, &head)
+                let stored = self
+                    .settle_ci_of_push(db, &pulls, opened, &task.base, &head)
                     .await;
-                Ok(OpenedOrUpdated::Opened(PullRequest { ci, ..opened }))
+                Ok(OpenedOrUpdated::Opened(stored))
             }
         }
     }
@@ -191,18 +178,18 @@ impl PullRequests {
         &self,
         db: &Db,
         pulls: &GithubPulls<'_>,
-        written: &PullRequest,
+        written: PullRequest,
         base: &Branch,
         head: &str,
-    ) -> Option<CiResult> {
+    ) -> PullRequest {
         match self
-            .try_settle_ci_of_push(db, pulls, written, base, head)
+            .try_settle_ci_of_push(db, pulls, &written, base, head)
             .await
         {
-            Ok(settled) => settled.ci,
+            Ok(settled) => settled,
             Err(error) => {
                 tracing::warn!(project = %written.project, number = %written.number, %error, "the CI of the pull request is not settled");
-                written.ci
+                written
             }
         }
     }

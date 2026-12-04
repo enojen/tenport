@@ -12,7 +12,7 @@ use tenport_server::github::GithubApp;
 use tenport_server::github_webhooks;
 use tenport_server::http::{AppState, Limiter, Limits, router};
 use tenport_server::name::Name;
-use tenport_server::pull_requests::{CiWait, PullRequests};
+use tenport_server::pull_requests::PullRequests;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
@@ -78,8 +78,7 @@ impl TestServer {
             )
             .unwrap(),
         );
-        let pull_requests =
-            Arc::new(PullRequests::new(github_app, trackers.clone(), TEST_CI_WAIT).unwrap());
+        let pull_requests = Arc::new(PullRequests::new(github_app, trackers.clone()).unwrap());
         tokio::spawn(
             trackers
                 .clone()
@@ -177,11 +176,6 @@ const TEST_STATUS_RETRY: StatusRetry = StatusRetry {
     first_wait: Duration::from_millis(50),
     longest_wait: Duration::from_millis(200),
     give_up_after: time::Duration::hours(24),
-};
-
-pub const TEST_CI_WAIT: CiWait = CiWait {
-    checks_appear_within: Duration::from_millis(300),
-    pending_at_most: Duration::from_secs(1800),
 };
 
 pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";

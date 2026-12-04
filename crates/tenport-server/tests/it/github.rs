@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
@@ -36,7 +35,6 @@ struct Seen {
     check_runs: BTreeMap<String, Vec<Value>>,
     statuses: BTreeMap<String, Vec<Value>>,
     comparisons: BTreeMap<String, String>,
-    not_modified: usize,
     workflows: BTreeMap<String, String>,
     branches_with_required_checks: BTreeSet<String>,
 }
@@ -207,10 +205,6 @@ impl FakeGithub {
     pub fn require_status_checks(&self, branch: &str) {
         let mut seen = self.seen.lock().unwrap();
         seen.branches_with_required_checks.insert(branch.to_owned());
-    }
-
-    pub fn not_modified(&self) -> usize {
-        self.seen.lock().unwrap().not_modified
     }
 
     pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
@@ -457,30 +451,13 @@ async fn graphql(State(seen): State<Arc<Mutex<Seen>>>, Json(body): Json<Value>) 
     }))
 }
 
-fn with_etag(seen: &Mutex<Seen>, headers: &HeaderMap, body: Value) -> Response {
-    let mut hasher = DefaultHasher::new();
-    body.to_string().hash(&mut hasher);
-    let etag = format!("\"{:x}\"", hasher.finish());
-    let asked = headers.get("if-none-match").and_then(|v| v.to_str().ok());
-    if asked == Some(etag.as_str()) {
-        seen.lock().unwrap().not_modified += 1;
-        return StatusCode::NOT_MODIFIED.into_response();
-    }
-    let mut response = Json(body).into_response();
-    response
-        .headers_mut()
-        .insert("etag", HeaderValue::from_str(&etag).unwrap());
-    response
-}
-
 async fn read_pull(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, number)): Path<(String, String, u64)>,
-    headers: HeaderMap,
 ) -> Response {
     let pull = seen.lock().unwrap().pulls.get(&number).cloned();
     match pull {
-        Some(pull) => with_etag(&seen, &headers, pull),
+        Some(pull) => Json(pull).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -488,8 +465,7 @@ async fn read_pull(
 async fn check_runs(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, sha)): Path<(String, String, String)>,
-    headers: HeaderMap,
-) -> Response {
+) -> Json<Value> {
     let runs = seen
         .lock()
         .unwrap()
@@ -498,14 +474,13 @@ async fn check_runs(
         .cloned()
         .unwrap_or_default();
     let body = json!({ "total_count": runs.len(), "check_runs": runs });
-    with_etag(&seen, &headers, body)
+    Json(body)
 }
 
 async fn status(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, sha)): Path<(String, String, String)>,
-    headers: HeaderMap,
-) -> Response {
+) -> Json<Value> {
     let statuses = seen
         .lock()
         .unwrap()
@@ -519,7 +494,7 @@ async fn status(
         "total_count": statuses.len(),
         "statuses": statuses
     });
-    with_etag(&seen, &headers, body)
+    Json(body)
 }
 
 async fn compare(

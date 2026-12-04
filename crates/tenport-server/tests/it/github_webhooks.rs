@@ -4,12 +4,11 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
 use crate::pull_requests::{
-    HEAD, NEW_HEAD, REPO, post_pull_request, task_with_checks, task_with_checks_and_no_ci, wanted,
+    HEAD, MERGE_COMMIT, NEW_HEAD, REPO, post_pull_request, task_with_checks,
+    task_with_checks_and_no_ci, wanted,
 };
 use crate::runs::get;
 use crate::server::{GITHUB_WEBHOOK_SECRET, TestServer};
-
-const MERGE_COMMIT: &str = "7d1f0c2b3a4e5f60718293a4b5c6d7e8f9a0b1c2";
 
 fn signature(secret: &str, body: &[u8]) -> String {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
@@ -180,6 +179,84 @@ async fn a_merged_pull_request_writes_pr_merged_once() {
         })]
     );
     assert_eq!(actors_of_type(&server, "pr.merged").await, vec!["server"]);
+}
+
+#[tokio::test]
+async fn a_squash_merge_has_the_head_outside_the_base() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "diverged");
+
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+
+    let merged = events_of_type(&server, "pr.merged").await;
+    assert_eq!(merged[0]["head_in_base"], false);
+    assert_eq!(
+        stored_pull_request_12(&server, &project).await.0,
+        "merged".to_owned()
+    );
+}
+
+#[tokio::test]
+async fn a_close_without_merge_writes_pr_closed_once() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.close_pull(12);
+
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.closed").await,
+        vec![json!({ "type": "pr.closed", "project": project, "task": "TEN-301", "number": 12 })]
+    );
+    assert!(events_of_type(&server, "pr.merged").await.is_empty());
+    assert_eq!(
+        stored_pull_request_12(&server, &project).await.0,
+        "closed".to_owned()
+    );
+}
+
+#[tokio::test]
+async fn a_draft_marked_ready_on_github_and_back_writes_both_events() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+
+    server.github.set_draft(12, false);
+    post_webhook(
+        &server,
+        "pull_request",
+        &pull_request_changed("ready_for_review", 12),
+    )
+    .await;
+    server.github.set_draft(12, true);
+    post_webhook(
+        &server,
+        "pull_request",
+        &pull_request_changed("converted_to_draft", 12),
+    )
+    .await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.ready_for_review").await,
+        vec![
+            json!({ "type": "pr.ready_for_review", "project": project, "task": "TEN-301", "number": 12 })
+        ]
+    );
+    assert_eq!(
+        actors_of_type(&server, "pr.ready_for_review").await,
+        vec!["server"]
+    );
+    assert_eq!(
+        events_of_type(&server, "pr.converted_to_draft").await,
+        vec![
+            json!({ "type": "pr.converted_to_draft", "project": project, "task": "TEN-301", "number": 12 })
+        ]
+    );
 }
 
 #[tokio::test]

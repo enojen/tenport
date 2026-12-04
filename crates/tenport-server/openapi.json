@@ -3384,7 +3384,7 @@
                 }
               }
             },
-            "description": "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport polls GitHub every 30 seconds for the open ones and takes GitHub's webhooks: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`"
+            "description": "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport takes GitHub's webhooks, and when it starts it reads each open one from GitHub once: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`"
           },
           "400": {
             "content": {
