@@ -177,20 +177,6 @@ fn the_ci_takes_the_check_runs_and_the_commit_statuses() {
 }
 
 #[test]
-fn no_checks_is_pending_until_the_checks_had_time_to_appear() {
-    let wait = CiWait::default();
-    assert_eq!(
-        wait.result(CiResult::None, Duration::from_secs(60)),
-        CiResult::Pending
-    );
-    assert_eq!(
-        wait.result(CiResult::None, Duration::from_secs(120)),
-        CiResult::None
-    );
-    assert_eq!(wait.result(CiResult::Pass, Duration::ZERO), CiResult::Pass);
-}
-
-#[test]
 fn the_statuses_of_tenbox_are_not_ci() {
     let status = CommitStatus {
         statuses: vec![

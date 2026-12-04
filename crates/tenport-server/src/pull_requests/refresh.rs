@@ -1,13 +1,22 @@
 use super::changes::{commit_sha, has_finished_ci};
 use super::ci::{ci_of, outcomes};
 use super::expected_ci::expects_ci;
-use super::github_pulls::{CachedAnswers, GithubPulls, PolledPull};
+use super::github_pulls::{GithubPulls, PolledPull};
 use super::model::{CiResult, PullRequest, PullRequestState};
-use super::{PullRequests, PullRequestsError};
+use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
 use crate::tasks::CommitSha;
 
 impl PullRequests {
+    pub async fn refresh_open_pull_requests(&self, db: &Db) -> Result<(), PullRequestsError> {
+        for pr in store::list_open_pull_requests(db).await? {
+            if let Err(error) = self.refresh(db, &pr).await {
+                tracing::warn!(project = %pr.project, number = %pr.number, %error, "the pull request is not read again from GitHub");
+            }
+        }
+        Ok(())
+    }
+
     pub async fn refresh(&self, db: &Db, pr: &PullRequest) -> Result<(), PullRequestsError> {
         let pulls = self.pulls_of_project(db, &pr.project).await?;
         let pull = read_pull(&pulls, pr).await?;
@@ -77,15 +86,14 @@ async fn read_pull(
     pr: &PullRequest,
 ) -> Result<PolledPull, PullRequestsError> {
     pulls
-        .read_pull(pr.number, &mut CachedAnswers::default())
+        .read_pull(pr.number)
         .await?
         .ok_or(PullRequestsError::NotOnGithub { number: pr.number })
 }
 
 async fn read_ci(pulls: &GithubPulls<'_>, sha: &CommitSha) -> Result<CiResult, PullRequestsError> {
-    let mut answers = CachedAnswers::default();
-    let runs = pulls.read_check_runs(sha.as_str(), &mut answers).await?;
-    let status = pulls.read_commit_status(sha.as_str(), &mut answers).await?;
+    let runs = pulls.read_check_runs(sha.as_str()).await?;
+    let status = pulls.read_commit_status(sha.as_str()).await?;
     Ok(ci_of(&outcomes(&runs, &status)))
 }
 
