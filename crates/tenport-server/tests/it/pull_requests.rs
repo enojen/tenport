@@ -176,6 +176,48 @@ async fn ready_marks_an_open_draft_ready() {
         pull_request_12(&project, false)
     );
     assert_eq!(server.github.marked_ready(), vec!["PR_node_12".to_owned()]);
+    let read = get(
+        &server,
+        &token,
+        &format!("/pull-requests/12?project={project}"),
+    )
+    .await;
+    assert_eq!(read.json::<Value>().await.unwrap()["draft"], false);
+    let events: Vec<Value> = get(
+        &server,
+        &token,
+        &format!("/tasks/TEN-301/events?project={project}"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let ready: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["type"] == "pr.ready_for_review")
+        .collect();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0]["number"], 12);
+    assert_eq!(ready[0]["task"], "TEN-301");
+}
+
+#[tokio::test]
+async fn a_client_cannot_send_pr_ready_for_review() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let mut ready = event(STARTED_ID, "pr.ready_for_review", &project);
+    ready["number"] = json!(12);
+
+    let response = reqwest::Client::new()
+        .post(server.url("/events"))
+        .bearer_auth(token.expose())
+        .json(&json!([ready]))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

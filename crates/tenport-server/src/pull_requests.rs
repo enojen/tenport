@@ -21,7 +21,9 @@ use crate::https_client::{HttpsError, https_client};
 use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError};
 use crate::runs::Branch;
-use crate::tasks::{self, LastChecks, PrOpened, StartedTask, TaskId, TasksError, TasksEvent};
+use crate::tasks::{
+    self, LastChecks, PrOpened, PrReadyForReview, StartedTask, TaskId, TasksError, TasksEvent,
+};
 use crate::tracker::Trackers;
 
 use github_pulls::{GithubPull, GithubPulls, NewPull};
@@ -110,7 +112,7 @@ impl PullRequests {
         let body = pull_request_body(&wanted.description, &checks);
         match existing {
             Some(found) => {
-                let updated = update(&pulls, wanted, found, &title, &body).await?;
+                let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;
                 Ok(OpenedOrUpdated::Updated(updated))
             }
             None => {
@@ -201,6 +203,13 @@ pub(crate) async fn apply_opened(
     Ok(store::insert_pull_request(conn, &pull_request, stamp).await?)
 }
 
+pub(crate) async fn apply_ready_for_review(
+    conn: &mut SqliteConnection,
+    ready: &PrReadyForReview,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_ready(conn, &ready.project, ready.number).await?)
+}
+
 fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
     Some(PullRequest {
         project: opened.project.clone(),
@@ -270,8 +279,10 @@ fn require_fresh_checks(
 }
 
 async fn update(
-    pulls: &GithubPulls<'_>,
+    db: &Db,
+    user: &UserId,
     wanted: &WantedPullRequest,
+    pulls: &GithubPulls<'_>,
     found: GithubPull,
     title: &str,
     body: &str,
@@ -281,10 +292,27 @@ async fn update(
         return Ok(pull_request_of(wanted, updated));
     }
     pulls.mark_ready(&updated).await?;
+    record_ready_for_review(db, user, wanted, updated.number).await?;
     Ok(PullRequest {
         draft: false,
         ..pull_request_of(wanted, updated)
     })
+}
+
+async fn record_ready_for_review(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    number: PullRequestNumber,
+) -> Result<(), PullRequestsError> {
+    let ready = PrReadyForReview {
+        project: wanted.project.clone(),
+        task: wanted.task.clone(),
+        number,
+    };
+    let event = Event::Tasks(TasksEvent::PrReadyForReview(ready));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(())
 }
 
 fn pull_request_of(wanted: &WantedPullRequest, pull: GithubPull) -> PullRequest {

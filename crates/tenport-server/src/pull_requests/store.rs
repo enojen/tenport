@@ -29,6 +29,21 @@ pub async fn insert_pull_request(
     Ok(())
 }
 
+pub async fn update_pull_request_ready(
+    conn: &mut SqliteConnection,
+    project: &ProjectId,
+    number: PullRequestNumber,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "update pull_requests set draft = 0 where project_id = ? and number = ?",
+        project,
+        number,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 pub async fn find_pull_request(
     executor: impl SqliteExecutor<'_>,
     project: &ProjectId,

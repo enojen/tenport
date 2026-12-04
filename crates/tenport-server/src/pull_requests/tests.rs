@@ -61,3 +61,38 @@ fn an_empty_description_gives_only_the_checks() {
         "## Checks\n\n### fast tier\n\nall 3 check(s) pass"
     );
 }
+
+fn without_summary(ok: Option<bool>) -> LastChecks {
+    LastChecks {
+        fast: Some(CheckFinished {
+            summary: None,
+            ok,
+            ..check(CheckTier::Fast, "")
+        }),
+        full: None,
+    }
+}
+
+#[test]
+fn a_tier_without_a_summary_is_green_when_ok() {
+    assert_eq!(
+        pull_request_body("", &without_summary(Some(true))),
+        "## Checks\n\n### fast tier\n\ngreen"
+    );
+}
+
+#[test]
+fn a_tier_without_a_summary_is_red_when_not_ok() {
+    assert_eq!(
+        pull_request_body("", &without_summary(Some(false))),
+        "## Checks\n\n### fast tier\n\nred"
+    );
+}
+
+#[test]
+fn a_tier_without_a_summary_or_ok_is_empty() {
+    assert_eq!(
+        pull_request_body("", &without_summary(None)),
+        "## Checks\n\n### fast tier\n\n"
+    );
+}

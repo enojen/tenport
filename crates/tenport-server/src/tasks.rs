@@ -20,8 +20,8 @@ use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 pub use model::{
-    CheckFinished, CheckTier, CommitSha, LastChecks, PrOpened, StartedTask, TaskClosed,
-    TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
+    CheckFinished, CheckTier, CommitSha, LastChecks, PrOpened, PrReadyForReview, StartedTask,
+    TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
     TrackerStatusChanged, TrackerTaskStatus,
 };
 
@@ -33,7 +33,7 @@ pub enum TasksError {
     EventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it changes the status in the tracker")]
     TrackerEventNotAllowed { kind: &'static str },
-    #[error("only Tenport writes {kind}, when it opens the pull request")]
+    #[error("only Tenport writes {kind}: send POST /pull-requests")]
     PullRequestEventNotAllowed { kind: &'static str },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
@@ -216,6 +216,9 @@ pub(crate) async fn apply(
         | TasksEvent::CardOpened(_)
         | TasksEvent::CardAnswered(_) => Ok(()),
         TasksEvent::PrOpened(opened) => pull_requests::apply_opened(conn, opened, stamp).await,
+        TasksEvent::PrReadyForReview(ready) => {
+            pull_requests::apply_ready_for_review(conn, ready).await
+        }
         TasksEvent::TrackerStatusChanged(changed) => {
             Ok(store::delete_tracker_status_change(conn, changed).await?)
         }
@@ -252,7 +255,9 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
     match event {
         TasksEvent::TaskDeleted(_) => Err(TasksError::EventNotAllowed { kind }),
         TasksEvent::TrackerStatusChanged(_) => Err(TasksError::TrackerEventNotAllowed { kind }),
-        TasksEvent::PrOpened(_) => Err(TasksError::PullRequestEventNotAllowed { kind }),
+        TasksEvent::PrOpened(_) | TasksEvent::PrReadyForReview(_) => {
+            Err(TasksError::PullRequestEventNotAllowed { kind })
+        }
         _ => Ok(()),
     }
 }

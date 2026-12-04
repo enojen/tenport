@@ -769,6 +769,28 @@
         ],
         "type": "object"
       },
+      "PrReadyForReview": {
+        "properties": {
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "number"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "properties": {
           "code": {
@@ -1615,6 +1637,27 @@
                   "type": {
                     "enum": [
                       "pr.opened"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrReadyForReview"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "pr.ready_for_review"
                     ],
                     "type": "string"
                   }

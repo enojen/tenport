@@ -71,7 +71,18 @@ pub fn pull_request_body(description: &str, checks: &LastChecks) -> String {
     }
 }
 
+const GREEN: &str = "green";
+const RED: &str = "red";
+
 fn tier_section(tier: &str, check: &CheckFinished) -> String {
-    let summary = check.summary.as_deref().unwrap_or_default();
-    format!("### {tier} tier\n\n{summary}")
+    format!("### {tier} tier\n\n{}", tier_summary(check))
+}
+
+fn tier_summary(check: &CheckFinished) -> &str {
+    match (check.summary.as_deref(), check.ok) {
+        (Some(summary), _) => summary,
+        (None, Some(true)) => GREEN,
+        (None, Some(false)) => RED,
+        (None, None) => "",
+    }
 }

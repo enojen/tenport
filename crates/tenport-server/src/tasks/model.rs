@@ -75,6 +75,8 @@ pub enum TasksEvent {
     TryFinished(TryFinished),
     #[serde(rename = "pr.opened")]
     PrOpened(PrOpened),
+    #[serde(rename = "pr.ready_for_review")]
+    PrReadyForReview(PrReadyForReview),
     #[serde(rename = "card.opened")]
     CardOpened(CardOpened),
     #[serde(rename = "card.answered")]
@@ -101,6 +103,7 @@ impl TasksEvent {
             Self::GatePassed(_) => "gate.passed",
             Self::TryFinished(_) => "try.finished",
             Self::PrOpened(_) => "pr.opened",
+            Self::PrReadyForReview(_) => "pr.ready_for_review",
             Self::CardOpened(_) => "card.opened",
             Self::CardAnswered(_) => "card.answered",
             Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
@@ -128,6 +131,7 @@ impl TasksEvent {
             | Self::GatePassed(GatePassed { project, .. })
             | Self::TryFinished(TryFinished { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
+            | Self::PrReadyForReview(PrReadyForReview { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. }) => project,
             Self::TrackerStatusChanged(changed) => &changed.project,
@@ -151,6 +155,7 @@ impl TasksEvent {
             | Self::GatePassed(GatePassed { task, .. })
             | Self::TryFinished(TryFinished { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
+            | Self::PrReadyForReview(PrReadyForReview { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. }) => task,
             Self::TrackerStatusChanged(changed) => &changed.task,
@@ -267,6 +272,16 @@ pub struct PrOpened {
     pub draft: Option<bool>,
     #[serde(flatten)]
     pub fields: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrReadyForReview {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
