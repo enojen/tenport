@@ -38,6 +38,7 @@ pub struct RunCredential {
         (status = BAD_REQUEST, description = "The body is not a placeholder and a host", body = Problem, content_type = PROBLEM_JSON),
         (status = UNAUTHORIZED, description = "No injector token, or another one", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "No open Job of Tenport has this placeholder, the host is not GitHub, or the GitHub App is not installed on the repository", body = Problem, content_type = PROBLEM_JSON),
+        (status = SERVICE_UNAVAILABLE, description = "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "With code github-rate-limited: seconds to wait before asking again"))),
     ),
 )]
 pub async fn run_credential(
@@ -58,6 +59,9 @@ impl From<RunCredentialsError> for HttpError {
             RunCredentialsError::NoRunCredential { .. }
             | RunCredentialsError::Github(GithubError::NotInstalled { .. }) => {
                 Self::NotFound(error.to_string())
+            }
+            RunCredentialsError::Github(GithubError::RateLimited { retry_after, .. }) => {
+                Self::GithubRateLimited { retry_after }
             }
             other => Self::internal(other),
         }

@@ -3205,7 +3205,24 @@
             "description": "GitHub did not answer, or answered with an error"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)",
+            "headers": {
+              "Retry-After": {
+                "description": "With code github-rate-limited: seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3348,7 +3365,24 @@
             "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)",
+            "headers": {
+              "Retry-After": {
+                "description": "With code github-rate-limited: seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3763,7 +3797,24 @@
             "description": "The tracker did not answer, or answered with an error, also when the GitHub App may not make a missing label"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)",
+            "headers": {
+              "Retry-After": {
+                "description": "With code github-rate-limited: seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3927,7 +3978,24 @@
             "description": "The tracker did not answer, or answered with an error"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)",
+            "headers": {
+              "Retry-After": {
+                "description": "With code github-rate-limited: seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

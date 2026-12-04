@@ -89,6 +89,7 @@ impl From<TrackerComment> for Comment {
         (status = NOT_FOUND, description = "The tracker has no such task", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "The project has no tracker, its ClickUp tracker has no tracker_api_key, or the GitHub App is not installed on its repository", body = Problem, content_type = PROBLEM_JSON),
         (status = BAD_GATEWAY, description = "The tracker did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
+        (status = SERVICE_UNAVAILABLE, description = "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "With code github-rate-limited: seconds to wait before asking again"))),
     ),
 )]
 pub async fn read_task(
@@ -147,6 +148,7 @@ impl From<CreatedTrackerTask> for CreatedTask {
         (status = FORBIDDEN, response = NotMember),
         (status = CONFLICT, description = "The project has no tracker, its ClickUp tracker has no tracker_api_key, neither list nor parent, or a list or parent that ClickUp lacks, or the GitHub App is not installed on its repository", body = Problem, content_type = PROBLEM_JSON),
         (status = BAD_GATEWAY, description = "The tracker did not answer, or answered with an error, also when the GitHub App may not make a missing label", body = Problem, content_type = PROBLEM_JSON),
+        (status = SERVICE_UNAVAILABLE, description = "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "With code github-rate-limited: seconds to wait before asking again"))),
     ),
 )]
 pub async fn create_task(
@@ -348,6 +350,9 @@ impl From<TrackerError> for HttpError {
             | TrackerError::NoParent { .. }
             | TrackerError::Github(GithubError::NotInstalled { .. }) => {
                 Self::Conflict(error.to_string())
+            }
+            TrackerError::Github(GithubError::RateLimited { retry_after, .. }) => {
+                Self::GithubRateLimited { retry_after }
             }
             TrackerError::Request { .. }
             | TrackerError::Answer { .. }

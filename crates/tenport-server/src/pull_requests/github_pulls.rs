@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::PullRequestsError;
 use super::ci::{CheckRuns, CommitStatus};
 use super::model::{PullRequestNumber, PullRequestState};
-use crate::github::{API_ACCEPT, CLIENT_NAME};
+use crate::github::{API_ACCEPT, CLIENT_NAME, require_no_rate_limit};
 use crate::projects::Repo;
 use crate::runs::Branch;
 
@@ -247,6 +247,7 @@ impl<'a> GithubPulls<'a> {
             source,
         };
         let response = request.send().await.map_err(failed)?;
+        require_no_rate_limit(&response, url)?;
         let body = match (response.status(), cached) {
             (StatusCode::NOT_MODIFIED, Some(cached)) => cached,
             (StatusCode::NOT_FOUND, _) => return Ok(None),
@@ -333,6 +334,7 @@ async fn read_json<T: DeserializeOwned>(
         source,
     };
     let response = request.send().await.map_err(failed)?;
+    require_no_rate_limit(&response, url)?;
     match response.status() {
         StatusCode::NOT_FOUND => Ok(None),
         status if status.is_success() => Ok(Some(response.json().await.map_err(failed)?)),

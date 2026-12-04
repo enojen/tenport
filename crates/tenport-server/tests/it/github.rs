@@ -24,6 +24,7 @@ struct Seen {
     issue_comments: BTreeMap<u64, Vec<Value>>,
     labels: BTreeSet<String>,
     labels_forbidden: bool,
+    labels_rate_limited: Option<u64>,
     created_labels: Vec<String>,
     created_issues: Vec<Value>,
     branches: BTreeMap<String, String>,
@@ -103,6 +104,10 @@ impl FakeGithub {
 
     pub fn forbid_labels(&self) {
         self.seen.lock().unwrap().labels_forbidden = true;
+    }
+
+    pub fn rate_limit_labels(&self, retry_after: u64) {
+        self.seen.lock().unwrap().labels_rate_limited = Some(retry_after);
     }
 
     pub fn created_labels(&self) -> Vec<String> {
@@ -213,13 +218,24 @@ async fn issue(
 async fn label(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, name)): Path<(String, String, String)>,
-) -> Result<Json<Value>, StatusCode> {
+) -> Response {
     let seen = seen.lock().unwrap();
-    if seen.labels.contains(&name) {
-        Ok(Json(json!({ "name": name })))
-    } else {
-        Err(StatusCode::NOT_FOUND)
+    if let Some(retry_after) = seen.labels_rate_limited {
+        return rate_limited(retry_after);
     }
+    if seen.labels.contains(&name) {
+        Json(json!({ "name": name })).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+fn rate_limited(retry_after: u64) -> Response {
+    let mut response = StatusCode::FORBIDDEN.into_response();
+    response
+        .headers_mut()
+        .insert("retry-after", HeaderValue::from(retry_after));
+    response
 }
 
 async fn create_label(

@@ -1,12 +1,14 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use reqwest::header::{ACCEPT, USER_AGENT};
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::header::{ACCEPT, HeaderMap, RETRY_AFTER, USER_AGENT};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde::Deserialize;
@@ -28,6 +30,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const API_ACCEPT: &str = "application/vnd.github+json";
 pub(crate) const CLIENT_NAME: &str = "tenport";
 const PKCS1_HEADER: &str = "-----BEGIN RSA PRIVATE KEY-----";
+const TOKEN_REUSE_MARGIN: time::Duration = time::Duration::minutes(5);
+const RATE_LIMIT_STATUSES: [StatusCode; 2] = [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS];
+const RATE_LIMIT_REMAINING: &str = "x-ratelimit-remaining";
+const RATE_LIMIT_RESET: &str = "x-ratelimit-reset";
 
 #[derive(Debug, thiserror::Error)]
 pub enum GithubError {
@@ -43,6 +49,8 @@ pub enum GithubError {
     Answer { url: String, status: StatusCode },
     #[error("the GitHub App is not installed on {repo}")]
     NotInstalled { repo: String },
+    #[error("GitHub limits the requests to {url}; ask again after {retry_after} seconds")]
+    RateLimited { url: String, retry_after: u64 },
 }
 
 pub struct GithubApp {
@@ -50,6 +58,7 @@ pub struct GithubApp {
     key: RsaKeyPair,
     api: String,
     client: Client,
+    repo_tokens: Mutex<HashMap<Repo, RepoToken>>,
 }
 
 #[derive(Clone)]
@@ -77,6 +86,7 @@ impl GithubApp {
             key: key_pair(key_pem)?,
             api: api.trim_end_matches('/').to_owned(),
             client: https_client(REQUEST_TIMEOUT)?,
+            repo_tokens: Mutex::default(),
         })
     }
 
@@ -93,6 +103,32 @@ impl GithubApp {
     }
 
     pub async fn repo_token(
+        &self,
+        repo: &Repo,
+        now: OffsetDateTime,
+    ) -> Result<RepoToken, GithubError> {
+        if let Some(token) = self.reusable_token(repo, now) {
+            return Ok(token);
+        }
+        let token = self.mint_repo_token(repo, now).await?;
+        self.lock_repo_tokens().insert(repo.clone(), token.clone());
+        Ok(token)
+    }
+
+    fn reusable_token(&self, repo: &Repo, now: OffsetDateTime) -> Option<RepoToken> {
+        self.lock_repo_tokens()
+            .get(repo)
+            .filter(|token| token.expires - now > TOKEN_REUSE_MARGIN)
+            .cloned()
+    }
+
+    fn lock_repo_tokens(&self) -> MutexGuard<'_, HashMap<Repo, RepoToken>> {
+        self.repo_tokens
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn mint_repo_token(
         &self,
         repo: &Repo,
         now: OffsetDateTime,
@@ -170,6 +206,7 @@ impl GithubApp {
             .send()
             .await
             .map_err(failed)?;
+        require_no_rate_limit(&response, url)?;
         match response.status() {
             StatusCode::NOT_FOUND => Ok(None),
             status if status.is_success() => Ok(Some(response.json().await.map_err(failed)?)),
@@ -198,6 +235,45 @@ impl fmt::Debug for RepoToken {
             .field("expires", &self.expires)
             .finish_non_exhaustive()
     }
+}
+
+pub(crate) fn require_no_rate_limit(response: &Response, url: &str) -> Result<(), GithubError> {
+    let seconds = rate_limit_seconds(
+        response.status(),
+        response.headers(),
+        OffsetDateTime::now_utc(),
+    );
+    match seconds {
+        Some(retry_after) => Err(GithubError::RateLimited {
+            url: url.to_owned(),
+            retry_after,
+        }),
+        None => Ok(()),
+    }
+}
+
+fn rate_limit_seconds(status: StatusCode, headers: &HeaderMap, now: OffsetDateTime) -> Option<u64> {
+    if !RATE_LIMIT_STATUSES.contains(&status) {
+        return None;
+    }
+    retry_after_seconds(headers).or_else(|| seconds_to_reset(headers, now))
+}
+
+fn retry_after_seconds(headers: &HeaderMap) -> Option<u64> {
+    header_text(headers, RETRY_AFTER.as_str())?.parse().ok()
+}
+
+fn seconds_to_reset(headers: &HeaderMap, now: OffsetDateTime) -> Option<u64> {
+    if header_text(headers, RATE_LIMIT_REMAINING)? != "0" {
+        return None;
+    }
+    let reset: i64 = header_text(headers, RATE_LIMIT_RESET)?.parse().ok()?;
+    let seconds = u64::try_from(reset - now.unix_timestamp()).unwrap_or(0);
+    Some(seconds.max(1))
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok().map(str::trim)
 }
 
 fn key_pair(pem: &str) -> Result<RsaKeyPair, GithubError> {

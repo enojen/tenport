@@ -55,6 +55,8 @@ pub enum HttpError {
     JobGone(String),
     #[error("{0}")]
     BadGateway(String),
+    #[error("GitHub limits the requests of Tenport; ask again after {retry_after} seconds")]
+    GithubRateLimited { retry_after: u64 },
     #[error("the server failed; see its log")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -72,7 +74,9 @@ impl HttpError {
             Self::TooManyRequests { .. } | Self::TooManyLogStreams { .. } => {
                 StatusCode::TOO_MANY_REQUESTS
             }
-            Self::DatabaseDown(_) | Self::Timeout { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            Self::DatabaseDown(_) | Self::Timeout { .. } | Self::GithubRateLimited { .. } => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::BadRequest(_) | Self::NoAgent(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
@@ -88,7 +92,9 @@ impl HttpError {
     fn retry_after(&self) -> Option<u64> {
         match self {
             Self::BoxNotStarted(_) => Some(BOX_START_RETRY_SECONDS),
-            Self::TooManyRequests { retry_after } => Some(*retry_after),
+            Self::TooManyRequests { retry_after } | Self::GithubRateLimited { retry_after } => {
+                Some(*retry_after)
+            }
             Self::TooManyLogStreams { .. } => Some(LOG_STREAM_RETRY_SECONDS),
             _ => None,
         }
@@ -112,6 +118,7 @@ impl HttpError {
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
             Self::BadGateway(_) => "bad-gateway",
+            Self::GithubRateLimited { .. } => "github-rate-limited",
             Self::Internal(_) => "internal",
         }
     }
