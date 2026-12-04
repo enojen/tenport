@@ -10,6 +10,7 @@ mod polling;
 const REPO: &str = "enojen/tenport";
 const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OLD_HEAD: &str = "9b0ab1fa0c3e5e0a3f1b5e2d7c4a8b6e1f0d2c3a";
+const NEW_HEAD: &str = "c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4";
 const STARTED_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const FAST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
 const FULL_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f42";
@@ -260,6 +261,32 @@ async fn checks_at_an_older_sha_are_stale() {
         )
     );
     assert!(server.github.pull_writes().is_empty());
+}
+
+#[tokio::test]
+async fn a_push_that_the_open_pull_request_does_not_show_yet_makes_the_checks_stale() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks(&server, &token, None).await;
+    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let body = server.github.pull(12)["body"].clone();
+    server
+        .github
+        .push_branch_before_the_pull_sees_it("TEN-301", NEW_HEAD);
+
+    let response =
+        post_pull_request(&server, &token, wanted(&project, "Adds it, better.", false)).await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let detail = response.json::<Value>().await.unwrap()["detail"].clone();
+    assert_eq!(
+        detail,
+        format!(
+            "the checks are stale: the last check.finished of the fast tier is at {HEAD}, but the branch head on GitHub is {NEW_HEAD}"
+        )
+    );
+    assert_eq!(server.github.pull_writes().len(), 1);
+    assert_eq!(server.github.pull(12)["body"], body);
 }
 
 #[tokio::test]

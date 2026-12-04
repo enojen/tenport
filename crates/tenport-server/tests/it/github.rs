@@ -127,6 +127,11 @@ impl FakeGithub {
         }
     }
 
+    pub fn push_branch_before_the_pull_sees_it(&self, branch: &str, sha: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.branches.insert(branch.to_owned(), sha.to_owned());
+    }
+
     pub fn pull(&self, number: u64) -> Value {
         self.seen.lock().unwrap().pulls[&number].clone()
     }

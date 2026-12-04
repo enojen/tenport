@@ -136,7 +136,7 @@ impl PullRequests {
         let task = task_branch(db, &project.id, &wanted.task).await?;
         let pulls = self.github_pulls(&project).await?;
         let existing = pulls.find_open(&task.branch).await?;
-        let head = branch_head(&pulls, existing.as_ref(), &task.branch).await?;
+        let head = branch_head(&pulls, &task.branch).await?;
         let checks = tasks::find_last_checks(db, &project.id, &wanted.task).await?;
         require_fresh_checks(&wanted.task, &checks, &head)?;
         let title = self.title(db, user, wanted, task.title).await;
@@ -321,12 +321,8 @@ async fn task_branch(
 
 async fn branch_head(
     pulls: &GithubPulls<'_>,
-    open: Option<&GithubPull>,
     branch: &Branch,
 ) -> Result<String, PullRequestsError> {
-    if let Some(open) = open {
-        return Ok(open.head.sha.clone());
-    }
     pulls
         .read_branch_head(branch)
         .await?
