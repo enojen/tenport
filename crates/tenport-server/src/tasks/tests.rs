@@ -1,4 +1,4 @@
-use super::model::{CommitSha, CommitShaError, NoteAdded};
+use super::model::{CheckFinished, CheckTier, CommitSha, CommitShaError, NoteAdded};
 use super::*;
 use crate::accounts::Role;
 use crate::db;
@@ -12,6 +12,8 @@ fn started(project: &ProjectId, task: &str) -> Reported {
         task: TaskId::parse(task).unwrap(),
         title: Some(Name::parse("Add projects").unwrap()),
         url: Some(TrackerUrl::parse("https://github.com/enojen/tenport/issues/7").unwrap()),
+        branch: None,
+        base: None,
     }))
 }
 
@@ -214,6 +216,94 @@ fn the_fields_of_a_task_event_hold_only_what_tenport_does_not_know() {
     };
     let expected = serde_json::json!({ "text": "a note", "tags": ["a"] });
     assert_eq!(serde_json::Value::Object(fields), expected);
+}
+
+#[test]
+fn a_check_finished_reads_its_tier_ok_and_summary_and_keeps_the_rest() {
+    let body = serde_json::json!({
+        "type": "check.finished",
+        "project": "k7f3qa",
+        "task": "TEN-1",
+        "tier": "fast",
+        "ok": true,
+        "summary": "all 3 check(s) pass",
+        "checks": []
+    });
+    let event: TasksEvent = serde_json::from_value(body).unwrap();
+    let TasksEvent::CheckFinished(finished) = event else {
+        panic!("not a check.finished: {event:?}");
+    };
+    assert_eq!(finished.tier, Some(CheckTier::Fast));
+    assert_eq!(finished.ok, Some(true));
+    assert_eq!(finished.summary.as_deref(), Some("all 3 check(s) pass"));
+    let expected = serde_json::json!({ "checks": [] });
+    assert_eq!(serde_json::Value::Object(finished.fields), expected);
+}
+
+#[test]
+fn a_check_finished_without_tier_ok_or_summary_writes_none_of_them() {
+    let body =
+        serde_json::json!({ "type": "check.finished", "project": "k7f3qa", "task": "TEN-1" });
+    let event: TasksEvent = serde_json::from_value(body).unwrap();
+    assert!(matches!(
+        event,
+        TasksEvent::CheckFinished(CheckFinished {
+            tier: None,
+            ok: None,
+            summary: None,
+            ..
+        })
+    ));
+    let written = serde_json::to_value(&event).unwrap();
+    let expected = serde_json::json!({
+        "type": "check.finished",
+        "project": "k7f3qa",
+        "task": "TEN-1",
+        "sha": null
+    });
+    assert_eq!(written, expected);
+}
+
+#[test]
+fn a_check_finished_with_a_wrong_tier_or_ok_does_not_read() {
+    for (field, wrong) in [
+        ("tier", serde_json::json!("slow")),
+        ("ok", serde_json::json!("yes")),
+        ("summary", serde_json::json!(["a"])),
+    ] {
+        let mut body =
+            serde_json::json!({ "type": "check.finished", "project": "k7f3qa", "task": "TEN-1" });
+        body[field] = wrong;
+        assert!(
+            serde_json::from_value::<TasksEvent>(body).is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn a_task_started_without_a_branch_writes_none() {
+    let body = serde_json::json!({ "type": "task.started", "project": "k7f3qa", "task": "TEN-1" });
+    let event: TasksEvent = serde_json::from_value(body).unwrap();
+    let written = serde_json::to_value(&event).unwrap();
+    assert!(written.get("branch").is_none(), "{written}");
+    assert!(written.get("base").is_none(), "{written}");
+}
+
+#[tokio::test]
+async fn a_client_cannot_report_a_pull_request_opened() {
+    let (db, _dir) = db::temp().await;
+    let owner = add_user(&db, "Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&db, &owner).await;
+    let body = serde_json::json!({ "type": "pr.opened", "project": project, "task": "TEN-1" });
+    let opened = reported(serde_json::from_value(body).unwrap());
+    let error = record_events(&db, &owner.user, vec![opened])
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, TasksError::PullRequestEventNotAllowed { .. }),
+        "{error}"
+    );
 }
 
 async fn set_tracker(db: &Db, owner: &crate::accounts::AddedUser, project: &ProjectId) {

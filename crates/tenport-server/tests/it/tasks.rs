@@ -175,6 +175,97 @@ async fn a_client_cannot_send_task_deleted_as_an_event() {
     );
 }
 
+#[tokio::test]
+async fn a_client_cannot_send_pr_opened_as_an_event() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+
+    let response = post_events(
+        &server,
+        &token,
+        json!([task_event(THIRD_ID, "pr.opened", &project)]),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!event_types(&server).await.contains(&"pr.opened".to_owned()));
+}
+
+#[tokio::test]
+async fn a_task_started_with_a_branch_and_a_base_stores_them() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let mut started = task_event(FIRST_ID, "task.started", &project);
+    started["branch"] = json!("TEN-301");
+    started["base"] = json!("main");
+
+    let response = post_events(&server, &token, json!([started])).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let stored: (Option<String>, Option<String>) =
+        sqlx::query_as("select branch, base from tasks where id = 'TEN-301'")
+            .fetch_one(&server.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored,
+        (Some("TEN-301".to_owned()), Some("main".to_owned()))
+    );
+}
+
+fn started_on(id: &str, project: &str, branch: Option<&str>) -> Value {
+    let mut started = task_event(id, "task.started", project);
+    if let Some(branch) = branch {
+        started["branch"] = json!(branch);
+        started["base"] = json!(format!("{branch}-base"));
+    }
+    started
+}
+
+async fn branch_and_base(server: &TestServer) -> (Option<String>, Option<String>) {
+    sqlx::query_as("select branch, base from tasks where id = 'TEN-301'")
+        .fetch_one(&server.db)
+        .await
+        .unwrap()
+}
+
+fn some_pair(branch: &str) -> (Option<String>, Option<String>) {
+    (Some(branch.to_owned()), Some(format!("{branch}-base")))
+}
+
+#[tokio::test]
+async fn a_task_started_again_takes_a_new_branch_and_keeps_it_when_none_is_sent() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let body = json!([
+        started_on(&event_id(1), &project, Some("branch-a")),
+        task_event(&event_id(2), "task.closed", &project),
+        started_on(&event_id(3), &project, Some("branch-b")),
+    ]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(branch_and_base(&server).await, some_pair("branch-b"));
+
+    let body = json!([
+        task_event(&event_id(4), "task.closed", &project),
+        started_on(&event_id(5), &project, None),
+    ]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(branch_and_base(&server).await, some_pair("branch-b"));
+}
+
+fn event_id(n: usize) -> String {
+    format!("019a8f2e-7c4b-7d21-9a3e-{n:012}")
+}
+
 async fn list_task_events(server: &TestServer, token: &Token, task: &str, query: &str) -> Response {
     reqwest::Client::new()
         .get(server.url(&format!("/tasks/{task}/events?{query}")))

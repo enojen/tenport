@@ -29,6 +29,8 @@ pub enum TasksError {
     EventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it changes the status in the tracker")]
     TrackerEventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}, when it opens the pull request")]
+    PullRequestEventNotAllowed { kind: &'static str },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
     #[error(transparent)]
@@ -215,6 +217,7 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
     match event {
         TasksEvent::TaskDeleted(_) => Err(TasksError::EventNotAllowed { kind }),
         TasksEvent::TrackerStatusChanged(_) => Err(TasksError::TrackerEventNotAllowed { kind }),
+        TasksEvent::PrOpened(_) => Err(TasksError::PullRequestEventNotAllowed { kind }),
         _ => Ok(()),
     }
 }
