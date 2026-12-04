@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 use crate::events::EventId;
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
-use crate::pull_requests::PullRequestNumber;
+use crate::pull_requests::{CiResult, PullRequestNumber};
 use crate::runs::Branch;
 use crate::tracker::TrackerUrl;
 
@@ -77,6 +77,12 @@ pub enum TasksEvent {
     PrOpened(PrOpened),
     #[serde(rename = "pr.ready_for_review")]
     PrReadyForReview(PrReadyForReview),
+    #[serde(rename = "pr.ci_finished")]
+    PrCiFinished(PrCiFinished),
+    #[serde(rename = "pr.merged")]
+    PrMerged(PrMerged),
+    #[serde(rename = "pr.closed")]
+    PrClosed(PrClosed),
     #[serde(rename = "card.opened")]
     CardOpened(CardOpened),
     #[serde(rename = "card.answered")]
@@ -104,6 +110,9 @@ impl TasksEvent {
             Self::TryFinished(_) => "try.finished",
             Self::PrOpened(_) => "pr.opened",
             Self::PrReadyForReview(_) => "pr.ready_for_review",
+            Self::PrCiFinished(_) => "pr.ci_finished",
+            Self::PrMerged(_) => "pr.merged",
+            Self::PrClosed(_) => "pr.closed",
             Self::CardOpened(_) => "card.opened",
             Self::CardAnswered(_) => "card.answered",
             Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
@@ -132,6 +141,9 @@ impl TasksEvent {
             | Self::TryFinished(TryFinished { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
             | Self::PrReadyForReview(PrReadyForReview { project, .. })
+            | Self::PrCiFinished(PrCiFinished { project, .. })
+            | Self::PrMerged(PrMerged { project, .. })
+            | Self::PrClosed(PrClosed { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. }) => project,
             Self::TrackerStatusChanged(changed) => &changed.project,
@@ -156,6 +168,9 @@ impl TasksEvent {
             | Self::TryFinished(TryFinished { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
             | Self::PrReadyForReview(PrReadyForReview { task, .. })
+            | Self::PrCiFinished(PrCiFinished { task, .. })
+            | Self::PrMerged(PrMerged { task, .. })
+            | Self::PrClosed(PrClosed { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. }) => task,
             Self::TrackerStatusChanged(changed) => &changed.task,
@@ -284,6 +299,42 @@ pub struct PrReadyForReview {
     pub number: PullRequestNumber,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrCiFinished {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub sha: CommitSha,
+    pub ci: CiResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrMerged {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub merge_commit_sha: CommitSha,
+    pub head_in_base: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrClosed {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckTier {
@@ -291,8 +342,9 @@ pub enum CheckTier {
     Full,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[serde(try_from = "String", into = "String")]
+#[sqlx(transparent)]
 pub struct CommitSha(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

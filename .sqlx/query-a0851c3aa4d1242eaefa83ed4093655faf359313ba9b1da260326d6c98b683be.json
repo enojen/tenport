@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select project_id as \"project: _\", task_id as \"task: _\", number as \"number: _\",\n                  url, draft as \"draft: _\", state as \"state: PullRequestState\"\n           from pull_requests\n           where project_id = ? and task_id = ? and (? is null or number < ?)\n           order by number desc\n           limit ?",
+  "query": "select project_id as \"project: _\", task_id as \"task: _\", number as \"number: _\",\n                  url, draft as \"draft: _\", state as \"state: PullRequestState\",\n                  head_sha as \"head_sha: _\", ci as \"ci: CiResult\",\n                  merge_commit_sha as \"merge_commit_sha: _\", head_in_base as \"head_in_base: _\"\n           from pull_requests where project_id = ? and number = ?",
   "describe": {
     "columns": [
       {
@@ -68,10 +68,54 @@
             "name": "state"
           }
         }
+      },
+      {
+        "name": "head_sha: _",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head_sha"
+          }
+        }
+      },
+      {
+        "name": "ci: CiResult",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "ci"
+          }
+        }
+      },
+      {
+        "name": "merge_commit_sha: _",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "merge_commit_sha"
+          }
+        }
+      },
+      {
+        "name": "head_in_base: _",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head_in_base"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 5
+      "Right": 2
     },
     "nullable": [
       false,
@@ -79,8 +123,12 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "923420b85d8d18dbbbfbf734f75531012a3cd9bb098f8f1599afdd6652d94732"
+  "hash": "a0851c3aa4d1242eaefa83ed4093655faf359313ba9b1da260326d6c98b683be"
 }

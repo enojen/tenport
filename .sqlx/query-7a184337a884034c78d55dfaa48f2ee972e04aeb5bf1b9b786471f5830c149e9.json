@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update pull_requests set state = 'closed' where project_id = ? and number = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7a184337a884034c78d55dfaa48f2ee972e04aeb5bf1b9b786471f5830c149e9"
+}

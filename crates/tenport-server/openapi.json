@@ -231,6 +231,15 @@
         ],
         "type": "string"
       },
+      "CiResult": {
+        "enum": [
+          "pass",
+          "fail",
+          "pending",
+          "none"
+        ],
+        "type": "string"
+      },
       "Comment": {
         "properties": {
           "author": {
@@ -724,6 +733,90 @@
         ],
         "type": "object"
       },
+      "PrCiFinished": {
+        "properties": {
+          "ci": {
+            "$ref": "#/components/schemas/CiResult"
+          },
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "number",
+          "sha",
+          "ci"
+        ],
+        "type": "object"
+      },
+      "PrClosed": {
+        "properties": {
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "number"
+        ],
+        "type": "object"
+      },
+      "PrMerged": {
+        "properties": {
+          "head_in_base": {
+            "type": "boolean"
+          },
+          "merge_commit_sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": "string"
+          },
+          "number": {
+            "example": 12,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "number",
+          "merge_commit_sha",
+          "head_in_base"
+        ],
+        "type": "object"
+      },
       "PrOpened": {
         "additionalProperties": {},
         "properties": {
@@ -876,7 +969,40 @@
       },
       "PullRequest": {
         "properties": {
+          "ci": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CiResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "draft": {
+            "type": "boolean"
+          },
+          "head_in_base": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merge_commit_sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merged": {
             "type": "boolean"
           },
           "number": {
@@ -905,14 +1031,16 @@
           "number",
           "url",
           "draft",
-          "state"
+          "state",
+          "merged"
         ],
         "type": "object"
       },
       "PullRequestState": {
         "enum": [
           "open",
-          "closed"
+          "closed",
+          "merged"
         ],
         "type": "string"
       },
@@ -1658,6 +1786,69 @@
                   "type": {
                     "enum": [
                       "pr.ready_for_review"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrCiFinished"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "pr.ci_finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrMerged"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "pr.merged"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrClosed"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "pr.closed"
                     ],
                     "type": "string"
                   }
@@ -2900,7 +3091,7 @@
                 }
               }
             },
-            "description": "The pull request as Tenport stored it"
+            "description": "The pull request as Tenport stored it. Tenport polls GitHub every 30 seconds for the open ones: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`"
           },
           "400": {
             "content": {

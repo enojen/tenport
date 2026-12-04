@@ -96,3 +96,94 @@ fn a_tier_without_a_summary_or_ok_is_empty() {
         "## Checks\n\n### fast tier\n\n"
     );
 }
+
+use super::ci::{
+    CheckOutcome, CheckRun, CheckRuns, CommitStatus, StatusContext, ci_of, outcome_of_check_run,
+    outcome_of_status, outcomes,
+};
+
+fn run(status: &str, conclusion: Option<&str>) -> CheckRun {
+    CheckRun {
+        status: status.to_owned(),
+        conclusion: conclusion.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_completed_run_passes_on_success_neutral_or_skipped() {
+    for conclusion in ["success", "neutral", "skipped"] {
+        assert_eq!(
+            outcome_of_check_run(&run("completed", Some(conclusion))),
+            CheckOutcome::Pass
+        );
+    }
+}
+
+#[test]
+fn a_completed_run_fails_on_failure_cancelled_or_timed_out() {
+    for conclusion in ["failure", "cancelled", "timed_out", "action_required"] {
+        assert_eq!(
+            outcome_of_check_run(&run("completed", Some(conclusion))),
+            CheckOutcome::Fail
+        );
+    }
+}
+
+#[test]
+fn a_run_that_is_not_completed_is_pending() {
+    for status in ["queued", "in_progress", "waiting"] {
+        assert_eq!(
+            outcome_of_check_run(&run(status, None)),
+            CheckOutcome::Pending
+        );
+    }
+}
+
+#[test]
+fn a_commit_status_fails_on_failure_or_error() {
+    let of = |state: &str| {
+        outcome_of_status(&StatusContext {
+            state: state.to_owned(),
+        })
+    };
+    assert_eq!(of("success"), CheckOutcome::Pass);
+    assert_eq!(of("failure"), CheckOutcome::Fail);
+    assert_eq!(of("error"), CheckOutcome::Fail);
+    assert_eq!(of("pending"), CheckOutcome::Pending);
+}
+
+#[test]
+fn the_ci_fails_first_then_waits_then_passes() {
+    use CheckOutcome::{Fail, Pass, Pending};
+    assert_eq!(ci_of(&[Pass, Pending, Fail]), CiResult::Fail);
+    assert_eq!(ci_of(&[Pass, Pending]), CiResult::Pending);
+    assert_eq!(ci_of(&[Pass, Pass]), CiResult::Pass);
+    assert_eq!(ci_of(&[]), CiResult::None);
+}
+
+#[test]
+fn the_ci_takes_the_check_runs_and_the_commit_statuses() {
+    let runs = CheckRuns {
+        check_runs: vec![run("completed", Some("success"))],
+    };
+    let status = CommitStatus {
+        statuses: vec![StatusContext {
+            state: "failure".to_owned(),
+        }],
+    };
+    assert_eq!(ci_of(&outcomes(&runs, &status)), CiResult::Fail);
+}
+
+#[test]
+fn no_checks_is_pending_until_the_checks_had_time_to_appear() {
+    let wait = CiWait::default();
+    assert_eq!(
+        wait.result(CiResult::None, Duration::from_secs(60)),
+        CiResult::Pending
+    );
+    assert_eq!(
+        wait.result(CiResult::None, Duration::from_secs(120)),
+        CiResult::None
+    );
+    assert_eq!(wait.result(CiResult::Pass, Duration::ZERO), CiResult::Pass);
+}

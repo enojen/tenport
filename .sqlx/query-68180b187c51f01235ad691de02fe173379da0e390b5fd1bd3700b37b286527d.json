@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update pull_requests set head_sha = ?, ci = ? where project_id = ? and number = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "68180b187c51f01235ad691de02fe173379da0e390b5fd1bd3700b37b286527d"
+}

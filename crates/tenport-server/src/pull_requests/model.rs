@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::projects::ProjectId;
-use crate::tasks::{CheckFinished, LastChecks, TaskId};
+use crate::tasks::{CheckFinished, CommitSha, LastChecks, TaskId};
 
 const CHECKS_HEADING: &str = "## Checks";
 
@@ -31,6 +31,23 @@ impl fmt::Display for PullRequestNumber {
 pub enum PullRequestState {
     Open,
     Closed,
+    Merged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum CiResult {
+    Pass,
+    Fail,
+    Pending,
+    None,
+}
+
+impl CiResult {
+    pub fn is_finished(self) -> bool {
+        self != Self::Pending
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +58,16 @@ pub struct PullRequest {
     pub url: String,
     pub draft: bool,
     pub state: PullRequestState,
+    pub head_sha: Option<CommitSha>,
+    pub ci: Option<CiResult>,
+    pub merge_commit_sha: Option<CommitSha>,
+    pub head_in_base: Option<bool>,
+}
+
+impl PullRequest {
+    pub fn merged(&self) -> bool {
+        self.state == PullRequestState::Merged
+    }
 }
 
 #[derive(Debug, Clone)]

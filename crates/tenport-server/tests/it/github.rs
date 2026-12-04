@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -28,6 +30,10 @@ struct Seen {
     pulls: BTreeMap<u64, Value>,
     pull_writes: Vec<Value>,
     marked_ready: Vec<String>,
+    check_runs: BTreeMap<String, Vec<Value>>,
+    statuses: BTreeMap<String, Vec<Value>>,
+    comparisons: BTreeMap<String, String>,
+    not_modified: usize,
 }
 
 #[derive(Clone)]
@@ -65,8 +71,14 @@ impl FakeGithub {
             )
             .route(
                 "/repos/{owner}/{repo}/pulls/{number}",
-                axum::routing::patch(change_pull),
+                get(read_pull).patch(change_pull),
             )
+            .route(
+                "/repos/{owner}/{repo}/commits/{sha}/check-runs",
+                get(check_runs),
+            )
+            .route("/repos/{owner}/{repo}/commits/{sha}/status", get(status))
+            .route("/repos/{owner}/{repo}/compare/{range}", get(compare))
             .route("/graphql", post(graphql))
             .with_state(seen.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -125,6 +137,39 @@ impl FakeGithub {
 
     pub fn marked_ready(&self) -> Vec<String> {
         self.seen.lock().unwrap().marked_ready.clone()
+    }
+
+    pub fn set_check_runs(&self, sha: &str, runs: Vec<Value>) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.check_runs.insert(sha.to_owned(), runs);
+    }
+
+    pub fn set_statuses(&self, sha: &str, statuses: Vec<Value>) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.statuses.insert(sha.to_owned(), statuses);
+    }
+
+    pub fn set_comparison(&self, base: &str, head: &str, status: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.comparisons
+            .insert(format!("{base}...{head}"), status.to_owned());
+    }
+
+    pub fn merge_pull(&self, number: u64, merge_commit_sha: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        let pull = seen.pulls.get_mut(&number).unwrap();
+        pull["state"] = json!("closed");
+        pull["merged"] = json!(true);
+        pull["merge_commit_sha"] = json!(merge_commit_sha);
+    }
+
+    pub fn close_pull(&self, number: u64) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.pulls.get_mut(&number).unwrap()["state"] = json!("closed");
+    }
+
+    pub fn not_modified(&self) -> usize {
+        self.seen.lock().unwrap().not_modified
     }
 
     pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
@@ -321,7 +366,11 @@ async fn create_pull(
         "title": body["title"],
         "body": body["body"],
         "head": { "ref": branch, "sha": sha },
-        "base": { "ref": body["base"] }
+        "base": { "ref": body["base"] },
+        "merged": false,
+        "merge_commit_sha": null,
+        "mergeable": null,
+        "mergeable_state": "unknown"
     });
     seen.pulls.insert(number, pull.clone());
     (StatusCode::CREATED, Json(pull))
@@ -354,4 +403,78 @@ async fn graphql(State(seen): State<Arc<Mutex<Seen>>>, Json(body): Json<Value>) 
     Json(json!({
         "data": { "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } } }
     }))
+}
+
+fn with_etag(seen: &Mutex<Seen>, headers: &HeaderMap, body: Value) -> Response {
+    let mut hasher = DefaultHasher::new();
+    body.to_string().hash(&mut hasher);
+    let etag = format!("\"{:x}\"", hasher.finish());
+    let asked = headers.get("if-none-match").and_then(|v| v.to_str().ok());
+    if asked == Some(etag.as_str()) {
+        seen.lock().unwrap().not_modified += 1;
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    let mut response = Json(body).into_response();
+    response
+        .headers_mut()
+        .insert("etag", HeaderValue::from_str(&etag).unwrap());
+    response
+}
+
+async fn read_pull(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, number)): Path<(String, String, u64)>,
+    headers: HeaderMap,
+) -> Response {
+    let pull = seen.lock().unwrap().pulls.get(&number).cloned();
+    match pull {
+        Some(pull) => with_etag(&seen, &headers, pull),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn check_runs(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, sha)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let runs = seen
+        .lock()
+        .unwrap()
+        .check_runs
+        .get(&sha)
+        .cloned()
+        .unwrap_or_default();
+    let body = json!({ "total_count": runs.len(), "check_runs": runs });
+    with_etag(&seen, &headers, body)
+}
+
+async fn status(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, sha)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let statuses = seen
+        .lock()
+        .unwrap()
+        .statuses
+        .get(&sha)
+        .cloned()
+        .unwrap_or_default();
+    let body = json!({
+        "state": "pending",
+        "sha": sha,
+        "total_count": statuses.len(),
+        "statuses": statuses
+    });
+    with_etag(&seen, &headers, body)
+}
+
+async fn compare(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, range)): Path<(String, String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let seen = seen.lock().unwrap();
+    let status = seen.comparisons.get(&range).ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(json!({ "status": status })))
 }
