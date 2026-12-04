@@ -644,6 +644,34 @@ async fn a_label_the_app_may_not_make_is_a_bad_gateway() {
 }
 
 #[tokio::test]
+async fn a_github_rate_limit_is_unavailable_with_the_seconds_github_asks_to_wait() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    server.github.rate_limit_labels(37);
+    let response = post_task(&server, &admin, &project, new_task(true)).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["retry-after"], "37");
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], "github-rate-limited");
+    assert!(server.github.created_issues().is_empty());
+}
+
+#[tokio::test]
+async fn two_new_github_tasks_use_one_token_of_the_repository() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    let first = post_task(&server, &admin, &project, new_task(false)).await;
+    let second = post_task(&server, &admin, &project, new_task(false)).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(second.status(), StatusCode::CREATED);
+    assert_eq!(server.github.mints().len(), 1);
+}
+
+#[tokio::test]
 async fn a_new_task_needs_a_member_and_valid_labels() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;

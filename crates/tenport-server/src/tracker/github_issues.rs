@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use super::model::{CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerTask};
-use super::{TrackerError, read_json};
-use crate::github::{API_ACCEPT, CLIENT_NAME};
+use super::{TrackerError, read_answer, send_request};
+use crate::github::{API_ACCEPT, CLIENT_NAME, require_no_rate_limit};
 use crate::name::Name;
 use crate::projects::Repo;
 use crate::tasks::TaskId;
@@ -179,4 +179,13 @@ fn tracker_comment(comment: Comment) -> TrackerComment {
         date: comment.created_at,
         body: comment.body.unwrap_or_default(),
     }
+}
+
+async fn read_json<T: DeserializeOwned>(
+    request: RequestBuilder,
+    url: &str,
+) -> Result<Option<T>, TrackerError> {
+    let response = send_request(request, url).await?;
+    require_no_rate_limit(&response, url)?;
+    read_answer(response, url).await
 }

@@ -87,6 +87,7 @@ pub struct PullRequestProject {
         (status = FORBIDDEN, response = NotMember),
         (status = CONFLICT, description = "The task has no branch and base, the branch is not on GitHub, the task has no check.finished of the fast tier, that check is not at the branch head (stale checks), or the GitHub App is not installed on the repository", body = Problem, content_type = PROBLEM_JSON),
         (status = BAD_GATEWAY, description = "GitHub did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
+        (status = SERVICE_UNAVAILABLE, description = "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "With code github-rate-limited: seconds to wait before asking again"))),
     ),
 )]
 pub async fn open_pull_request(
@@ -201,6 +202,9 @@ impl From<PullRequestsError> for HttpError {
             | PullRequestsError::StaleChecks { .. }
             | PullRequestsError::Github(GithubError::NotInstalled { .. }) => {
                 Self::Conflict(error.to_string())
+            }
+            PullRequestsError::Github(GithubError::RateLimited { retry_after, .. }) => {
+                Self::GithubRateLimited { retry_after }
             }
             PullRequestsError::Request { .. }
             | PullRequestsError::Answer { .. }

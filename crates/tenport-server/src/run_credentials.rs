@@ -1,8 +1,7 @@
-use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -12,14 +11,13 @@ use crate::cluster::{
     TENPORT_JOB_LABELS,
 };
 use crate::db::Db;
-use crate::github::{GITHUB_HOSTS, GithubApp, GithubError, RepoToken};
+use crate::github::{GITHUB_HOSTS, GithubApp, GithubError};
 use crate::projects::{self, ProjectId, ProjectsError};
 
 #[cfg(test)]
 mod tests;
 
 pub const RUN_PLACEHOLDER_KEY: &str = "placeholder";
-const TOKEN_REUSE_MARGIN: time::Duration = time::Duration::minutes(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunCredentialsError {
@@ -41,7 +39,6 @@ pub struct RunCredentials {
     cluster: Arc<dyn Cluster>,
     key: RunCredentialKey,
     github: Arc<GithubApp>,
-    repo_tokens: Mutex<HashMap<JobUid, RepoToken>>,
 }
 
 impl RunCredentials {
@@ -50,7 +47,6 @@ impl RunCredentials {
             cluster,
             key,
             github,
-            repo_tokens: Mutex::default(),
         }
     }
 
@@ -71,48 +67,26 @@ impl RunCredentials {
             return Err(none());
         }
         let open = self.list_open_jobs().await?;
-        self.forget_tokens_of_ended_jobs(&open);
         let job = open
             .iter()
             .find(|job| self.placeholder(&job.uid) == placeholder)
             .ok_or_else(none)?;
-        let now = OffsetDateTime::now_utc();
-        if let Some(token) = self.reusable_token(&job.uid, now) {
-            return Ok(token);
-        }
         let project = job
             .labels
             .get(PROJECT_ID_LABEL)
             .and_then(|id| ProjectId::parse(id).ok())
             .ok_or_else(none)?;
         let project = projects::find(db, &project).await?.ok_or_else(none)?;
-        let token = self.github.repo_token(&project.repo, now).await?;
-        let value = token.token.clone();
-        self.lock_repo_tokens().insert(job.uid.clone(), token);
-        Ok(value)
+        let token = self
+            .github
+            .repo_token(&project.repo, OffsetDateTime::now_utc())
+            .await?;
+        Ok(token.token)
     }
 
     async fn list_open_jobs(&self) -> Result<Vec<JobState>, ClusterError> {
         let jobs = self.cluster.list_jobs(TENPORT_JOB_LABELS).await?;
         Ok(jobs.into_iter().filter(JobState::is_running).collect())
-    }
-
-    fn reusable_token(&self, job: &JobUid, now: OffsetDateTime) -> Option<String> {
-        self.lock_repo_tokens()
-            .get(job)
-            .filter(|token| token.expires - now > TOKEN_REUSE_MARGIN)
-            .map(|token| token.token.clone())
-    }
-
-    fn forget_tokens_of_ended_jobs(&self, open: &[JobState]) {
-        self.lock_repo_tokens()
-            .retain(|uid, _| open.iter().any(|job| job.uid == *uid));
-    }
-
-    fn lock_repo_tokens(&self) -> MutexGuard<'_, HashMap<JobUid, RepoToken>> {
-        self.repo_tokens
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 

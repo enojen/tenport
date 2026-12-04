@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use tokio::sync::Notify;
@@ -100,7 +100,7 @@ impl TrackerError {
 
 fn is_temporary_github_error(error: &GithubError) -> bool {
     match error {
-        GithubError::Request { .. } => true,
+        GithubError::Request { .. } | GithubError::RateLimited { .. } => true,
         GithubError::Answer { status, .. } => is_temporary_status(*status),
         _ => false,
     }
@@ -225,11 +225,28 @@ async fn read_json<T: DeserializeOwned>(
     request: RequestBuilder,
     url: &str,
 ) -> Result<Option<T>, TrackerError> {
+    let response = send_request(request, url).await?;
+    read_answer(response, url).await
+}
+
+async fn send_request(request: RequestBuilder, url: &str) -> Result<Response, TrackerError> {
+    request
+        .send()
+        .await
+        .map_err(|source| TrackerError::Request {
+            url: url.to_owned(),
+            source,
+        })
+}
+
+async fn read_answer<T: DeserializeOwned>(
+    response: Response,
+    url: &str,
+) -> Result<Option<T>, TrackerError> {
     let failed = |source| TrackerError::Request {
         url: url.to_owned(),
         source,
     };
-    let response = request.send().await.map_err(failed)?;
     match response.status() {
         StatusCode::NOT_FOUND => Ok(None),
         status if status.is_success() => Ok(Some(response.json().await.map_err(failed)?)),
