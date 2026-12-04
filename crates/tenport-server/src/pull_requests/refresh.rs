@@ -1,7 +1,7 @@
 use super::changes::{commit_sha, has_finished_ci};
 use super::ci::{ci_of, outcomes};
 use super::expected_ci::expects_ci;
-use super::github_pulls::{GithubPulls, PolledPull};
+use super::github_pulls::{GithubPull, GithubPulls};
 use super::model::{CiResult, PullRequest, PullRequestState};
 use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
@@ -84,7 +84,7 @@ impl PullRequests {
 async fn read_pull(
     pulls: &GithubPulls<'_>,
     pr: &PullRequest,
-) -> Result<PolledPull, PullRequestsError> {
+) -> Result<GithubPull, PullRequestsError> {
     pulls
         .read_pull(pr.number)
         .await?

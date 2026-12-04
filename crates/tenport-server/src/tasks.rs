@@ -37,7 +37,7 @@ pub enum TasksError {
     #[error("only Tenport writes {kind}: send POST /pull-requests")]
     PullRequestEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it reads the pull request on GitHub")]
-    PolledEventNotAllowed { kind: &'static str },
+    ServerEventNotAllowed { kind: &'static str },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
     #[error(transparent)]
@@ -280,7 +280,7 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         | TasksEvent::PrClosed(_)
         | TasksEvent::PrSynchronized(_)
         | TasksEvent::PrConvertedToDraft(_)
-        | TasksEvent::PrMergeableChanged(_) => Err(TasksError::PolledEventNotAllowed { kind }),
+        | TasksEvent::PrMergeableChanged(_) => Err(TasksError::ServerEventNotAllowed { kind }),
         _ => Ok(()),
     }
 }

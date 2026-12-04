@@ -1,4 +1,4 @@
-use super::github_pulls::{GithubPulls, PolledPull};
+use super::github_pulls::{GithubPull, GithubPulls};
 use super::model::{CiResult, PullRequest, PullRequestState};
 use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
@@ -13,7 +13,7 @@ impl PullRequests {
         &self,
         db: &Db,
         pr: &PullRequest,
-        pull: &PolledPull,
+        pull: &GithubPull,
         sha: &CommitSha,
     ) -> Result<PullRequest, PullRequestsError> {
         self.record_new_events(db, pr, |stored| changes_of(stored, pull, sha))
@@ -24,7 +24,7 @@ impl PullRequests {
         &self,
         db: &Db,
         pr: &PullRequest,
-        pull: &PolledPull,
+        pull: &GithubPull,
     ) -> Result<PullRequest, PullRequestsError> {
         self.record_new_events(db, pr, |stored| {
             mergeable_change(stored, pull).into_iter().collect()
@@ -50,7 +50,7 @@ impl PullRequests {
         db: &Db,
         pulls: &GithubPulls<'_>,
         pr: &PullRequest,
-        pull: &PolledPull,
+        pull: &GithubPull,
     ) -> Result<PullRequest, PullRequestsError> {
         if !is_open(pr) {
             return Ok(pr.clone());
@@ -102,7 +102,7 @@ fn is_open(pr: &PullRequest) -> bool {
     pr.state == PullRequestState::Open
 }
 
-fn changes_of(pr: &PullRequest, pull: &PolledPull, sha: &CommitSha) -> Vec<TasksEvent> {
+fn changes_of(pr: &PullRequest, pull: &GithubPull, sha: &CommitSha) -> Vec<TasksEvent> {
     [
         synchronized(pr, sha),
         draft_change(pr, pull),
@@ -125,7 +125,7 @@ fn synchronized(pr: &PullRequest, sha: &CommitSha) -> Option<TasksEvent> {
     })
 }
 
-fn draft_change(pr: &PullRequest, pull: &PolledPull) -> Option<TasksEvent> {
+fn draft_change(pr: &PullRequest, pull: &GithubPull) -> Option<TasksEvent> {
     let (project, task, number) = (pr.project.clone(), pr.task.clone(), pr.number);
     match (pr.draft, pull.draft) {
         (false, true) => Some(TasksEvent::PrConvertedToDraft(PrConvertedToDraft {
@@ -142,7 +142,7 @@ fn draft_change(pr: &PullRequest, pull: &PolledPull) -> Option<TasksEvent> {
     }
 }
 
-fn mergeable_change(pr: &PullRequest, pull: &PolledPull) -> Option<TasksEvent> {
+fn mergeable_change(pr: &PullRequest, pull: &GithubPull) -> Option<TasksEvent> {
     let mergeable = pull.mergeable?;
     let same = pr.mergeable == Some(mergeable)
         && pr.mergeable_state.as_deref() == Some(pull.mergeable_state.as_str());
@@ -173,9 +173,9 @@ fn ci_finished(pr: &PullRequest, sha: &CommitSha, ci: CiResult) -> Option<TasksE
 async fn end_of(
     pulls: &GithubPulls<'_>,
     pr: &PullRequest,
-    pull: &PolledPull,
+    pull: &GithubPull,
 ) -> Result<TasksEvent, PullRequestsError> {
-    if pull.merged {
+    if pull.is_merged() {
         return Ok(TasksEvent::PrMerged(merged(pulls, pr, pull).await?));
     }
     Ok(TasksEvent::PrClosed(PrClosed {
@@ -188,7 +188,7 @@ async fn end_of(
 async fn merged(
     pulls: &GithubPulls<'_>,
     pr: &PullRequest,
-    pull: &PolledPull,
+    pull: &GithubPull,
 ) -> Result<PrMerged, PullRequestsError> {
     let merge_commit = pull
         .merge_commit_sha
