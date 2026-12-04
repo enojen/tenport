@@ -15,13 +15,17 @@ use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
 use crate::projects::{self, ProjectId, ProjectsError};
+use crate::pull_requests;
 use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 pub use model::{
-    TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
+    CheckFinished, CheckTier, CommitSha, LastChecks, PrOpened, StartedTask, TaskClosed,
+    TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
     TrackerStatusChanged, TrackerTaskStatus,
 };
+
+const CHECK_FINISHED: &str = "check.finished";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TasksError {
@@ -39,7 +43,7 @@ pub enum TasksError {
     TaskArchives(#[from] TaskArchivesError),
     #[error(transparent)]
     Events(#[from] EventsError),
-    #[error("cannot read the tracker status changes: {0}")]
+    #[error("cannot read the tasks: {0}")]
     Database(#[from] sqlx::Error),
 }
 
@@ -132,6 +136,37 @@ fn positioned_reported(positioned: Positioned<Entry>) -> Option<Positioned<Repor
     }
 }
 
+pub async fn find_task(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<StartedTask>, TasksError> {
+    Ok(store::find_task(db, project, task).await?)
+}
+
+pub async fn find_last_checks(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<LastChecks, TasksError> {
+    let subject = model::task_subject(project, task);
+    let mut entries = events::list_of_subject_and_kind(db, &subject, CHECK_FINISHED).await?;
+    entries.sort_by_key(|entry| (entry.at, entry.id));
+    Ok(entries.into_iter().fold(LastChecks::default(), with_check))
+}
+
+fn with_check(mut last: LastChecks, entry: Entry) -> LastChecks {
+    let Event::Tasks(TasksEvent::CheckFinished(check)) = entry.event else {
+        return last;
+    };
+    match check.tier {
+        Some(CheckTier::Fast) => last.fast = Some(check),
+        Some(CheckTier::Full) => last.full = Some(check),
+        None => {}
+    }
+    last
+}
+
 pub(crate) async fn apply(
     conn: &mut SqliteConnection,
     event: &TasksEvent,
@@ -178,9 +213,9 @@ pub(crate) async fn apply(
         | TasksEvent::TryWritten(_)
         | TasksEvent::GatePassed(_)
         | TasksEvent::TryFinished(_)
-        | TasksEvent::PrOpened(_)
         | TasksEvent::CardOpened(_)
         | TasksEvent::CardAnswered(_) => Ok(()),
+        TasksEvent::PrOpened(opened) => pull_requests::apply_opened(conn, opened, stamp).await,
         TasksEvent::TrackerStatusChanged(changed) => {
             Ok(store::delete_tracker_status_change(conn, changed).await?)
         }

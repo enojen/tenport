@@ -9,6 +9,7 @@ mod health;
 mod http;
 mod openapi;
 mod projects;
+mod pull_requests;
 mod run_credentials;
 mod runs;
 mod secrets;

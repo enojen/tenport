@@ -1,0 +1,194 @@
+use axum::extract::{OriginalUri, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use super::AppState;
+use super::auth::CurrentUser;
+use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
+use super::extract::{Json, Path, Query};
+use super::page::{Page, PageQuery, Paged};
+use crate::github::GithubError;
+use crate::projects::ProjectId;
+use crate::pull_requests::{
+    self, OpenedOrUpdated, PullRequestNumber, PullRequestState, PullRequestsError,
+    WantedPullRequest,
+};
+use crate::tasks::TaskId;
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(open_pull_request, list_pull_requests))
+        .routes(routes!(find_pull_request))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewPullRequest {
+    #[schema(value_type = String)]
+    project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    task: TaskId,
+    #[schema(example = "Adds the pull requests to Tenport.")]
+    description: String,
+    #[serde(default)]
+    ready: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PullRequest {
+    project: String,
+    #[schema(example = "TEN-301")]
+    task: String,
+    #[schema(value_type = i64, example = 12)]
+    number: PullRequestNumber,
+    #[schema(example = "https://github.com/enojen/tenport/pull/12")]
+    url: String,
+    draft: bool,
+    state: PullRequestState,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TaskPullRequests {
+    #[param(value_type = String)]
+    project: ProjectId,
+    #[param(value_type = String, example = "TEN-301")]
+    task: TaskId,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PullRequestProject {
+    #[param(value_type = String)]
+    project: ProjectId,
+}
+
+#[utoipa::path(
+    post,
+    path = "/pull-requests",
+    security(("bearer" = [])),
+    request_body(content = NewPullRequest, description = "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Tenport never merges"),
+    responses(
+        (status = CREATED, description = "A new pull request is open; Tenport wrote pr.opened", body = PullRequest),
+        (status = OK, description = "The open pull request of the branch has the new title and body", body = PullRequest),
+        (status = BAD_REQUEST, description = "Not a project id or a task id", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, response = NotMember),
+        (status = CONFLICT, description = "The task has no branch and base, the branch is not on GitHub, the task has no check.finished of the fast tier, that check is not at the branch head (stale checks), or the GitHub App is not installed on the repository", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_GATEWAY, description = "GitHub did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn open_pull_request(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Json(body): Json<NewPullRequest>,
+) -> Result<(StatusCode, Json<PullRequest>), HttpError> {
+    let wanted = WantedPullRequest {
+        project: body.project,
+        task: body.task,
+        description: body.description,
+        ready: body.ready,
+    };
+    let written = state
+        .pull_requests
+        .open_or_update(&state.db, &user.id, &wanted)
+        .await?;
+    Ok(match written {
+        OpenedOrUpdated::Opened(opened) => (StatusCode::CREATED, Json(opened.into())),
+        OpenedOrUpdated::Updated(updated) => (StatusCode::OK, Json(updated.into())),
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/pull-requests",
+    security(("bearer" = [])),
+    params(TaskPullRequests, PageQuery),
+    responses(
+        (status = OK, description = "The pull requests Tenport opened for the task, the newest first; a Link header with rel=\"next\" gives the next page", body = Vec<PullRequest>,
+            headers(("Link" = String, description = "The next page, when there is one"))),
+        (status = BAD_REQUEST, description = "No project or task, an id that is not valid, a limit out of 1 to 100, or an after that is not a number", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, response = NotMember),
+    ),
+)]
+pub async fn list_pull_requests(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    OriginalUri(uri): OriginalUri,
+    Query(query): Query<TaskPullRequests>,
+    Query(page): Query<PageQuery>,
+) -> Result<Paged<PullRequest>, HttpError> {
+    let page = Page::try_from(page)?;
+    let after = page.parse_after(str::parse::<i64>)?;
+    let found = pull_requests::list_of_task(
+        &state.db,
+        &user.id,
+        &query.project,
+        &query.task,
+        after.map(PullRequestNumber::from),
+        page.rows_to_read(),
+    )
+    .await?;
+    let listed = found.into_iter().map(PullRequest::from).collect();
+    Ok(Paged::new(listed, &page, &uri, |pull_request| {
+        pull_request.number.to_string()
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/pull-requests/{number}",
+    security(("bearer" = [])),
+    params(("number" = i64, Path, description = "The number of the pull request on GitHub"), PullRequestProject),
+    responses(
+        (status = OK, description = "The pull request as Tenport stored it", body = PullRequest),
+        (status = BAD_REQUEST, description = "Not a number or a project id", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, response = NotMember),
+        (status = NOT_FOUND, description = "Tenport opened no such pull request in the project", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn find_pull_request(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(number): Path<PullRequestNumber>,
+    Query(query): Query<PullRequestProject>,
+) -> Result<Json<PullRequest>, HttpError> {
+    let found = pull_requests::find(&state.db, &user.id, &query.project, number).await?;
+    Ok(Json(found.into()))
+}
+
+impl From<pull_requests::PullRequest> for PullRequest {
+    fn from(pull_request: pull_requests::PullRequest) -> Self {
+        Self {
+            project: pull_request.project.to_string(),
+            task: pull_request.task.to_string(),
+            number: pull_request.number,
+            url: pull_request.url,
+            draft: pull_request.draft,
+            state: pull_request.state,
+        }
+    }
+}
+
+impl From<PullRequestsError> for HttpError {
+    fn from(error: PullRequestsError) -> Self {
+        match error {
+            PullRequestsError::Projects(error) => error.into(),
+            PullRequestsError::Tasks(error) => error.into(),
+            PullRequestsError::NotFound { .. } => Self::NotFound(error.to_string()),
+            PullRequestsError::NoBranch { .. }
+            | PullRequestsError::BranchNotPushed { .. }
+            | PullRequestsError::NoFastCheck { .. }
+            | PullRequestsError::StaleChecks { .. }
+            | PullRequestsError::Github(GithubError::NotInstalled { .. }) => {
+                Self::Conflict(error.to_string())
+            }
+            PullRequestsError::Request { .. }
+            | PullRequestsError::Answer { .. }
+            | PullRequestsError::Graphql { .. }
+            | PullRequestsError::Github(_) => Self::BadGateway(error.to_string()),
+            other => Self::internal(other),
+        }
+    }
+}

@@ -10,6 +10,7 @@ use tenport_server::config::Config;
 use tenport_server::events::Actor;
 use tenport_server::github::{GITHUB_API, GithubApp};
 use tenport_server::http::{self, AppState, Limiter, Limits};
+use tenport_server::pull_requests::PullRequests;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
@@ -101,10 +102,11 @@ async fn serve() -> anyhow::Result<()> {
     ));
     let trackers = Arc::new(Trackers::new(
         cluster.clone(),
-        github,
+        github.clone(),
         CLICKUP_API,
         StatusRetry::default(),
     )?);
+    let pull_requests = Arc::new(PullRequests::new(github, trackers.clone())?);
     let runs = Runs::new(
         cluster.clone(),
         template,
@@ -134,6 +136,7 @@ async fn serve() -> anyhow::Result<()> {
         run_credentials,
         task_archives,
         trackers,
+        pull_requests,
         injector_token: Arc::new(injector_token),
         limiter: Arc::new(Limiter::new(Limits::default())),
     };
