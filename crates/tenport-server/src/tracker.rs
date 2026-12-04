@@ -19,7 +19,7 @@ use crate::accounts::UserId;
 use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
 use crate::events::EventId;
-use crate::github::{GithubApp, GithubError};
+use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
 use crate::projects::{self, Project, ProjectId, ProjectSecret, ProjectsError, project_secret};
 use crate::tasks::{TaskId, TasksError, TrackerTaskStatus};
@@ -92,22 +92,10 @@ impl TrackerError {
         match self {
             Self::Request { .. } | Self::Cluster(_) | Self::Projects(_) | Self::Database(_) => true,
             Self::Answer { status, .. } => is_temporary_status(*status),
-            Self::Github(error) => is_temporary_github_error(error),
+            Self::Github(error) => error.is_temporary(),
             _ => false,
         }
     }
-}
-
-fn is_temporary_github_error(error: &GithubError) -> bool {
-    match error {
-        GithubError::Request { .. } | GithubError::RateLimited { .. } => true,
-        GithubError::Answer { status, .. } => is_temporary_status(*status),
-        _ => false,
-    }
-}
-
-fn is_temporary_status(status: StatusCode) -> bool {
-    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 pub struct Trackers {

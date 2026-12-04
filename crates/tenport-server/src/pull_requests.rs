@@ -1,5 +1,6 @@
 mod changes;
 mod ci;
+mod commit_statuses;
 mod expected_ci;
 mod github_pulls;
 mod model;
@@ -16,12 +17,12 @@ use reqwest::{Client, StatusCode};
 use serde_json::Map;
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::accounts::UserId;
 use crate::db::Db;
 use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
-use crate::github::{GithubApp, GithubError};
+use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
 use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError, Repo};
@@ -31,8 +32,9 @@ use crate::tasks::{
     PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask, TaskId, TasksError,
     TasksEvent,
 };
-use crate::tracker::Trackers;
+use crate::tracker::{StatusRetry, Trackers};
 
+use commit_statuses::WaitingCommitStatus;
 use github_pulls::{GithubPull, GithubPulls, NewPull};
 
 pub use model::{
@@ -94,11 +96,34 @@ pub enum PullRequestsError {
     Database(#[from] sqlx::Error),
 }
 
+impl PullRequestsError {
+    fn is_temporary(&self) -> bool {
+        match self {
+            Self::Request { .. } | Self::Projects(_) | Self::Database(_) => true,
+            Self::Answer { status, .. } => is_temporary_status(*status),
+            Self::Github(error) => error.is_temporary(),
+            _ => false,
+        }
+    }
+
+    fn asked_wait(&self) -> Duration {
+        match self {
+            Self::Github(GithubError::RateLimited { retry_after, .. }) => {
+                Duration::from_secs(*retry_after)
+            }
+            _ => Duration::ZERO,
+        }
+    }
+}
+
 pub struct PullRequests {
     github: Arc<GithubApp>,
     trackers: Arc<Trackers>,
     client: Client,
     recording: Mutex<()>,
+    status_retry: StatusRetry,
+    commit_statuses_waiting: Notify,
+    commit_statuses: std::sync::Mutex<Vec<WaitingCommitStatus>>,
 }
 
 struct TaskBranch {
@@ -108,12 +133,19 @@ struct TaskBranch {
 }
 
 impl PullRequests {
-    pub fn new(github: Arc<GithubApp>, trackers: Arc<Trackers>) -> Result<Self, PullRequestsError> {
+    pub fn new(
+        github: Arc<GithubApp>,
+        trackers: Arc<Trackers>,
+        status_retry: StatusRetry,
+    ) -> Result<Self, PullRequestsError> {
         Ok(Self {
             github,
             trackers,
             client: https_client(REQUEST_TIMEOUT)?,
             recording: Mutex::default(),
+            status_retry,
+            commit_statuses_waiting: Notify::new(),
+            commit_statuses: std::sync::Mutex::default(),
         })
     }
 

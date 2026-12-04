@@ -266,6 +266,9 @@ pub async fn record_events(
     if recorded.stored > 0 {
         state.trackers.wake_status_sender();
     }
+    state
+        .pull_requests
+        .write_commit_statuses(&recorded.finished_checks);
     Ok(Json(Recorded {
         stored: recorded.stored,
         skipped: recorded.skipped,

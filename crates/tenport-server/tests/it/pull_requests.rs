@@ -5,6 +5,7 @@ use tenport_server::accounts::{Role, Token};
 use crate::runs::{get, project_of};
 use crate::server::TestServer;
 
+mod commit_statuses;
 mod refresh_open;
 
 pub const REPO: &str = "enojen/tenport";

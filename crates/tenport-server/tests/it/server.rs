@@ -78,7 +78,13 @@ impl TestServer {
             )
             .unwrap(),
         );
-        let pull_requests = Arc::new(PullRequests::new(github_app, trackers.clone()).unwrap());
+        let pull_requests =
+            Arc::new(PullRequests::new(github_app, trackers.clone(), TEST_STATUS_RETRY).unwrap());
+        tokio::spawn(
+            pull_requests
+                .clone()
+                .write_commit_statuses_every(db.clone(), Duration::from_secs(3600)),
+        );
         tokio::spawn(
             trackers
                 .clone()

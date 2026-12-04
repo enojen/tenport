@@ -30,6 +30,15 @@ impl Default for StatusRetry {
     }
 }
 
+impl StatusRetry {
+    pub fn wait_after(&self, attempts: u32) -> Duration {
+        let doubled = 2_u32.saturating_pow(attempts.saturating_sub(1));
+        self.first_wait
+            .saturating_mul(doubled)
+            .min(self.longest_wait)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Retry {
     attempts: u32,
@@ -171,7 +180,7 @@ impl Trackers {
     fn wait_for_retry(&self, event: EventId) {
         let mut retries = self.lock_retries();
         let attempts = retries.get(&event).map_or(1, |retry| retry.attempts + 1);
-        let wait = self.retry_wait(attempts);
+        let wait = self.status_retry.wait_after(attempts);
         retries.insert(
             event,
             Retry {
@@ -179,14 +188,6 @@ impl Trackers {
                 next: Instant::now() + wait,
             },
         );
-    }
-
-    fn retry_wait(&self, attempts: u32) -> Duration {
-        let doubled = 2_u32.saturating_pow(attempts.saturating_sub(1));
-        self.status_retry
-            .first_wait
-            .saturating_mul(doubled)
-            .min(self.status_retry.longest_wait)
     }
 
     fn next_retry(&self) -> Option<Instant> {

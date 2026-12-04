@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::projects::ProjectId;
-use crate::tasks::{CheckFinished, CommitSha, LastChecks, TaskId};
+use crate::tasks::{CheckFinished, CheckTier, CommitSha, LastChecks, TaskId};
 
 const CHECKS_HEADING: &str = "## Checks";
 
@@ -114,4 +114,55 @@ fn tier_summary(check: &CheckFinished) -> &str {
         (None, Some(false)) => RED,
         (None, None) => "",
     }
+}
+
+const DESCRIPTION_LIMIT: usize = 140;
+const CUT_MARK: char = '…';
+const FAST_CONTEXT: &str = "tenbox/fast";
+const FULL_CONTEXT: &str = "tenbox/full";
+const SUCCESS: &str = "success";
+const FAILURE: &str = "failure";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCommitStatus {
+    pub project: ProjectId,
+    pub sha: CommitSha,
+    pub tier: CheckTier,
+    pub ok: bool,
+    pub description: String,
+}
+
+impl NewCommitStatus {
+    pub fn of_check(check: &CheckFinished) -> Option<Self> {
+        Some(Self {
+            project: check.project.clone(),
+            sha: check.sha.clone()?,
+            tier: check.tier?,
+            ok: check.ok?,
+            description: commit_status_description(tier_summary(check)),
+        })
+    }
+
+    pub fn context(&self) -> &'static str {
+        match self.tier {
+            CheckTier::Fast => FAST_CONTEXT,
+            CheckTier::Full => FULL_CONTEXT,
+        }
+    }
+
+    pub fn state(&self) -> &'static str {
+        if self.ok { SUCCESS } else { FAILURE }
+    }
+
+    pub fn is_for_same_commit_and_tier(&self, other: &Self) -> bool {
+        self.project == other.project && self.sha == other.sha && self.tier == other.tier
+    }
+}
+
+pub fn commit_status_description(summary: &str) -> String {
+    if summary.chars().count() <= DESCRIPTION_LIMIT {
+        return summary.to_owned();
+    }
+    let kept: String = summary.chars().take(DESCRIPTION_LIMIT - 1).collect();
+    format!("{kept}{CUT_MARK}")
 }

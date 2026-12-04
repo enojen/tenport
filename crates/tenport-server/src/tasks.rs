@@ -57,10 +57,11 @@ pub struct Reported {
     pub event: TasksEvent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
     pub stored: usize,
     pub skipped: usize,
+    pub finished_checks: Vec<CheckFinished>,
 }
 
 pub async fn delete_task(
@@ -104,7 +105,20 @@ pub async fn record_events(
     Ok(Recorded {
         stored,
         skipped: appended.len() - stored,
+        finished_checks: new_finished_checks(entries, &appended),
     })
+}
+
+fn new_finished_checks(entries: Vec<Entry>, appended: &[Appended]) -> Vec<CheckFinished> {
+    entries
+        .into_iter()
+        .zip(appended)
+        .filter(|(_, appended)| **appended == Appended::New)
+        .filter_map(|(entry, _)| match entry.event {
+            Event::Tasks(TasksEvent::CheckFinished(check)) => Some(check),
+            _ => None,
+        })
+        .collect()
 }
 
 pub async fn list_events(

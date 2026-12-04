@@ -22,6 +22,7 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 const USAGE_EXIT: u8 = 2;
 const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
 const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
+const COMMIT_STATUSES_PERIOD: Duration = Duration::from_secs(60);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -116,7 +117,11 @@ async fn serve() -> anyhow::Result<()> {
         CLICKUP_API,
         StatusRetry::default(),
     )?);
-    let pull_requests = Arc::new(PullRequests::new(github, trackers.clone())?);
+    let pull_requests = Arc::new(PullRequests::new(
+        github,
+        trackers.clone(),
+        StatusRetry::default(),
+    )?);
     let runs = Runs::new(
         cluster.clone(),
         template,
@@ -138,6 +143,11 @@ async fn serve() -> anyhow::Result<()> {
         trackers
             .clone()
             .send_status_changes_every(db.clone(), STATUS_CHANGES_PERIOD),
+    );
+    tokio::spawn(
+        pull_requests
+            .clone()
+            .write_commit_statuses_every(db.clone(), COMMIT_STATUSES_PERIOD),
     );
     tokio::spawn(refresh_open_pull_requests(
         pull_requests.clone(),
