@@ -328,7 +328,7 @@ impl From<TasksError> for HttpError {
             TasksError::EventNotAllowed { .. }
             | TasksError::TrackerEventNotAllowed { .. }
             | TasksError::PullRequestEventNotAllowed { .. }
-            | TasksError::PolledEventNotAllowed { .. } => Self::BadRequest(error.to_string()),
+            | TasksError::ServerEventNotAllowed { .. } => Self::BadRequest(error.to_string()),
             TasksError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
                 Self::Conflict(error.to_string())
             }

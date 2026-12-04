@@ -177,6 +177,7 @@ impl FakeGithub {
         let pull = seen.pulls.get_mut(&number).unwrap();
         pull["state"] = json!("closed");
         pull["merged"] = json!(true);
+        pull["merged_at"] = json!("2026-12-04T12:00:00Z");
         pull["merge_commit_sha"] = json!(merge_commit_sha);
     }
 
@@ -414,6 +415,7 @@ async fn create_pull(
         "head": { "ref": branch, "sha": sha },
         "base": { "ref": body["base"] },
         "merged": false,
+        "merged_at": null,
         "merge_commit_sha": null,
         "mergeable": null,
         "mergeable_state": "unknown"

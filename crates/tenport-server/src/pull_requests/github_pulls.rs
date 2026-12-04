@@ -29,24 +29,23 @@ pub struct GithubPull {
     pub state: PullRequestState,
     pub node_id: String,
     pub head: Head,
+    pub base: Base,
+    pub merged_at: Option<String>,
+    pub merge_commit_sha: Option<String>,
+    pub mergeable: Option<bool>,
+    #[serde(default)]
+    pub mergeable_state: String,
+}
+
+impl GithubPull {
+    pub fn is_merged(&self) -> bool {
+        self.merged_at.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Head {
     pub sha: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PolledPull {
-    pub state: PullRequestState,
-    pub draft: bool,
-    pub mergeable: Option<bool>,
-    #[serde(default)]
-    pub mergeable_state: String,
-    pub merged: bool,
-    pub merge_commit_sha: Option<String>,
-    pub head: Head,
-    pub base: Base,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,7 +163,7 @@ impl<'a> GithubPulls<'a> {
     pub async fn read_pull(
         &self,
         number: PullRequestNumber,
-    ) -> Result<Option<PolledPull>, PullRequestsError> {
+    ) -> Result<Option<GithubPull>, PullRequestsError> {
         let url = format!("{}/{number}", self.pulls_url());
         self.get(&url).await
     }
