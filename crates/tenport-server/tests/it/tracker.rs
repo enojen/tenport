@@ -513,3 +513,145 @@ async fn a_closed_task_closes_its_github_issue() {
     assert_eq!(results[0]["result"], "closed");
     assert_eq!(server.github.issue(7)["state"], "closed");
 }
+
+async fn post_task(server: &TestServer, token: &Token, project: &str, body: Value) -> Response {
+    reqwest::Client::new()
+        .post(server.url(&format!("/tasks?project={project}")))
+        .bearer_auth(token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+fn new_task(from_agent: bool) -> Value {
+    json!({
+        "title": "Read a task through Tenport",
+        "description": "**Why**\n\nTenbox needs it.",
+        "labels": ["tenport"],
+        "from_agent": from_agent
+    })
+}
+
+#[tokio::test]
+async fn a_member_writes_a_clickup_task_in_the_list_with_the_agent_tag() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let member = server.add_user("Wegobi", "ali", Role::Member).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server.clickup.add_list("901234567", &["to do"]);
+    let response = post_task(&server, &member, &project, new_task(true)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({ "id": "86c1new1", "url": "https://app.clickup.com/t/86c1new1" })
+    );
+    assert_eq!(
+        server.clickup.created(),
+        vec![(
+            "901234567".to_owned(),
+            json!({
+                "name": "Read a task through Tenport",
+                "markdown_description": "**Why**\n\nTenbox needs it.",
+                "tags": ["tenport", "agent"]
+            })
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_clickup_task_with_a_parent_goes_to_the_parents_list() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    let tracker = json!({ "kind": "clickup", "parent": "86c1abcde", "list": "111" });
+    put(
+        &server,
+        &admin,
+        &format!("/projects/{project}/tracker"),
+        tracker,
+    )
+    .await;
+    server
+        .clickup
+        .add_task("86c1abcde", clickup_task_in_list(), vec![]);
+    server.clickup.add_list("901234567", &["to do"]);
+    let response = post_task(&server, &admin, &project, new_task(false)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = server.clickup.created();
+    assert_eq!(created[0].0, "901234567");
+    assert_eq!(created[0].1["parent"], "86c1abcde");
+    assert_eq!(created[0].1["tags"], json!(["tenport"]));
+}
+
+#[tokio::test]
+async fn a_clickup_tracker_without_list_or_parent_writes_no_task() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    put(
+        &server,
+        &admin,
+        &format!("/projects/{project}/tracker"),
+        json!({ "kind": "clickup" }),
+    )
+    .await;
+    let response = post_task(&server, &admin, &project, new_task(false)).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let problem: Value = response.json().await.unwrap();
+    assert!(
+        problem["detail"].as_str().unwrap().contains("list"),
+        "{problem}"
+    );
+}
+
+#[tokio::test]
+async fn a_github_issue_is_written_after_its_missing_labels() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    server.github.add_label("tenport");
+    let response = post_task(&server, &admin, &project, new_task(true)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({ "id": "101", "url": "https://github.com/enojen/tenport/issues/101" })
+    );
+    assert_eq!(server.github.created_labels(), vec!["agent".to_owned()]);
+    assert_eq!(
+        server.github.created_issues(),
+        vec![json!({
+            "title": "Read a task through Tenport",
+            "body": "**Why**\n\nTenbox needs it.",
+            "labels": ["tenport", "agent"]
+        })]
+    );
+}
+
+#[tokio::test]
+async fn a_label_the_app_may_not_make_is_a_bad_gateway() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    server.github.forbid_labels();
+    let response = post_task(&server, &admin, &project, new_task(true)).await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], "bad-gateway");
+    assert!(server.github.created_issues().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_task_needs_a_member_and_valid_labels() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let stranger = server.add_user("Other", "ayse", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    let forbidden = post_task(&server, &stranger, &project, new_task(false)).await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    let bad = json!({ "title": "x", "description": "", "labels": ["a".repeat(51)] });
+    let refused = post_task(&server, &admin, &project, bad).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+}

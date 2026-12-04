@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use super::model::{TrackerComment, TrackerTask};
+use super::model::{CreatedTrackerTask, ListId, NewTrackerTask, TrackerComment, TrackerTask};
 use super::{TrackerError, read_json};
 use crate::name::Name;
 use crate::tasks::TaskId;
@@ -24,6 +24,17 @@ struct Task {
     id: String,
     name: String,
     markdown_description: Option<String>,
+    url: String,
+}
+
+pub enum ClickUpPlace<'a> {
+    List(&'a ListId),
+    Parent(&'a TaskId),
+}
+
+#[derive(Deserialize)]
+struct CreatedTask {
+    id: String,
     url: String,
 }
 
@@ -118,6 +129,49 @@ impl<'a> ClickUp<'a> {
             .json(&json!({ "status": spelling }));
         let changed: Option<StatusOfTask> = read_json(request, &task_url).await?;
         Ok(changed.map(|task| task.status.status))
+    }
+
+    pub async fn create_task(
+        &self,
+        place: ClickUpPlace<'_>,
+        task: &NewTrackerTask,
+    ) -> Result<CreatedTrackerTask, TrackerError> {
+        let mut body = json!({
+            "name": task.title.as_str(),
+            "markdown_description": task.description,
+            "tags": task.label_names(),
+        });
+        let list = match place {
+            ClickUpPlace::List(list) => list.as_str().to_owned(),
+            ClickUpPlace::Parent(parent) => {
+                body["parent"] = json!(parent.as_str());
+                self.list_of_parent(parent).await?
+            }
+        };
+        let url = format!("{}/list/{}/task", self.api, list);
+        let request = self
+            .client
+            .post(&url)
+            .header(AUTHORIZATION, &self.key)
+            .json(&body);
+        let created: CreatedTask = read_json(request, &url)
+            .await?
+            .ok_or(TrackerError::NoList { list })?;
+        Ok(CreatedTrackerTask {
+            id: created.id,
+            url: created.url,
+        })
+    }
+
+    async fn list_of_parent(&self, parent: &TaskId) -> Result<String, TrackerError> {
+        let url = format!("{}/task/{}", self.api, parent);
+        let found: StatusOfTask = self
+            .get(&url)
+            .await?
+            .ok_or_else(|| TrackerError::NoParent {
+                parent: parent.clone(),
+            })?;
+        Ok(found.list.id)
     }
 
     async fn list_spelling(&self, list: &str, wanted: &Name) -> Result<String, TrackerError> {

@@ -20,6 +20,10 @@ struct Seen {
     authorizations: Vec<String>,
     issues: BTreeMap<u64, Value>,
     issue_comments: BTreeMap<u64, Vec<Value>>,
+    labels: BTreeSet<String>,
+    labels_forbidden: bool,
+    created_labels: Vec<String>,
+    created_issues: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -40,6 +44,9 @@ impl FakeGithub {
                 "/repos/{owner}/{repo}/issues/{number}",
                 get(issue).patch(change_issue),
             )
+            .route("/repos/{owner}/{repo}/issues", post(create_issue))
+            .route("/repos/{owner}/{repo}/labels", post(create_label))
+            .route("/repos/{owner}/{repo}/labels/{name}", get(label))
             .route(
                 "/repos/{owner}/{repo}/issues/{number}/comments",
                 get(issue_comments),
@@ -59,6 +66,22 @@ impl FakeGithub {
 
     pub fn authorizations(&self) -> Vec<String> {
         self.seen.lock().unwrap().authorizations.clone()
+    }
+
+    pub fn add_label(&self, name: &str) {
+        self.seen.lock().unwrap().labels.insert(name.to_owned());
+    }
+
+    pub fn forbid_labels(&self) {
+        self.seen.lock().unwrap().labels_forbidden = true;
+    }
+
+    pub fn created_labels(&self) -> Vec<String> {
+        self.seen.lock().unwrap().created_labels.clone()
+    }
+
+    pub fn created_issues(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().created_issues.clone()
     }
 
     pub fn issue(&self, number: u64) -> Value {
@@ -84,6 +107,49 @@ async fn issue(
         .cloned()
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn label(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, name)): Path<(String, String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let seen = seen.lock().unwrap();
+    if seen.labels.contains(&name) {
+        Ok(Json(json!({ "name": name })))
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
+}
+
+async fn create_label(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    let mut seen = seen.lock().unwrap();
+    if seen.labels_forbidden {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let name = body["name"].as_str().unwrap_or_default().to_owned();
+    seen.labels.insert(name.clone());
+    seen.created_labels.push(name);
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+async fn create_issue(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut seen = seen.lock().unwrap();
+    seen.created_issues.push(body.clone());
+    let number = 100 + seen.created_issues.len();
+    let issue = json!({
+        "number": number,
+        "title": body["title"],
+        "body": body["body"],
+        "html_url": format!("https://github.com/enojen/tenport/issues/{number}"),
+        "state": "open"
+    });
+    (StatusCode::CREATED, Json(issue))
 }
 
 async fn change_issue(

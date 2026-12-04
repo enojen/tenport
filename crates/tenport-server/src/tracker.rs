@@ -24,14 +24,15 @@ use crate::https_client::{HttpsError, https_client};
 use crate::projects::{self, Project, ProjectId, ProjectSecret, ProjectsError, project_secret};
 use crate::tasks::{TaskId, TasksError, TrackerTaskStatus};
 
-use clickup::ClickUp;
+use clickup::{ClickUp, ClickUpPlace};
 use github_issues::GithubIssues;
 use status_changes::Retry;
 
 pub use clickup::CLICKUP_API;
 pub use model::{
-    ListId, ListIdError, TrackerComment, TrackerKind, TrackerSettings, TrackerSettingsError,
-    TrackerStatuses, TrackerTask, TrackerUrl, TrackerUrlError,
+    CreatedTrackerTask, Label, LabelError, ListId, ListIdError, NewTrackerTask, TrackerComment,
+    TrackerKind, TrackerSettings, TrackerSettingsError, TrackerStatuses, TrackerTask, TrackerUrl,
+    TrackerUrlError,
 };
 pub use status_changes::StatusRetry;
 
@@ -54,6 +55,14 @@ pub enum TrackerError {
         status: String,
         statuses: Vec<String>,
     },
+    #[error(
+        "the ClickUp tracker of the project {project} has neither list nor parent: set list with PUT /projects/{project}/tracker"
+    )]
+    NoListOrParent { project: ProjectId },
+    #[error("ClickUp has no list {list}")]
+    NoList { list: String },
+    #[error("ClickUp has no parent task {parent}")]
+    NoParent { parent: TaskId },
     #[error("the tracker has no task {task}")]
     NoTask { task: TaskId },
     #[error("the tracker did not answer {url}: {source}")]
@@ -74,6 +83,8 @@ pub enum TrackerError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Tasks(#[from] TasksError),
+    #[error("cannot make the URL of a label: {0}")]
+    LabelUrl(#[from] url::ParseError),
 }
 
 impl TrackerError {
@@ -147,6 +158,28 @@ impl Trackers {
         found.ok_or_else(|| TrackerError::NoTask { task: task.clone() })
     }
 
+    pub async fn create_task(
+        &self,
+        db: &Db,
+        user: &UserId,
+        project: &ProjectId,
+        task: &NewTrackerTask,
+    ) -> Result<CreatedTrackerTask, TrackerError> {
+        let project = projects::require_member(db, user, project).await?;
+        let settings = projects::find_tracker_of_project(db, &project.id)
+            .await?
+            .ok_or_else(|| TrackerError::NoTracker {
+                project: project.id.clone(),
+            })?;
+        match settings.kind {
+            TrackerKind::ClickUp => {
+                let place = clickup_place(&project, &settings)?;
+                self.clickup(&project).await?.create_task(place, task).await
+            }
+            TrackerKind::Github => self.github_issues(&project).await?.create_task(task).await,
+        }
+    }
+
     async fn clickup(&self, project: &Project) -> Result<ClickUp<'_>, TrackerError> {
         let key = self
             .cluster
@@ -172,6 +205,19 @@ impl Trackers {
             project.repo.clone(),
             token.token,
         ))
+    }
+}
+
+fn clickup_place<'a>(
+    project: &Project,
+    settings: &'a TrackerSettings,
+) -> Result<ClickUpPlace<'a>, TrackerError> {
+    match (&settings.parent, &settings.list) {
+        (Some(parent), _) => Ok(ClickUpPlace::Parent(parent)),
+        (None, Some(list)) => Ok(ClickUpPlace::List(list)),
+        (None, None) => Err(TrackerError::NoListOrParent {
+            project: project.id.clone(),
+        }),
     }
 }
 

@@ -5,7 +5,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -17,6 +17,7 @@ struct Seen {
     lists: BTreeMap<String, Value>,
     status_changes: Vec<(String, String)>,
     failures_left: usize,
+    created: Vec<(String, Value)>,
 }
 
 #[derive(Clone)]
@@ -33,6 +34,7 @@ impl FakeClickUp {
         let app = Router::new()
             .route("/task/{id}", get(task).put(change_task))
             .route("/list/{id}", get(list))
+            .route("/list/{id}/task", post(create_task))
             .route("/task/{id}/comment", get(comments))
             .with_state(seen.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -53,6 +55,10 @@ impl FakeClickUp {
             .collect();
         let list = json!({ "id": id, "statuses": statuses });
         self.seen.lock().unwrap().lists.insert(id.to_owned(), list);
+    }
+
+    pub fn created(&self) -> Vec<(String, Value)> {
+        self.seen.lock().unwrap().created.clone()
     }
 
     pub fn fail_next(&self, requests: usize) {
@@ -97,6 +103,21 @@ async fn list(
         .cloned()
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn create_task(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path(list): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut seen = seen.lock().unwrap();
+    if !seen.lists.contains_key(&list) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    seen.created.push((list, body));
+    let id = format!("86c1new{}", seen.created.len());
+    let url = format!("https://app.clickup.com/t/{id}");
+    Ok(Json(json!({ "id": id, "url": url })))
 }
 
 async fn change_task(
