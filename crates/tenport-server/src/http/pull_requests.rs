@@ -54,6 +54,9 @@ pub struct PullRequest {
     #[schema(example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
     merge_commit_sha: Option<String>,
     head_in_base: Option<bool>,
+    mergeable: Option<bool>,
+    #[schema(example = "clean")]
+    mergeable_state: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -150,7 +153,7 @@ pub async fn list_pull_requests(
     security(("bearer" = [])),
     params(("number" = i64, Path, description = "The number of the pull request on GitHub"), PullRequestProject),
     responses(
-        (status = OK, description = "The pull request as Tenport stored it. Tenport polls GitHub every 30 seconds for the open ones: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`", body = PullRequest),
+        (status = OK, description = "The pull request as Tenport stored it. Tenport polls GitHub every 30 seconds for the open ones: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`", body = PullRequest),
         (status = BAD_REQUEST, description = "Not a number or a project id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, response = NotMember),
         (status = NOT_FOUND, description = "Tenport opened no such pull request in the project", body = Problem, content_type = PROBLEM_JSON),
@@ -180,6 +183,8 @@ impl From<pull_requests::PullRequest> for PullRequest {
             ci: pull_request.ci,
             merge_commit_sha: pull_request.merge_commit_sha.map(String::from),
             head_in_base: pull_request.head_in_base,
+            mergeable: pull_request.mergeable,
+            mergeable_state: pull_request.mergeable_state,
         }
     }
 }

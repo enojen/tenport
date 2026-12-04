@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update pull_requests set mergeable = ?, mergeable_state = ?\n         where project_id = ? and number = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "567cdeef68be1bbd45dcb8d102db9724568fdc6830d4aeecc8dbdccae4fe6085"
+}

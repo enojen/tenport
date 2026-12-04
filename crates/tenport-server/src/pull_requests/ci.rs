@@ -23,6 +23,8 @@ pub struct CommitStatus {
 #[derive(Debug, Deserialize)]
 pub struct StatusContext {
     pub state: String,
+    #[serde(default)]
+    pub context: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,7 @@ const FAILING_CONCLUSIONS: [&str; 5] = [
 ];
 const FAILING_STATES: [&str; 2] = ["failure", "error"];
 const PASSING_STATE: &str = "success";
+const TENBOX_CONTEXT_PREFIX: &str = "tenbox/";
 
 pub fn outcome_of_check_run(run: &CheckRun) -> CheckOutcome {
     if run.status != COMPLETED {
@@ -70,7 +73,11 @@ pub fn outcome_of_status(status: &StatusContext) -> CheckOutcome {
 
 pub fn outcomes(runs: &CheckRuns, status: &CommitStatus) -> Vec<CheckOutcome> {
     let of_runs = runs.check_runs.iter().map(outcome_of_check_run);
-    let of_statuses = status.statuses.iter().map(outcome_of_status);
+    let of_statuses = status
+        .statuses
+        .iter()
+        .filter(|status| is_outside_ci(status))
+        .map(outcome_of_status);
     of_runs.chain(of_statuses).collect()
 }
 
@@ -84,4 +91,8 @@ pub fn ci_of(outcomes: &[CheckOutcome]) -> CiResult {
     } else {
         CiResult::Pass
     }
+}
+
+fn is_outside_ci(status: &StatusContext) -> bool {
+    !status.context.starts_with(TENBOX_CONTEXT_PREFIX)
 }

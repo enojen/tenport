@@ -313,8 +313,17 @@ async fn a_client_cannot_send_the_polled_events() {
     merged["head_in_base"] = json!(true);
     let mut closed = event(FULL_ID, "pr.closed", &project);
     closed["number"] = json!(12);
+    let mut synchronized = event(STARTED_ID, "pr.synchronized", &project);
+    synchronized["number"] = json!(12);
+    synchronized["head_sha"] = json!(HEAD);
+    let mut converted = event(FAST_ID, "pr.converted_to_draft", &project);
+    converted["number"] = json!(12);
+    let mut mergeable = event(FULL_ID, "pr.mergeable_changed", &project);
+    mergeable["number"] = json!(12);
+    mergeable["mergeable"] = json!(true);
+    mergeable["mergeable_state"] = json!("clean");
 
-    for sent in [finished, merged, closed] {
+    for sent in [finished, merged, closed, synchronized, converted, mergeable] {
         let response = reqwest::Client::new()
             .post(server.url("/events"))
             .bearer_auth(token.expose())
@@ -324,4 +333,159 @@ async fn a_client_cannot_send_the_polled_events() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
+}
+
+async fn actors_of_type(server: &TestServer, kind: &str) -> Vec<String> {
+    sqlx::query_scalar("select actor from events where type = ? order by rowid")
+        .bind(kind)
+        .fetch_all(&server.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_new_push_writes_pr_synchronized_then_the_ci_of_the_new_sha() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("success"))]);
+    poll(&server).await;
+    server.github.push_branch("TEN-301", OLD_HEAD);
+    server
+        .github
+        .set_check_runs(OLD_HEAD, vec![check_run("completed", Some("failure"))]);
+
+    poll(&server).await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.synchronized").await,
+        vec![json!({
+            "type": "pr.synchronized",
+            "project": project,
+            "task": "TEN-301",
+            "number": 12,
+            "head_sha": OLD_HEAD
+        })]
+    );
+    let finished = events_of_type(&server, "pr.ci_finished").await;
+    assert_eq!(finished.len(), 2);
+    assert_eq!(finished[1]["sha"], OLD_HEAD);
+    assert_eq!(finished[1]["ci"], "fail");
+    let read = pull_request_12(&server, &token, &project).await;
+    assert_eq!(read["head_sha"], OLD_HEAD);
+    assert_eq!(read["ci"], "fail");
+}
+
+#[tokio::test]
+async fn a_new_push_makes_the_ci_pending_until_it_finishes() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("success"))]);
+    poll(&server).await;
+    server.github.push_branch("TEN-301", OLD_HEAD);
+    server
+        .github
+        .set_check_runs(OLD_HEAD, vec![check_run("in_progress", None)]);
+
+    poll(&server).await;
+
+    let read = pull_request_12(&server, &token, &project).await;
+    assert_eq!(read["head_sha"], OLD_HEAD);
+    assert_eq!(read["ci"], "pending");
+}
+
+#[tokio::test]
+async fn a_draft_marked_ready_on_github_and_back_writes_both_events() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+
+    server.github.set_draft(12, false);
+    poll(&server).await;
+    assert_eq!(
+        pull_request_12(&server, &token, &project).await["draft"],
+        false
+    );
+    server.github.set_draft(12, true);
+    poll(&server).await;
+    poll(&server).await;
+
+    let ready = events_of_type(&server, "pr.ready_for_review").await;
+    assert_eq!(
+        ready,
+        vec![
+            json!({ "type": "pr.ready_for_review", "project": project, "task": "TEN-301", "number": 12 })
+        ]
+    );
+    assert_eq!(
+        actors_of_type(&server, "pr.ready_for_review").await,
+        vec!["server"]
+    );
+    let converted = events_of_type(&server, "pr.converted_to_draft").await;
+    assert_eq!(
+        converted,
+        vec![
+            json!({ "type": "pr.converted_to_draft", "project": project, "task": "TEN-301", "number": 12 })
+        ]
+    );
+    assert_eq!(
+        pull_request_12(&server, &token, &project).await["draft"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn mergeable_is_written_once_github_knows_it() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+
+    poll(&server).await;
+    assert!(
+        events_of_type(&server, "pr.mergeable_changed")
+            .await
+            .is_empty()
+    );
+    server.github.set_mergeable(12, Some(false), "dirty");
+    poll(&server).await;
+    poll(&server).await;
+
+    assert_eq!(
+        events_of_type(&server, "pr.mergeable_changed").await,
+        vec![json!({
+            "type": "pr.mergeable_changed",
+            "project": project,
+            "task": "TEN-301",
+            "number": 12,
+            "mergeable": false,
+            "mergeable_state": "dirty"
+        })]
+    );
+    let read = pull_request_12(&server, &token, &project).await;
+    assert_eq!(read["mergeable"], false);
+    assert_eq!(read["mergeable_state"], "dirty");
+}
+
+#[tokio::test]
+async fn a_sha_with_only_a_tenbox_status_has_no_ci() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.set_statuses(
+        HEAD,
+        vec![json!({ "state": "success", "context": "tenbox/fast" })],
+    );
+
+    poll(&server).await;
+    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    tokio::time::sleep(TEST_CI_WAIT.checks_appear_within).await;
+    poll(&server).await;
+
+    let finished = events_of_type(&server, "pr.ci_finished").await;
+    assert_eq!(finished, vec![ci_finished(&project, "none")]);
 }

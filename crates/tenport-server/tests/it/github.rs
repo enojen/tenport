@@ -163,6 +163,18 @@ impl FakeGithub {
         pull["merge_commit_sha"] = json!(merge_commit_sha);
     }
 
+    pub fn set_draft(&self, number: u64, draft: bool) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.pulls.get_mut(&number).unwrap()["draft"] = json!(draft);
+    }
+
+    pub fn set_mergeable(&self, number: u64, mergeable: Option<bool>, mergeable_state: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        let pull = seen.pulls.get_mut(&number).unwrap();
+        pull["mergeable"] = json!(mergeable);
+        pull["mergeable_state"] = json!(mergeable_state);
+    }
+
     pub fn close_pull(&self, number: u64) {
         let mut seen = self.seen.lock().unwrap();
         seen.pulls.get_mut(&number).unwrap()["state"] = json!("closed");

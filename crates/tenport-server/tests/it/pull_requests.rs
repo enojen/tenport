@@ -105,7 +105,9 @@ fn pull_request_12(project: &str, draft: bool, ci: Option<&str>) -> Value {
         "ci": ci,
         "merged": false,
         "merge_commit_sha": null,
-        "head_in_base": null
+        "head_in_base": null,
+        "mergeable": null,
+        "mergeable_state": null
     })
 }
 

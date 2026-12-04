@@ -40,6 +40,10 @@ pub struct Head {
 #[derive(Debug, Deserialize)]
 pub struct PolledPull {
     pub state: PullRequestState,
+    pub draft: bool,
+    pub mergeable: Option<bool>,
+    #[serde(default)]
+    pub mergeable_state: String,
     pub merged: bool,
     pub merge_commit_sha: Option<String>,
     pub head: Head,

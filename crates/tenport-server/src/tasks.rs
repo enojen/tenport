@@ -20,9 +20,10 @@ use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 pub use model::{
-    CheckFinished, CheckTier, CommitSha, LastChecks, PrCiFinished, PrClosed, PrMerged, PrOpened,
-    PrReadyForReview, StartedTask, TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted,
-    TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
+    CheckFinished, CheckTier, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft,
+    PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask,
+    TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
+    TrackerStatusChanged, TrackerTaskStatus,
 };
 
 const CHECK_FINISHED: &str = "check.finished";
@@ -226,6 +227,15 @@ pub(crate) async fn apply(
         }
         TasksEvent::PrMerged(merged) => pull_requests::apply_merged(conn, merged).await,
         TasksEvent::PrClosed(closed) => pull_requests::apply_closed(conn, closed).await,
+        TasksEvent::PrSynchronized(synchronized) => {
+            pull_requests::apply_synchronized(conn, synchronized).await
+        }
+        TasksEvent::PrConvertedToDraft(converted) => {
+            pull_requests::apply_converted_to_draft(conn, converted).await
+        }
+        TasksEvent::PrMergeableChanged(changed) => {
+            pull_requests::apply_mergeable_changed(conn, changed).await
+        }
         TasksEvent::TrackerStatusChanged(changed) => {
             Ok(store::delete_tracker_status_change(conn, changed).await?)
         }
@@ -265,9 +275,12 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         TasksEvent::PrOpened(_) | TasksEvent::PrReadyForReview(_) => {
             Err(TasksError::PullRequestEventNotAllowed { kind })
         }
-        TasksEvent::PrCiFinished(_) | TasksEvent::PrMerged(_) | TasksEvent::PrClosed(_) => {
-            Err(TasksError::PolledEventNotAllowed { kind })
-        }
+        TasksEvent::PrCiFinished(_)
+        | TasksEvent::PrMerged(_)
+        | TasksEvent::PrClosed(_)
+        | TasksEvent::PrSynchronized(_)
+        | TasksEvent::PrConvertedToDraft(_)
+        | TasksEvent::PrMergeableChanged(_) => Err(TasksError::PolledEventNotAllowed { kind }),
         _ => Ok(()),
     }
 }

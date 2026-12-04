@@ -83,6 +83,12 @@ pub enum TasksEvent {
     PrMerged(PrMerged),
     #[serde(rename = "pr.closed")]
     PrClosed(PrClosed),
+    #[serde(rename = "pr.synchronized")]
+    PrSynchronized(PrSynchronized),
+    #[serde(rename = "pr.converted_to_draft")]
+    PrConvertedToDraft(PrConvertedToDraft),
+    #[serde(rename = "pr.mergeable_changed")]
+    PrMergeableChanged(PrMergeableChanged),
     #[serde(rename = "card.opened")]
     CardOpened(CardOpened),
     #[serde(rename = "card.answered")]
@@ -113,6 +119,9 @@ impl TasksEvent {
             Self::PrCiFinished(_) => "pr.ci_finished",
             Self::PrMerged(_) => "pr.merged",
             Self::PrClosed(_) => "pr.closed",
+            Self::PrSynchronized(_) => "pr.synchronized",
+            Self::PrConvertedToDraft(_) => "pr.converted_to_draft",
+            Self::PrMergeableChanged(_) => "pr.mergeable_changed",
             Self::CardOpened(_) => "card.opened",
             Self::CardAnswered(_) => "card.answered",
             Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
@@ -144,6 +153,9 @@ impl TasksEvent {
             | Self::PrCiFinished(PrCiFinished { project, .. })
             | Self::PrMerged(PrMerged { project, .. })
             | Self::PrClosed(PrClosed { project, .. })
+            | Self::PrSynchronized(PrSynchronized { project, .. })
+            | Self::PrConvertedToDraft(PrConvertedToDraft { project, .. })
+            | Self::PrMergeableChanged(PrMergeableChanged { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. }) => project,
             Self::TrackerStatusChanged(changed) => &changed.project,
@@ -171,6 +183,9 @@ impl TasksEvent {
             | Self::PrCiFinished(PrCiFinished { task, .. })
             | Self::PrMerged(PrMerged { task, .. })
             | Self::PrClosed(PrClosed { task, .. })
+            | Self::PrSynchronized(PrSynchronized { task, .. })
+            | Self::PrConvertedToDraft(PrConvertedToDraft { task, .. })
+            | Self::PrMergeableChanged(PrMergeableChanged { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. }) => task,
             Self::TrackerStatusChanged(changed) => &changed.task,
@@ -333,6 +348,41 @@ pub struct PrClosed {
     pub task: TaskId,
     #[schema(value_type = i64, example = 12)]
     pub number: PullRequestNumber,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrSynchronized {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub head_sha: CommitSha,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrConvertedToDraft {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrMergeableChanged {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+    pub mergeable: bool,
+    #[schema(example = "clean")]
+    pub mergeable_state: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]

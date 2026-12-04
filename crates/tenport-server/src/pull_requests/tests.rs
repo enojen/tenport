@@ -144,6 +144,7 @@ fn a_commit_status_fails_on_failure_or_error() {
     let of = |state: &str| {
         outcome_of_status(&StatusContext {
             state: state.to_owned(),
+            context: "ci/build".to_owned(),
         })
     };
     assert_eq!(of("success"), CheckOutcome::Pass);
@@ -169,6 +170,7 @@ fn the_ci_takes_the_check_runs_and_the_commit_statuses() {
     let status = CommitStatus {
         statuses: vec![StatusContext {
             state: "failure".to_owned(),
+            context: "ci/build".to_owned(),
         }],
     };
     assert_eq!(ci_of(&outcomes(&runs, &status)), CiResult::Fail);
@@ -186,4 +188,24 @@ fn no_checks_is_pending_until_the_checks_had_time_to_appear() {
         CiResult::None
     );
     assert_eq!(wait.result(CiResult::Pass, Duration::ZERO), CiResult::Pass);
+}
+
+#[test]
+fn the_statuses_of_tenbox_are_not_ci() {
+    let status = CommitStatus {
+        statuses: vec![
+            StatusContext {
+                state: "failure".to_owned(),
+                context: "tenbox/fast".to_owned(),
+            },
+            StatusContext {
+                state: "success".to_owned(),
+                context: "ci/build".to_owned(),
+            },
+        ],
+    };
+    assert_eq!(
+        ci_of(&outcomes(&CheckRuns::default(), &status)),
+        CiResult::Pass
+    );
 }

@@ -62,6 +62,8 @@ pub struct PullRequest {
     pub ci: Option<CiResult>,
     pub merge_commit_sha: Option<CommitSha>,
     pub head_in_base: Option<bool>,
+    pub mergeable: Option<bool>,
+    pub mergeable_state: Option<String>,
 }
 
 impl PullRequest {

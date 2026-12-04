@@ -3,7 +3,7 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use super::model::{CiResult, PullRequest, PullRequestNumber, PullRequestState};
 use crate::events::Stamp;
 use crate::projects::ProjectId;
-use crate::tasks::{PrCiFinished, PrClosed, PrMerged, TaskId};
+use crate::tasks::{PrCiFinished, PrClosed, PrMergeableChanged, PrMerged, PrSynchronized, TaskId};
 
 pub async fn insert_pull_request(
     conn: &mut SqliteConnection,
@@ -31,13 +31,15 @@ pub async fn insert_pull_request(
     Ok(())
 }
 
-pub async fn update_pull_request_ready(
+pub async fn update_pull_request_draft(
     conn: &mut SqliteConnection,
     project: &ProjectId,
     number: PullRequestNumber,
+    draft: bool,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "update pull_requests set draft = 0 where project_id = ? and number = ?",
+        "update pull_requests set draft = ? where project_id = ? and number = ?",
+        draft,
         project,
         number,
     )
@@ -56,6 +58,38 @@ pub async fn update_pull_request_ci(
         finished.ci,
         finished.project,
         finished.number,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn update_pull_request_head(
+    conn: &mut SqliteConnection,
+    synchronized: &PrSynchronized,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "update pull_requests set head_sha = ?, ci = 'pending' where project_id = ? and number = ?",
+        synchronized.head_sha,
+        synchronized.project,
+        synchronized.number,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn update_pull_request_mergeable(
+    conn: &mut SqliteConnection,
+    changed: &PrMergeableChanged,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "update pull_requests set mergeable = ?, mergeable_state = ?
+         where project_id = ? and number = ?",
+        changed.mergeable,
+        changed.mergeable_state,
+        changed.project,
+        changed.number,
     )
     .execute(conn)
     .await?;
@@ -103,7 +137,8 @@ pub async fn find_pull_request(
         r#"select project_id as "project: _", task_id as "task: _", number as "number: _",
                   url, draft as "draft: _", state as "state: PullRequestState",
                   head_sha as "head_sha: _", ci as "ci: CiResult",
-                  merge_commit_sha as "merge_commit_sha: _", head_in_base as "head_in_base: _"
+                  merge_commit_sha as "merge_commit_sha: _", head_in_base as "head_in_base: _",
+                  mergeable as "mergeable: _", mergeable_state
            from pull_requests where project_id = ? and number = ?"#,
         project,
         number,
@@ -124,7 +159,8 @@ pub async fn list_pull_requests_of_task(
         r#"select project_id as "project: _", task_id as "task: _", number as "number: _",
                   url, draft as "draft: _", state as "state: PullRequestState",
                   head_sha as "head_sha: _", ci as "ci: CiResult",
-                  merge_commit_sha as "merge_commit_sha: _", head_in_base as "head_in_base: _"
+                  merge_commit_sha as "merge_commit_sha: _", head_in_base as "head_in_base: _",
+                  mergeable as "mergeable: _", mergeable_state
            from pull_requests
            where project_id = ? and task_id = ? and (? is null or number < ?)
            order by number desc
@@ -147,7 +183,8 @@ pub async fn list_open_pull_requests(
         r#"select project_id as "project: _", task_id as "task: _", number as "number: _",
                   url, draft as "draft: _", state as "state: PullRequestState",
                   head_sha as "head_sha: _", ci as "ci: CiResult",
-                  merge_commit_sha as "merge_commit_sha: _", head_in_base as "head_in_base: _"
+                  merge_commit_sha as "merge_commit_sha: _", head_in_base as "head_in_base: _",
+                  mergeable as "mergeable: _", mergeable_state
            from pull_requests
            where state = 'open'
            order by project_id, number"#,

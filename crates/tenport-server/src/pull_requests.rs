@@ -25,8 +25,9 @@ use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError};
 use crate::runs::Branch;
 use crate::tasks::{
-    self, CommitSha, LastChecks, PrCiFinished, PrClosed, PrMerged, PrOpened, PrReadyForReview,
-    StartedTask, TaskId, TasksError, TasksEvent,
+    self, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged,
+    PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask, TaskId, TasksError,
+    TasksEvent,
 };
 use crate::tracker::Trackers;
 
@@ -237,7 +238,7 @@ pub(crate) async fn apply_ready_for_review(
     conn: &mut SqliteConnection,
     ready: &PrReadyForReview,
 ) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_ready(conn, &ready.project, ready.number).await?)
+    Ok(store::update_pull_request_draft(conn, &ready.project, ready.number, false).await?)
 }
 
 pub(crate) async fn apply_ci_finished(
@@ -261,6 +262,27 @@ pub(crate) async fn apply_closed(
     Ok(store::update_pull_request_closed(conn, closed).await?)
 }
 
+pub(crate) async fn apply_synchronized(
+    conn: &mut SqliteConnection,
+    synchronized: &PrSynchronized,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_head(conn, synchronized).await?)
+}
+
+pub(crate) async fn apply_converted_to_draft(
+    conn: &mut SqliteConnection,
+    converted: &PrConvertedToDraft,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_draft(conn, &converted.project, converted.number, true).await?)
+}
+
+pub(crate) async fn apply_mergeable_changed(
+    conn: &mut SqliteConnection,
+    changed: &PrMergeableChanged,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_mergeable(conn, changed).await?)
+}
+
 fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
     Some(PullRequest {
         project: opened.project.clone(),
@@ -273,6 +295,8 @@ fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
         ci: Some(CiResult::Pending),
         merge_commit_sha: None,
         head_in_base: None,
+        mergeable: None,
+        mergeable_state: None,
     })
 }
 
@@ -382,6 +406,8 @@ fn pull_request_of(wanted: &WantedPullRequest, pull: GithubPull) -> PullRequest 
         ci: None,
         merge_commit_sha: None,
         head_in_base: None,
+        mergeable: None,
+        mergeable_state: None,
     }
 }
 
