@@ -323,9 +323,9 @@ impl From<TasksError> for HttpError {
         match error {
             TasksError::Projects(error) => error.into(),
             TasksError::Runs(error) => error.into(),
-            TasksError::EventNotAllowed { .. } | TasksError::TrackerEventNotAllowed { .. } => {
-                Self::BadRequest(error.to_string())
-            }
+            TasksError::EventNotAllowed { .. }
+            | TasksError::TrackerEventNotAllowed { .. }
+            | TasksError::PullRequestEventNotAllowed { .. } => Self::BadRequest(error.to_string()),
             TasksError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
                 Self::Conflict(error.to_string())
             }

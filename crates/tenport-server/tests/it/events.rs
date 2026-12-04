@@ -117,7 +117,7 @@ async fn an_unknown_type_is_a_bad_request() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
-const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 14] = [
+const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 13] = [
     "session.started",
     "session.stopped",
     "intent.written",
@@ -129,7 +129,6 @@ const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 14] = [
     "try.written",
     "gate.passed",
     "try.finished",
-    "pr.opened",
     "card.opened",
     "card.answered",
 ];
@@ -245,6 +244,88 @@ async fn a_wrong_shape_is_a_bad_request() {
     let mut no_task = event;
     no_task.as_object_mut().unwrap().remove("task");
     for wrong in [short_sha, sha_not_text, no_project, no_task] {
+        let response = post_events(&server, &token, json!([wrong])).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
+}
+
+fn check_finished(id: &str, project: &str) -> Value {
+    json!({
+        "id": id,
+        "at": "2026-12-04T10:00:00Z",
+        "type": "check.finished",
+        "project": project,
+        "task": "TEN-1",
+        "sha": SHA,
+        "tier": "fast",
+        "ok": false,
+        "summary": "lint: failed with exit 1, log .tenbox/logs/lint.log",
+        "checks": [{ "name": "lint", "exit_code": 1 }]
+    })
+}
+
+async fn events_of_ten_1(server: &TestServer, token: &Token, project: &str) -> Value {
+    let response = reqwest::Client::new()
+        .get(server.url(&format!("/tasks/TEN-1/events?project={project}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_check_finished_keeps_its_tier_ok_and_summary() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let response = post_events(&server, &token, json!([check_finished(FIRST_ID, &project)])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let events = events_of_ten_1(&server, &token, &project).await;
+
+    assert_eq!(events[0]["type"], "check.finished");
+    assert_eq!(events[0]["tier"], "fast");
+    assert_eq!(events[0]["ok"], false);
+    assert_eq!(
+        events[0]["summary"],
+        "lint: failed with exit 1, log .tenbox/logs/lint.log"
+    );
+    assert_eq!(
+        events[0]["checks"],
+        json!([{ "name": "lint", "exit_code": 1 }])
+    );
+}
+
+#[tokio::test]
+async fn a_check_finished_without_tier_ok_or_summary_is_stored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut event = check_finished(FIRST_ID, &project);
+    for field in ["tier", "ok", "summary"] {
+        event.as_object_mut().unwrap().remove(field);
+    }
+    let response = post_events(&server, &token, json!([event])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let events = events_of_ten_1(&server, &token, &project).await;
+
+    assert_eq!(events[0]["type"], "check.finished");
+    assert!(events[0].get("tier").is_none(), "{}", events[0]);
+}
+
+#[tokio::test]
+async fn a_check_finished_with_a_wrong_tier_or_ok_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut slow = check_finished(FIRST_ID, &project);
+    slow["tier"] = json!("slow");
+    let mut ok_as_text = check_finished(FIRST_ID, &project);
+    ok_as_text["ok"] = json!("yes");
+    for wrong in [slow, ok_as_text] {
         let response = post_events(&server, &token, json!([wrong])).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{wrong}");
     }

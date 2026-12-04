@@ -14,14 +14,18 @@ pub async fn insert_task(
     stamp: &Stamp<'_>,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
-        "insert into tasks (project_id, id, title, url, created_at, created_by)
-         values (?, ?, ?, ?, ?, ?)
-         on conflict (project_id, id) do update set closed_at = null, closed_by = null
+        "insert into tasks (project_id, id, title, url, branch, base, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict (project_id, id) do update set closed_at = null, closed_by = null,
+             branch = coalesce(excluded.branch, tasks.branch),
+             base = coalesce(excluded.base, tasks.base)
          where tasks.closed_at is not null",
         started.project,
         started.task,
         started.title,
         started.url,
+        started.branch,
+        started.base,
         stamp.at,
         stamp.actor,
     )

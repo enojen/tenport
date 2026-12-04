@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 use crate::events::EventId;
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
+use crate::runs::Branch;
 use crate::tracker::TrackerUrl;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
@@ -168,6 +169,12 @@ pub struct TaskStarted {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub url: Option<TrackerUrl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, example = "TEN-301")]
+    pub branch: Option<Branch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, example = "main")]
+    pub base: Option<Branch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -211,7 +218,6 @@ task_event_with_fields!(
     IntentWritten,
     DecisionMade,
     NoteAdded,
-    CheckFinished,
     ProofRecorded,
     ReviewFinished,
     TryWritten,
@@ -221,6 +227,33 @@ task_event_with_fields!(
     CardOpened,
     CardAnswered,
 );
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CheckFinished {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub sha: Option<CommitSha>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<CheckTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "all 3 check(s) pass")]
+    pub summary: Option<String>,
+    #[serde(flatten)]
+    pub fields: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckTier {
+    Fast,
+    Full,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -245,6 +278,7 @@ impl CommitSha {
 }
 
 parsed_text!(CommitSha, CommitShaError);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]

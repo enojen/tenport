@@ -180,6 +180,12 @@
       "CheckFinished": {
         "additionalProperties": {},
         "properties": {
+          "ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "project": {
             "type": "string"
           },
@@ -190,9 +196,26 @@
               "null"
             ]
           },
+          "summary": {
+            "example": "all 3 check(s) pass",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "task": {
             "example": "TEN-301",
             "type": "string"
+          },
+          "tier": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CheckTier"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -200,6 +223,13 @@
           "task"
         ],
         "type": "object"
+      },
+      "CheckTier": {
+        "enum": [
+          "fast",
+          "full"
+        ],
+        "type": "string"
       },
       "Comment": {
         "properties": {
@@ -1152,6 +1182,20 @@
       },
       "TaskStarted": {
         "properties": {
+          "base": {
+            "example": "main",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "example": "TEN-301",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "project": {
             "type": "string"
           },
