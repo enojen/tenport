@@ -15,7 +15,7 @@ use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCreden
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
 use tenport_server::tracker::{CLICKUP_API, StatusRetry, Trackers};
-use tenport_server::{accounts, db, logs};
+use tenport_server::{accounts, db, github_webhooks, logs};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
@@ -86,6 +86,16 @@ async fn serve() -> anyhow::Result<()> {
             .context("TENPORT_GITHUB_APP_KEY_FILE is not set: runs need the GitHub App")?,
         GITHUB_API,
     )?);
+    let github_webhook_secret = config
+        .github_webhook_secret_file
+        .as_deref()
+        .map(github_webhooks::read_secret)
+        .transpose()?;
+    if github_webhook_secret.is_none() {
+        tracing::info!(
+            "TENPORT_GITHUB_WEBHOOK_SECRET_FILE is not set: POST /github/webhook answers 404"
+        );
+    }
     let db = db::open(&config.database).await?;
     let cluster = KubeCluster::connect(&config.run_namespace)
         .await
@@ -149,6 +159,7 @@ async fn serve() -> anyhow::Result<()> {
         pull_requests,
         injector_token: Arc::new(injector_token),
         limiter: Arc::new(Limiter::new(Limits::default())),
+        github_webhook_secret,
     };
     axum::serve(listener, http::router(state))
         .with_graceful_shutdown(stopped(terminate))

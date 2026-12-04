@@ -3,6 +3,7 @@ mod agents;
 mod auth;
 mod error;
 mod extract;
+mod github_webhooks;
 mod health;
 mod lanes;
 mod limits;
@@ -17,6 +18,8 @@ mod sse;
 mod tasks;
 
 use std::sync::Arc;
+
+use ring::hmac;
 
 use crate::cluster::Cluster;
 use crate::db::Db;
@@ -40,4 +43,5 @@ pub struct AppState {
     pub pull_requests: Arc<PullRequests>,
     pub injector_token: Arc<InjectorToken>,
     pub limiter: Arc<Limiter>,
+    pub github_webhook_secret: Option<hmac::Key>,
 }

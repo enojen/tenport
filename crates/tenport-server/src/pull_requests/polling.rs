@@ -2,18 +2,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::changes::{commit_sha, has_finished_ci};
 use super::ci::{ci_of, outcomes};
 use super::github_pulls::{CachedAnswers, GithubPulls, PolledPull};
 use super::model::{CiResult, PullRequest, PullRequestNumber, PullRequestState};
 use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
-use crate::events::{self, Actor, Event};
 use crate::github::GithubError;
-use crate::projects::{self, ProjectId};
-use crate::tasks::{
-    CommitSha, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged, PrMerged,
-    PrReadyForReview, PrSynchronized, TasksEvent,
-};
+use crate::projects::ProjectId;
+use crate::tasks::CommitSha;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CiWait {
@@ -132,20 +129,6 @@ impl PullRequests {
         }
     }
 
-    async fn pulls_of_project(
-        &self,
-        db: &Db,
-        project: &ProjectId,
-    ) -> Result<GithubPulls<'_>, PullRequestsError> {
-        let found =
-            projects::find(db, project)
-                .await?
-                .ok_or_else(|| PullRequestsError::NoProject {
-                    project: project.clone(),
-                })?;
-        self.github_pulls(&found).await
-    }
-
     async fn poll_pull_request(
         &self,
         db: &Db,
@@ -160,7 +143,7 @@ impl PullRequests {
         match pull.state {
             PullRequestState::Open => self.poll_open(db, state, pulls, pr, &pull).await,
             PullRequestState::Closed | PullRequestState::Merged => {
-                record_end(db, pulls, pr, &pull).await
+                self.record_end(db, pulls, pr, &pull).await.map(drop)
             }
         }
     }
@@ -174,11 +157,7 @@ impl PullRequests {
         pull: &PolledPull,
     ) -> Result<(), PullRequestsError> {
         let sha = commit_sha(&pull.head.sha)?;
-        let changes = changes_of(pr, pull, &sha);
-        if changes.is_empty() {
-            return self.poll_ci(db, state, pulls, pr, sha).await;
-        }
-        let changed = record_changes(db, pr, changes).await?;
+        let changed = self.record_changes(db, pr, pull, &sha).await?;
         self.poll_ci(db, state, pulls, &changed, sha).await
     }
 
@@ -204,7 +183,7 @@ impl PullRequests {
             .ci_wait
             .result(ci_of(&outcomes(&runs, &status)), since.elapsed());
         if ci.is_finished() {
-            return record_ci_finished(db, pr, sha, ci).await;
+            return self.record_ci_finished(db, pr, &sha, ci).await.map(drop);
         }
         self.warn_when_pending_too_long(state.head_seen(pr, &sha), pr);
         Ok(())
@@ -217,141 +196,4 @@ impl PullRequests {
         seen.warned = true;
         tracing::warn!(project = %pr.project, number = %pr.number, sha = %seen.sha, "the CI is still pending after {} minutes", self.ci_wait.pending_at_most.as_secs() / 60);
     }
-}
-
-fn changes_of(pr: &PullRequest, pull: &PolledPull, sha: &CommitSha) -> Vec<TasksEvent> {
-    [
-        synchronized(pr, sha),
-        draft_change(pr, pull),
-        mergeable_change(pr, pull),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-fn synchronized(pr: &PullRequest, sha: &CommitSha) -> Option<TasksEvent> {
-    let same = pr.head_sha.as_ref() == Some(sha);
-    (!same).then(|| {
-        TasksEvent::PrSynchronized(PrSynchronized {
-            project: pr.project.clone(),
-            task: pr.task.clone(),
-            number: pr.number,
-            head_sha: sha.clone(),
-        })
-    })
-}
-
-fn draft_change(pr: &PullRequest, pull: &PolledPull) -> Option<TasksEvent> {
-    let (project, task, number) = (pr.project.clone(), pr.task.clone(), pr.number);
-    match (pr.draft, pull.draft) {
-        (false, true) => Some(TasksEvent::PrConvertedToDraft(PrConvertedToDraft {
-            project,
-            task,
-            number,
-        })),
-        (true, false) => Some(TasksEvent::PrReadyForReview(PrReadyForReview {
-            project,
-            task,
-            number,
-        })),
-        _ => None,
-    }
-}
-
-fn mergeable_change(pr: &PullRequest, pull: &PolledPull) -> Option<TasksEvent> {
-    let mergeable = pull.mergeable?;
-    let same = pr.mergeable == Some(mergeable)
-        && pr.mergeable_state.as_deref() == Some(pull.mergeable_state.as_str());
-    (!same).then(|| {
-        TasksEvent::PrMergeableChanged(PrMergeableChanged {
-            project: pr.project.clone(),
-            task: pr.task.clone(),
-            number: pr.number,
-            mergeable,
-            mergeable_state: pull.mergeable_state.clone(),
-        })
-    })
-}
-
-async fn record_changes(
-    db: &Db,
-    pr: &PullRequest,
-    changes: Vec<TasksEvent>,
-) -> Result<PullRequest, PullRequestsError> {
-    let events = changes.into_iter().map(Event::Tasks).collect();
-    events::append_all(db, Actor::Server, events).await?;
-    store::find_pull_request(db, &pr.project, pr.number)
-        .await?
-        .ok_or_else(|| PullRequestsError::NotFound {
-            project: pr.project.clone(),
-            number: pr.number,
-        })
-}
-
-fn has_finished_ci(pr: &PullRequest, sha: &CommitSha) -> bool {
-    pr.head_sha.as_ref() == Some(sha) && pr.ci.is_some_and(CiResult::is_finished)
-}
-
-fn commit_sha(raw: &str) -> Result<CommitSha, PullRequestsError> {
-    CommitSha::parse(raw).map_err(|_| PullRequestsError::NotASha {
-        sha: raw.to_owned(),
-    })
-}
-
-async fn record_ci_finished(
-    db: &Db,
-    pr: &PullRequest,
-    sha: CommitSha,
-    ci: CiResult,
-) -> Result<(), PullRequestsError> {
-    let finished = PrCiFinished {
-        project: pr.project.clone(),
-        task: pr.task.clone(),
-        number: pr.number,
-        sha,
-        ci,
-    };
-    append(db, TasksEvent::PrCiFinished(finished)).await
-}
-
-async fn record_end(
-    db: &Db,
-    pulls: &GithubPulls<'_>,
-    pr: &PullRequest,
-    pull: &PolledPull,
-) -> Result<(), PullRequestsError> {
-    let event = if pull.merged {
-        TasksEvent::PrMerged(merged(pulls, pr, pull).await?)
-    } else {
-        TasksEvent::PrClosed(PrClosed {
-            project: pr.project.clone(),
-            task: pr.task.clone(),
-            number: pr.number,
-        })
-    };
-    append(db, event).await
-}
-
-async fn merged(
-    pulls: &GithubPulls<'_>,
-    pr: &PullRequest,
-    pull: &PolledPull,
-) -> Result<PrMerged, PullRequestsError> {
-    let merge_commit = pull
-        .merge_commit_sha
-        .as_deref()
-        .ok_or(PullRequestsError::NoMergeCommit { number: pr.number })?;
-    Ok(PrMerged {
-        project: pr.project.clone(),
-        task: pr.task.clone(),
-        number: pr.number,
-        merge_commit_sha: commit_sha(merge_commit)?,
-        head_in_base: pulls.is_in_base(&pull.base.name, &pull.head.sha).await?,
-    })
-}
-
-async fn append(db: &Db, event: TasksEvent) -> Result<(), PullRequestsError> {
-    events::append(db, Actor::Server, Event::Tasks(event)).await?;
-    Ok(())
 }

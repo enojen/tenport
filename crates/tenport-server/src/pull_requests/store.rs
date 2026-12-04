@@ -2,8 +2,11 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 
 use super::model::{CiResult, PullRequest, PullRequestNumber, PullRequestState};
 use crate::events::Stamp;
-use crate::projects::ProjectId;
-use crate::tasks::{PrCiFinished, PrClosed, PrMergeableChanged, PrMerged, PrSynchronized, TaskId};
+use crate::projects::{ProjectId, Repo};
+use crate::runs::Branch;
+use crate::tasks::{
+    CommitSha, PrCiFinished, PrClosed, PrMergeableChanged, PrMerged, PrSynchronized, TaskId,
+};
 
 pub async fn insert_pull_request(
     conn: &mut SqliteConnection,
@@ -188,6 +191,82 @@ pub async fn list_open_pull_requests(
            from pull_requests
            where state = 'open'
            order by project_id, number"#,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn list_pull_requests_of_repo_and_number(
+    executor: impl SqliteExecutor<'_>,
+    repo: &Repo,
+    number: PullRequestNumber,
+) -> Result<Vec<PullRequest>, sqlx::Error> {
+    sqlx::query_as!(
+        PullRequest,
+        r#"select pull_requests.project_id as "project: _", pull_requests.task_id as "task: _",
+                  pull_requests.number as "number: _", pull_requests.url,
+                  pull_requests.draft as "draft: _", pull_requests.state as "state: PullRequestState",
+                  pull_requests.head_sha as "head_sha: _", pull_requests.ci as "ci: CiResult",
+                  pull_requests.merge_commit_sha as "merge_commit_sha: _",
+                  pull_requests.head_in_base as "head_in_base: _",
+                  pull_requests.mergeable as "mergeable: _", pull_requests.mergeable_state
+           from pull_requests join projects on projects.id = pull_requests.project_id
+           where projects.repo = ? collate nocase and pull_requests.number = ?
+           order by pull_requests.project_id"#,
+        repo,
+        number,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn list_pull_requests_of_repo_at_sha(
+    executor: impl SqliteExecutor<'_>,
+    repo: &Repo,
+    sha: &CommitSha,
+) -> Result<Vec<PullRequest>, sqlx::Error> {
+    sqlx::query_as!(
+        PullRequest,
+        r#"select pull_requests.project_id as "project: _", pull_requests.task_id as "task: _",
+                  pull_requests.number as "number: _", pull_requests.url,
+                  pull_requests.draft as "draft: _", pull_requests.state as "state: PullRequestState",
+                  pull_requests.head_sha as "head_sha: _", pull_requests.ci as "ci: CiResult",
+                  pull_requests.merge_commit_sha as "merge_commit_sha: _",
+                  pull_requests.head_in_base as "head_in_base: _",
+                  pull_requests.mergeable as "mergeable: _", pull_requests.mergeable_state
+           from pull_requests join projects on projects.id = pull_requests.project_id
+           where projects.repo = ? collate nocase and pull_requests.head_sha = ?
+           order by pull_requests.project_id, pull_requests.number"#,
+        repo,
+        sha,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn list_open_pull_requests_of_repo_and_base(
+    executor: impl SqliteExecutor<'_>,
+    repo: &Repo,
+    base: &Branch,
+) -> Result<Vec<PullRequest>, sqlx::Error> {
+    sqlx::query_as!(
+        PullRequest,
+        r#"select pull_requests.project_id as "project: _", pull_requests.task_id as "task: _",
+                  pull_requests.number as "number: _", pull_requests.url,
+                  pull_requests.draft as "draft: _", pull_requests.state as "state: PullRequestState",
+                  pull_requests.head_sha as "head_sha: _", pull_requests.ci as "ci: CiResult",
+                  pull_requests.merge_commit_sha as "merge_commit_sha: _",
+                  pull_requests.head_in_base as "head_in_base: _",
+                  pull_requests.mergeable as "mergeable: _", pull_requests.mergeable_state
+           from pull_requests
+           join projects on projects.id = pull_requests.project_id
+           join tasks on tasks.project_id = pull_requests.project_id
+                     and tasks.id = pull_requests.task_id
+           where projects.repo = ? collate nocase and pull_requests.state = 'open'
+                 and tasks.base = ?
+           order by pull_requests.project_id, pull_requests.number"#,
+        repo,
+        base,
     )
     .fetch_all(executor)
     .await

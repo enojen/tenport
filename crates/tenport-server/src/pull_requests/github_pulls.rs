@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::PullRequestsError;
 use super::ci::{CheckRuns, CommitStatus};
+use super::expected_ci::{BranchRule, FileContent, FileEntry};
 use super::model::{PullRequestNumber, PullRequestState};
 use crate::github::{API_ACCEPT, CLIENT_NAME, require_no_rate_limit};
 use crate::projects::Repo;
@@ -226,6 +227,45 @@ impl<'a> GithubPulls<'a> {
         );
         let comparison: Comparison = require_found(self.get(&url).await?, url)?;
         Ok(IN_BASE_STATUSES.contains(&comparison.status.as_str()))
+    }
+
+    pub async fn read_branch_rules(
+        &self,
+        branch: &str,
+    ) -> Result<Vec<BranchRule>, PullRequestsError> {
+        let url = format!(
+            "{}/repos/{}/rules/branches/{branch}",
+            self.api,
+            self.repo.as_str()
+        );
+        Ok(self.get(&url).await?.unwrap_or_default())
+    }
+
+    pub async fn read_folder(
+        &self,
+        path: &str,
+        sha: &str,
+    ) -> Result<Vec<FileEntry>, PullRequestsError> {
+        Ok(self
+            .get(&self.contents_url(path, sha))
+            .await?
+            .unwrap_or_default())
+    }
+
+    pub async fn read_file(
+        &self,
+        path: &str,
+        sha: &str,
+    ) -> Result<Option<FileContent>, PullRequestsError> {
+        self.get(&self.contents_url(path, sha)).await
+    }
+
+    fn contents_url(&self, path: &str, sha: &str) -> String {
+        format!(
+            "{}/repos/{}/contents/{path}?ref={sha}",
+            self.api,
+            self.repo.as_str()
+        )
     }
 
     fn commit_url(&self, sha: &str) -> String {

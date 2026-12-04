@@ -42,6 +42,8 @@ pub enum HttpError {
     #[error("a valid bearer token is needed")]
     Unauthorized,
     #[error("{0}")]
+    BadWebhookSignature(String),
+    #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
     Conflict(String),
@@ -78,7 +80,7 @@ impl HttpError {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             Self::BadRequest(_) | Self::NoAgent(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::BadWebhookSignature(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_)
             | Self::MachineBusy(_)
@@ -111,7 +113,7 @@ impl HttpError {
             Self::DatabaseDown(_) => "database-down",
             Self::BadRequest(_) => "bad-request",
             Self::NoAgent(_) => "no-agent",
-            Self::Unauthorized => "unauthorized",
+            Self::Unauthorized | Self::BadWebhookSignature(_) => "unauthorized",
             Self::Forbidden(_) => "forbidden",
             Self::Conflict(_) => "conflict",
             Self::MachineBusy(_) => "machine-busy",

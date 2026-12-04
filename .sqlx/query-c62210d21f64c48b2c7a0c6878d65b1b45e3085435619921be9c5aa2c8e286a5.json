@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "select pull_requests.project_id as \"project: _\", pull_requests.task_id as \"task: _\",\n                  pull_requests.number as \"number: _\", pull_requests.url,\n                  pull_requests.draft as \"draft: _\", pull_requests.state as \"state: PullRequestState\",\n                  pull_requests.head_sha as \"head_sha: _\", pull_requests.ci as \"ci: CiResult\",\n                  pull_requests.merge_commit_sha as \"merge_commit_sha: _\",\n                  pull_requests.head_in_base as \"head_in_base: _\",\n                  pull_requests.mergeable as \"mergeable: _\", pull_requests.mergeable_state\n           from pull_requests\n           join projects on projects.id = pull_requests.project_id\n           join tasks on tasks.project_id = pull_requests.project_id\n                     and tasks.id = pull_requests.task_id\n           where projects.repo = ? collate nocase and pull_requests.state = 'open'\n                 and tasks.base = ?\n           order by pull_requests.project_id, pull_requests.number",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "number: _",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "draft: _",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "draft"
+          }
+        }
+      },
+      {
+        "name": "state: PullRequestState",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "head_sha: _",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head_sha"
+          }
+        }
+      },
+      {
+        "name": "ci: CiResult",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "ci"
+          }
+        }
+      },
+      {
+        "name": "merge_commit_sha: _",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "merge_commit_sha"
+          }
+        }
+      },
+      {
+        "name": "head_in_base: _",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head_in_base"
+          }
+        }
+      },
+      {
+        "name": "mergeable: _",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "mergeable"
+          }
+        }
+      },
+      {
+        "name": "mergeable_state",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "mergeable_state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c62210d21f64c48b2c7a0c6878d65b1b45e3085435619921be9c5aa2c8e286a5"
+}

@@ -12,7 +12,10 @@ use super::error::HttpError;
 use super::extract::Json;
 use super::limits::limit_requests;
 use super::openapi::{ApiDoc, document};
-use super::{accounts, agents, health, projects, pull_requests, run_credentials, runs, tasks};
+use super::{
+    accounts, agents, github_webhooks, health, projects, pull_requests, run_credentials, runs,
+    tasks,
+};
 
 pub fn router(state: AppState) -> Router {
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
@@ -24,6 +27,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tasks::routes())
         .merge(pull_requests::routes())
         .merge(run_credentials::routes())
+        .merge(github_webhooks::routes())
         .split_for_parts();
     let document = document(api);
     router

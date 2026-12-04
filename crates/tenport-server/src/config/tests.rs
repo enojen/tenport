@@ -153,3 +153,22 @@ fn reads_the_injector_token_and_the_github_app_when_they_are_set() {
         Some(PathBuf::from("/github-app/key.pem"))
     );
 }
+
+#[test]
+fn has_no_github_webhook_secret_when_none_is_set() {
+    let config = config(&[(DATABASE, "tenport.db")]).unwrap();
+    assert_eq!(config.github_webhook_secret_file, None);
+}
+
+#[test]
+fn reads_the_file_of_the_github_webhook_secret() {
+    let config = config(&[
+        (DATABASE, "tenport.db"),
+        (GITHUB_WEBHOOK_SECRET_FILE, "/github/webhook-secret"),
+    ])
+    .unwrap();
+    assert_eq!(
+        config.github_webhook_secret_file,
+        Some(PathBuf::from("/github/webhook-secret"))
+    );
+}

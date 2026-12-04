@@ -1,7 +1,10 @@
+mod changes;
 mod ci;
+mod expected_ci;
 mod github_pulls;
 mod model;
 mod polling;
+mod refresh;
 mod store;
 
 #[cfg(test)]
@@ -22,7 +25,7 @@ use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
 use crate::github::{GithubApp, GithubError};
 use crate::https_client::{HttpsError, https_client};
 use crate::name::Name;
-use crate::projects::{self, Project, ProjectId, ProjectsError};
+use crate::projects::{self, Project, ProjectId, ProjectsError, Repo};
 use crate::runs::Branch;
 use crate::tasks::{
     self, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged,
@@ -102,6 +105,7 @@ pub struct PullRequests {
     ci_wait: CiWait,
     poll_waiting: Notify,
     poll_state: Mutex<PollState>,
+    recording: Mutex<()>,
 }
 
 struct TaskBranch {
@@ -123,6 +127,7 @@ impl PullRequests {
             ci_wait,
             poll_waiting: Notify::new(),
             poll_state: Mutex::default(),
+            recording: Mutex::default(),
         })
     }
 
@@ -144,6 +149,8 @@ impl PullRequests {
         match existing {
             Some(found) => {
                 let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;
+                self.settle_ci_of_push(db, &pulls, &updated, &task.base, &head)
+                    .await;
                 Ok(OpenedOrUpdated::Updated(updated))
             }
             None => {
@@ -155,9 +162,68 @@ impl PullRequests {
                     draft: !wanted.ready,
                 };
                 let opened = open(db, user, wanted, &pulls, &new, &checks).await?;
-                Ok(OpenedOrUpdated::Opened(opened))
+                let ci = self
+                    .settle_ci_of_push(db, &pulls, &opened, &task.base, &head)
+                    .await;
+                Ok(OpenedOrUpdated::Opened(PullRequest { ci, ..opened }))
             }
         }
+    }
+
+    pub async fn find_with_live_mergeable(
+        &self,
+        db: &Db,
+        user: &UserId,
+        project: &ProjectId,
+        number: PullRequestNumber,
+    ) -> Result<PullRequest, PullRequestsError> {
+        let stored = find(db, user, project, number).await?;
+        match self.refresh_mergeable(db, &stored).await {
+            Ok(fresh) => Ok(fresh),
+            Err(error) => {
+                tracing::warn!(%project, %number, %error, "the pull request is read without a live mergeable");
+                Ok(stored)
+            }
+        }
+    }
+
+    async fn settle_ci_of_push(
+        &self,
+        db: &Db,
+        pulls: &GithubPulls<'_>,
+        written: &PullRequest,
+        base: &Branch,
+        head: &str,
+    ) -> Option<CiResult> {
+        match self
+            .try_settle_ci_of_push(db, pulls, written, base, head)
+            .await
+        {
+            Ok(settled) => settled.ci,
+            Err(error) => {
+                tracing::warn!(project = %written.project, number = %written.number, %error, "the CI of the pull request is not settled");
+                written.ci
+            }
+        }
+    }
+
+    async fn try_settle_ci_of_push(
+        &self,
+        db: &Db,
+        pulls: &GithubPulls<'_>,
+        written: &PullRequest,
+        base: &Branch,
+        head: &str,
+    ) -> Result<PullRequest, PullRequestsError> {
+        let stored = store::find_pull_request(db, &written.project, written.number)
+            .await?
+            .ok_or_else(|| PullRequestsError::NotFound {
+                project: written.project.clone(),
+                number: written.number,
+            })?;
+        let sha = changes::commit_sha(head)?;
+        self.settle_ci(db, pulls, &stored, base.as_str(), &sha)
+            .await
     }
 
     async fn title(
@@ -181,6 +247,20 @@ impl PullRequests {
                 wanted.task.to_string()
             }
         }
+    }
+
+    async fn pulls_of_project(
+        &self,
+        db: &Db,
+        project: &ProjectId,
+    ) -> Result<GithubPulls<'_>, PullRequestsError> {
+        let found =
+            projects::find(db, project)
+                .await?
+                .ok_or_else(|| PullRequestsError::NoProject {
+                    project: project.clone(),
+                })?;
+        self.github_pulls(&found).await
     }
 
     async fn github_pulls(&self, project: &Project) -> Result<GithubPulls<'_>, PullRequestsError> {
@@ -210,6 +290,30 @@ pub async fn find(
             project: project.clone(),
             number,
         })
+}
+
+pub async fn list_of_repo_and_number(
+    db: &Db,
+    repo: &Repo,
+    number: PullRequestNumber,
+) -> Result<Vec<PullRequest>, PullRequestsError> {
+    Ok(store::list_pull_requests_of_repo_and_number(db, repo, number).await?)
+}
+
+pub async fn list_of_repo_at_sha(
+    db: &Db,
+    repo: &Repo,
+    sha: &CommitSha,
+) -> Result<Vec<PullRequest>, PullRequestsError> {
+    Ok(store::list_pull_requests_of_repo_at_sha(db, repo, sha).await?)
+}
+
+pub async fn list_open_of_repo_and_base(
+    db: &Db,
+    repo: &Repo,
+    base: &Branch,
+) -> Result<Vec<PullRequest>, PullRequestsError> {
+    Ok(store::list_open_pull_requests_of_repo_and_base(db, repo, base).await?)
 }
 
 pub async fn list_of_task(

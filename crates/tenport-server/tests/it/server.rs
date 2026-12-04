@@ -9,6 +9,7 @@ use tenport_server::cluster::FakeCluster;
 use tenport_server::db::{self, Db};
 use tenport_server::events::Actor;
 use tenport_server::github::GithubApp;
+use tenport_server::github_webhooks;
 use tenport_server::http::{AppState, Limiter, Limits, router};
 use tenport_server::name::Name;
 use tenport_server::pull_requests::{CiWait, PullRequests};
@@ -43,6 +44,18 @@ impl TestServer {
     }
 
     pub async fn start_with(cluster: FakeCluster, limits: Limits) -> Self {
+        Self::start_with_webhook_secret(cluster, limits, Some(GITHUB_WEBHOOK_SECRET)).await
+    }
+
+    pub async fn start_without_github_webhook_secret() -> Self {
+        Self::start_with_webhook_secret(FakeCluster::default(), Limits::default(), None).await
+    }
+
+    async fn start_with_webhook_secret(
+        cluster: FakeCluster,
+        limits: Limits,
+        webhook_secret: Option<&str>,
+    ) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = tempfile::tempdir().unwrap();
         let db = db::open(&dir.path().join("tenport.db")).await.unwrap();
@@ -87,6 +100,7 @@ impl TestServer {
             pull_requests: pull_requests.clone(),
             injector_token: Arc::new(InjectorToken::new(INJECTOR_TOKEN)),
             limiter: Arc::new(Limiter::new(limits)),
+            github_webhook_secret: webhook_secret.map(github_webhooks::secret_key),
         });
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
@@ -172,6 +186,7 @@ pub const TEST_CI_WAIT: CiWait = CiWait {
 
 pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";
 pub const INJECTOR_TOKEN: &str = "injector-token-for-tests";
+pub const GITHUB_WEBHOOK_SECRET: &str = "webhook-secret-for-tests";
 pub const GITHUB_APP_ID: &str = "5669876";
 const GITHUB_APP_KEY: &str = include_str!("../github-app-test-key.pem");
 

@@ -2503,6 +2503,126 @@
         ]
       }
     },
+    "/github/webhook": {
+      "post": {
+        "operationId": "receive_github_webhook",
+        "parameters": [
+          {
+            "description": "`sha256=` and the hex HMAC-SHA256 of the body with the webhook secret of the GitHub App",
+            "in": "header",
+            "name": "X-Hub-Signature-256",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The event: pull_request, check_run, check_suite, status and push change the pull requests Tenport opened; ping and other events are answered and ignored",
+            "in": "header",
+            "name": "X-GitHub-Event",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the delivery, written to the log",
+            "in": "header",
+            "name": "X-GitHub-Delivery",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "The webhook payload of GitHub, as GitHub sends it",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The webhook is taken. Tenport reads the pull request, its CI and its mergeable from GitHub and writes, as the server, the pr.* events of what changed: pull_request (closed, synchronize, converted_to_draft, ready_for_review), check_run and check_suite (completed), status (not pending), and push to the base branch of open pull requests. A pull request that Tenport did not open, an action or event that Tenport does not use, and ping are answered with nothing written"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not the JSON of the event"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No X-Hub-Signature-256, or one that does not match the body"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Tenport has no webhook secret, so it takes no webhook"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is over 2 MB"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "GitHub did not answer a read of Tenport, or answered with an error; redeliver the webhook later"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After); redeliver the webhook later",
+            "headers": {
+              "Retry-After": {
+                "description": "With code github-rate-limited: seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",
@@ -3141,7 +3261,7 @@
               }
             }
           },
-          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Tenport never merges",
+          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.ci_finished with `none` at once; else the CI stays `pending` until it finishes. Tenport never merges",
           "required": true
         },
         "responses": {
@@ -3264,7 +3384,7 @@
                 }
               }
             },
-            "description": "The pull request as Tenport stored it. Tenport polls GitHub every 30 seconds for the open ones: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`"
+            "description": "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport polls GitHub every 30 seconds for the open ones and takes GitHub's webhooks: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`"
           },
           "400": {
             "content": {
