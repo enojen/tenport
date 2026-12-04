@@ -20,7 +20,8 @@ use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 pub use model::{
-    CheckFinished, CheckTier, CommitSha, LastChecks, PrOpened, PrReadyForReview, StartedTask,
+    CheckFinished, CheckTier, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft,
+    PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask,
     TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
     TrackerStatusChanged, TrackerTaskStatus,
 };
@@ -35,6 +36,8 @@ pub enum TasksError {
     TrackerEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}: send POST /pull-requests")]
     PullRequestEventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}, after it reads the pull request on GitHub")]
+    PolledEventNotAllowed { kind: &'static str },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
     #[error(transparent)]
@@ -219,6 +222,20 @@ pub(crate) async fn apply(
         TasksEvent::PrReadyForReview(ready) => {
             pull_requests::apply_ready_for_review(conn, ready).await
         }
+        TasksEvent::PrCiFinished(finished) => {
+            pull_requests::apply_ci_finished(conn, finished).await
+        }
+        TasksEvent::PrMerged(merged) => pull_requests::apply_merged(conn, merged).await,
+        TasksEvent::PrClosed(closed) => pull_requests::apply_closed(conn, closed).await,
+        TasksEvent::PrSynchronized(synchronized) => {
+            pull_requests::apply_synchronized(conn, synchronized).await
+        }
+        TasksEvent::PrConvertedToDraft(converted) => {
+            pull_requests::apply_converted_to_draft(conn, converted).await
+        }
+        TasksEvent::PrMergeableChanged(changed) => {
+            pull_requests::apply_mergeable_changed(conn, changed).await
+        }
         TasksEvent::TrackerStatusChanged(changed) => {
             Ok(store::delete_tracker_status_change(conn, changed).await?)
         }
@@ -258,6 +275,12 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         TasksEvent::PrOpened(_) | TasksEvent::PrReadyForReview(_) => {
             Err(TasksError::PullRequestEventNotAllowed { kind })
         }
+        TasksEvent::PrCiFinished(_)
+        | TasksEvent::PrMerged(_)
+        | TasksEvent::PrClosed(_)
+        | TasksEvent::PrSynchronized(_)
+        | TasksEvent::PrConvertedToDraft(_)
+        | TasksEvent::PrMergeableChanged(_) => Err(TasksError::PolledEventNotAllowed { kind }),
         _ => Ok(()),
     }
 }

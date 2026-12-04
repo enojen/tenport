@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "select project_id as \"project: _\", task_id as \"task: _\", number as \"number: _\",\n                  url, draft as \"draft: _\", state as \"state: PullRequestState\",\n                  head_sha as \"head_sha: _\", ci as \"ci: CiResult\",\n                  merge_commit_sha as \"merge_commit_sha: _\", head_in_base as \"head_in_base: _\",\n                  mergeable as \"mergeable: _\", mergeable_state\n           from pull_requests where project_id = ? and number = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "number: _",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "draft: _",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "draft"
+          }
+        }
+      },
+      {
+        "name": "state: PullRequestState",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "head_sha: _",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head_sha"
+          }
+        }
+      },
+      {
+        "name": "ci: CiResult",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "ci"
+          }
+        }
+      },
+      {
+        "name": "merge_commit_sha: _",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "merge_commit_sha"
+          }
+        }
+      },
+      {
+        "name": "head_in_base: _",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head_in_base"
+          }
+        }
+      },
+      {
+        "name": "mergeable: _",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "mergeable"
+          }
+        }
+      },
+      {
+        "name": "mergeable_state",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "mergeable_state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d168de57f83705ca7bfbcedef98b32e847e64e328d27e4334d56165dc4f43b3b"
+}

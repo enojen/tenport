@@ -10,7 +10,7 @@ use tenport_server::config::Config;
 use tenport_server::events::Actor;
 use tenport_server::github::{GITHUB_API, GithubApp};
 use tenport_server::http::{self, AppState, Limiter, Limits};
-use tenport_server::pull_requests::PullRequests;
+use tenport_server::pull_requests::{CiWait, PullRequests};
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
@@ -22,6 +22,7 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 const USAGE_EXIT: u8 = 2;
 const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
 const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
+const PULL_REQUESTS_PERIOD: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -106,7 +107,11 @@ async fn serve() -> anyhow::Result<()> {
         CLICKUP_API,
         StatusRetry::default(),
     )?);
-    let pull_requests = Arc::new(PullRequests::new(github, trackers.clone())?);
+    let pull_requests = Arc::new(PullRequests::new(
+        github,
+        trackers.clone(),
+        CiWait::default(),
+    )?);
     let runs = Runs::new(
         cluster.clone(),
         template,
@@ -128,6 +133,11 @@ async fn serve() -> anyhow::Result<()> {
         trackers
             .clone()
             .send_status_changes_every(db.clone(), STATUS_CHANGES_PERIOD),
+    );
+    tokio::spawn(
+        pull_requests
+            .clone()
+            .poll_every(db.clone(), PULL_REQUESTS_PERIOD),
     );
     let state = AppState {
         db,

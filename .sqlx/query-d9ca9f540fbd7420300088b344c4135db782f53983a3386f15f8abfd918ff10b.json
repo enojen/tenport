@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into pull_requests\n             (project_id, number, task_id, url, draft, state, head_sha, ci, opened_at, opened_by)\n         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n         on conflict (project_id, number) do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "d9ca9f540fbd7420300088b344c4135db782f53983a3386f15f8abfd918ff10b"
+}

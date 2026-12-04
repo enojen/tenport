@@ -11,7 +11,7 @@ use tenport_server::events::Actor;
 use tenport_server::github::GithubApp;
 use tenport_server::http::{AppState, Limiter, Limits, router};
 use tenport_server::name::Name;
-use tenport_server::pull_requests::PullRequests;
+use tenport_server::pull_requests::{CiWait, PullRequests};
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
@@ -29,6 +29,7 @@ pub struct TestServer {
     pub bucket: FakeBucket,
     pub github: FakeGithub,
     pub clickup: FakeClickUp,
+    pub pull_requests: Arc<PullRequests>,
     _dir: TempDir,
 }
 
@@ -64,7 +65,8 @@ impl TestServer {
             )
             .unwrap(),
         );
-        let pull_requests = Arc::new(PullRequests::new(github_app, trackers.clone()).unwrap());
+        let pull_requests =
+            Arc::new(PullRequests::new(github_app, trackers.clone(), TEST_CI_WAIT).unwrap());
         tokio::spawn(
             trackers
                 .clone()
@@ -82,7 +84,7 @@ impl TestServer {
             run_credentials,
             task_archives,
             trackers,
-            pull_requests,
+            pull_requests: pull_requests.clone(),
             injector_token: Arc::new(InjectorToken::new(INJECTOR_TOKEN)),
             limiter: Arc::new(Limiter::new(limits)),
         });
@@ -94,6 +96,7 @@ impl TestServer {
             bucket,
             github,
             clickup,
+            pull_requests,
             _dir: dir,
         }
     }
@@ -160,6 +163,11 @@ const TEST_STATUS_RETRY: StatusRetry = StatusRetry {
     first_wait: Duration::from_millis(50),
     longest_wait: Duration::from_millis(200),
     give_up_after: time::Duration::hours(24),
+};
+
+pub const TEST_CI_WAIT: CiWait = CiWait {
+    checks_appear_within: Duration::from_millis(300),
+    pending_at_most: Duration::from_secs(1800),
 };
 
 pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";

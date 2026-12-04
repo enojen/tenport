@@ -5,6 +5,8 @@ use tenport_server::accounts::{Role, Token};
 use crate::runs::{get, project_of};
 use crate::server::TestServer;
 
+mod polling;
+
 const REPO: &str = "enojen/tenport";
 const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OLD_HEAD: &str = "9b0ab1fa0c3e5e0a3f1b5e2d7c4a8b6e1f0d2c3a";
@@ -91,14 +93,21 @@ async fn pr_opened_events(server: &TestServer) -> Vec<Value> {
         .collect()
 }
 
-fn pull_request_12(project: &str, draft: bool) -> Value {
+fn pull_request_12(project: &str, draft: bool, ci: Option<&str>) -> Value {
     json!({
         "project": project,
         "task": "TEN-301",
         "number": 12,
         "url": "https://github.com/enojen/tenport/pull/12",
         "draft": draft,
-        "state": "open"
+        "state": "open",
+        "head_sha": HEAD,
+        "ci": ci,
+        "merged": false,
+        "merge_commit_sha": null,
+        "head_in_base": null,
+        "mergeable": null,
+        "mergeable_state": null
     })
 }
 
@@ -113,7 +122,7 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        pull_request_12(&project, true)
+        pull_request_12(&project, true, Some("pending"))
     );
     assert_eq!(
         server.github.pull_writes(),
@@ -149,7 +158,7 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        pull_request_12(&project, true)
+        pull_request_12(&project, true, None)
     );
     let pull = server.github.pull(12);
     assert_eq!(pull["title"], "Open the PR from Tenport");
@@ -173,7 +182,7 @@ async fn ready_marks_an_open_draft_ready() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        pull_request_12(&project, false)
+        pull_request_12(&project, false, None)
     );
     assert_eq!(server.github.marked_ready(), vec!["PR_node_12".to_owned()]);
     let read = get(
@@ -319,7 +328,7 @@ async fn a_member_lists_the_pull_requests_of_a_task_and_reads_one() {
     assert_eq!(listed.status(), StatusCode::OK);
     assert_eq!(
         listed.json::<Value>().await.unwrap(),
-        json!([pull_request_12(&project, true)])
+        json!([pull_request_12(&project, true, Some("pending"))])
     );
     let one = get(
         &server,
@@ -330,7 +339,7 @@ async fn a_member_lists_the_pull_requests_of_a_task_and_reads_one() {
     assert_eq!(one.status(), StatusCode::OK);
     assert_eq!(
         one.json::<Value>().await.unwrap(),
-        pull_request_12(&project, true)
+        pull_request_12(&project, true, Some("pending"))
     );
     let missing = get(
         &server,

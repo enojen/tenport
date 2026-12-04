@@ -1,5 +1,7 @@
+mod ci;
 mod github_pulls;
 mod model;
+mod polling;
 mod store;
 
 #[cfg(test)]
@@ -12,6 +14,7 @@ use reqwest::{Client, StatusCode};
 use serde_json::Map;
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
+use tokio::sync::{Mutex, Notify};
 
 use crate::accounts::UserId;
 use crate::db::Db;
@@ -22,16 +25,21 @@ use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError};
 use crate::runs::Branch;
 use crate::tasks::{
-    self, LastChecks, PrOpened, PrReadyForReview, StartedTask, TaskId, TasksError, TasksEvent,
+    self, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged,
+    PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask, TaskId, TasksError,
+    TasksEvent,
 };
 use crate::tracker::Trackers;
 
 use github_pulls::{GithubPull, GithubPulls, NewPull};
 
+use polling::PollState;
+
 pub use model::{
-    OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
+    CiResult, OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
     pull_request_body,
 };
+pub use polling::CiWait;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -53,6 +61,19 @@ pub enum PullRequestsError {
     NotFound {
         project: ProjectId,
         number: PullRequestNumber,
+    },
+    #[error("the project {project} is gone")]
+    NoProject { project: ProjectId },
+    #[error("GitHub has no pull request {number}")]
+    NotOnGithub { number: PullRequestNumber },
+    #[error("GitHub gave no merge commit for the merged pull request {number}")]
+    NoMergeCommit { number: PullRequestNumber },
+    #[error("GitHub gave {sha}, which is not a commit sha")]
+    NotASha { sha: String },
+    #[error("GitHub answered {url} with JSON that Tenport cannot read: {source}")]
+    Unreadable {
+        url: String,
+        source: serde_json::Error,
     },
     #[error("GitHub did not answer {url}: {source}")]
     Request { url: String, source: reqwest::Error },
@@ -78,6 +99,9 @@ pub struct PullRequests {
     github: Arc<GithubApp>,
     trackers: Arc<Trackers>,
     client: Client,
+    ci_wait: CiWait,
+    poll_waiting: Notify,
+    poll_state: Mutex<PollState>,
 }
 
 struct TaskBranch {
@@ -87,11 +111,18 @@ struct TaskBranch {
 }
 
 impl PullRequests {
-    pub fn new(github: Arc<GithubApp>, trackers: Arc<Trackers>) -> Result<Self, PullRequestsError> {
+    pub fn new(
+        github: Arc<GithubApp>,
+        trackers: Arc<Trackers>,
+        ci_wait: CiWait,
+    ) -> Result<Self, PullRequestsError> {
         Ok(Self {
             github,
             trackers,
             client: https_client(REQUEST_TIMEOUT)?,
+            ci_wait,
+            poll_waiting: Notify::new(),
+            poll_state: Mutex::default(),
         })
     }
 
@@ -207,7 +238,49 @@ pub(crate) async fn apply_ready_for_review(
     conn: &mut SqliteConnection,
     ready: &PrReadyForReview,
 ) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_ready(conn, &ready.project, ready.number).await?)
+    Ok(store::update_pull_request_draft(conn, &ready.project, ready.number, false).await?)
+}
+
+pub(crate) async fn apply_ci_finished(
+    conn: &mut SqliteConnection,
+    finished: &PrCiFinished,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_ci(conn, finished).await?)
+}
+
+pub(crate) async fn apply_merged(
+    conn: &mut SqliteConnection,
+    merged: &PrMerged,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_merged(conn, merged).await?)
+}
+
+pub(crate) async fn apply_closed(
+    conn: &mut SqliteConnection,
+    closed: &PrClosed,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_closed(conn, closed).await?)
+}
+
+pub(crate) async fn apply_synchronized(
+    conn: &mut SqliteConnection,
+    synchronized: &PrSynchronized,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_head(conn, synchronized).await?)
+}
+
+pub(crate) async fn apply_converted_to_draft(
+    conn: &mut SqliteConnection,
+    converted: &PrConvertedToDraft,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_draft(conn, &converted.project, converted.number, true).await?)
+}
+
+pub(crate) async fn apply_mergeable_changed(
+    conn: &mut SqliteConnection,
+    changed: &PrMergeableChanged,
+) -> Result<(), ApplyError> {
+    Ok(store::update_pull_request_mergeable(conn, changed).await?)
 }
 
 fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
@@ -218,6 +291,12 @@ fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
         url: opened.url.clone()?,
         draft: opened.draft?,
         state: PullRequestState::Open,
+        head_sha: opened.sha.clone(),
+        ci: Some(CiResult::Pending),
+        merge_commit_sha: None,
+        head_in_base: None,
+        mergeable: None,
+        mergeable_state: None,
     })
 }
 
@@ -323,6 +402,12 @@ fn pull_request_of(wanted: &WantedPullRequest, pull: GithubPull) -> PullRequest 
         url: pull.html_url,
         draft: pull.draft,
         state: pull.state,
+        head_sha: CommitSha::parse(&pull.head.sha).ok(),
+        ci: None,
+        merge_commit_sha: None,
+        head_in_base: None,
+        mergeable: None,
+        mergeable_state: None,
     }
 }
 
@@ -346,5 +431,8 @@ async fn open(
     };
     let event = Event::Tasks(TasksEvent::PrOpened(opened));
     events::append(db, Actor::User(user.clone()), event).await?;
-    Ok(pull_request_of(wanted, created))
+    Ok(PullRequest {
+        ci: Some(CiResult::Pending),
+        ..pull_request_of(wanted, created)
+    })
 }
