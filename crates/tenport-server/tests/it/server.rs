@@ -13,10 +13,11 @@ use tenport_server::github_webhooks;
 use tenport_server::http::{AppState, Limiter, Limits, router};
 use tenport_server::name::Name;
 use tenport_server::pull_requests::PullRequests;
+use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
-use tenport_server::tracker::{StatusRetry, Trackers};
+use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
 
 use crate::bucket::FakeBucket;
@@ -118,6 +119,21 @@ impl TestServer {
             pull_requests,
             _dir: dir,
         }
+    }
+
+    pub fn new_pull_requests(&self) -> PullRequests {
+        let github_app =
+            Arc::new(GithubApp::new(GITHUB_APP_ID, GITHUB_APP_KEY, &self.github.url).unwrap());
+        let trackers = Arc::new(
+            Trackers::new(
+                self.cluster.clone(),
+                github_app.clone(),
+                &self.clickup.url,
+                TEST_STATUS_RETRY,
+            )
+            .unwrap(),
+        );
+        PullRequests::new(github_app, trackers, TEST_STATUS_RETRY).unwrap()
     }
 
     pub fn url(&self, path: &str) -> String {

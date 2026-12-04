@@ -95,6 +95,8 @@ pub enum TasksEvent {
     CardAnswered(CardAnswered),
     #[serde(rename = "task.tracker_status_changed")]
     TrackerStatusChanged(TrackerStatusChanged),
+    #[serde(rename = "task.commit_status_written")]
+    CommitStatusWritten(CommitStatusWritten),
 }
 
 impl TasksEvent {
@@ -125,6 +127,7 @@ impl TasksEvent {
             Self::CardOpened(_) => "card.opened",
             Self::CardAnswered(_) => "card.answered",
             Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
+            Self::CommitStatusWritten(_) => "task.commit_status_written",
         }
     }
 
@@ -159,6 +162,7 @@ impl TasksEvent {
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. }) => project,
             Self::TrackerStatusChanged(changed) => &changed.project,
+            Self::CommitStatusWritten(written) => &written.project,
         }
     }
 
@@ -189,6 +193,7 @@ impl TasksEvent {
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. }) => task,
             Self::TrackerStatusChanged(changed) => &changed.task,
+            Self::CommitStatusWritten(written) => &written.task,
         }
     }
 }
@@ -439,6 +444,24 @@ pub struct TrackerStatusChanged {
     pub event: EventId,
     pub status: TrackerTaskStatus,
     #[schema(example = "in progress")]
+    pub result: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CommitStatusWritten {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
+    pub event: EventId,
+    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub sha: CommitSha,
+    #[schema(example = "tenbox/fast")]
+    pub context: String,
+    #[schema(example = "success")]
+    pub state: String,
+    #[schema(example = "success")]
     pub result: String,
 }
 

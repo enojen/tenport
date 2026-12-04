@@ -35,6 +35,7 @@ struct Seen {
     check_runs: BTreeMap<String, Vec<Value>>,
     statuses: BTreeMap<String, Vec<Value>>,
     status_writes_rate_limited: usize,
+    status_writes_retry_after: u64,
     comparisons: BTreeMap<String, String>,
     workflows: BTreeMap<String, String>,
     branches_with_required_checks: BTreeSet<String>,
@@ -178,8 +179,14 @@ impl FakeGithub {
         seen.statuses.values().flatten().cloned().collect()
     }
 
-    pub fn rate_limit_status_writes(&self, times: usize) {
-        self.seen.lock().unwrap().status_writes_rate_limited = times;
+    pub fn rate_limit_status_writes(&self, times: usize, retry_after: u64) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.status_writes_rate_limited = times;
+        seen.status_writes_retry_after = retry_after;
+    }
+
+    pub fn rate_limited_status_writes_left(&self) -> usize {
+        self.seen.lock().unwrap().status_writes_rate_limited
     }
 
     pub fn set_comparison(&self, base: &str, head: &str, status: &str) {
@@ -523,7 +530,7 @@ async fn write_status(
     let mut seen = seen.lock().unwrap();
     if seen.status_writes_rate_limited > 0 {
         seen.status_writes_rate_limited -= 1;
-        return rate_limited(0);
+        return rate_limited(seen.status_writes_retry_after);
     }
     seen.statuses.entry(sha).or_default().push(body.clone());
     (StatusCode::CREATED, Json(body)).into_response()

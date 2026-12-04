@@ -65,16 +65,14 @@ async fn the_same_events_sent_again_are_skipped() {
         first,
         Recorded {
             stored: 2,
-            skipped: 0,
-            finished_checks: vec![]
+            skipped: 0
         }
     );
     assert_eq!(
         again,
         Recorded {
             stored: 0,
-            skipped: 2,
-            finished_checks: vec![]
+            skipped: 2
         }
     );
 }

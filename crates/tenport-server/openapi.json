@@ -260,6 +260,47 @@
         ],
         "type": "object"
       },
+      "CommitStatusWritten": {
+        "properties": {
+          "context": {
+            "example": "tenbox/fast",
+            "type": "string"
+          },
+          "event": {
+            "example": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "result": {
+            "example": "success",
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": "string"
+          },
+          "state": {
+            "example": "success",
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "event",
+          "sha",
+          "context",
+          "state",
+          "result"
+        ],
+        "type": "object"
+      },
       "CreatedTask": {
         "properties": {
           "id": {
@@ -2068,6 +2109,27 @@
                   "type": {
                     "enum": [
                       "task.tracker_status_changed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CommitStatusWritten"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "task.commit_status_written"
                     ],
                     "type": "string"
                   }

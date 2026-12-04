@@ -413,6 +413,26 @@ async fn a_commit_status_finishes_the_ci() {
 }
 
 #[tokio::test]
+async fn a_commit_status_of_tenbox_reads_no_ci() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    opened_pull_request(&server, &token).await;
+    server.github.set_statuses(
+        HEAD,
+        vec![json!({ "state": "success", "context": "ci/build" })],
+    );
+
+    post_webhook(
+        &server,
+        "status",
+        &json!({ "sha": HEAD, "state": "success", "context": "tenbox/fast", "repository": repository() }),
+    )
+    .await;
+
+    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+}
+
+#[tokio::test]
 async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_request_opens() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;

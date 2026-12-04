@@ -77,6 +77,8 @@ struct CheckHead {
 struct StatusChanged {
     sha: CommitSha,
     state: String,
+    #[serde(default)]
+    context: String,
     repository: Repository,
 }
 
@@ -196,7 +198,7 @@ async fn on_status(
     pull_requests: &PullRequests,
     changed: StatusChanged,
 ) -> Result<(), GithubWebhooksError> {
-    if changed.state == PENDING {
+    if changed.state == PENDING || pull_requests::is_tenbox_context(&changed.context) {
         return Ok(());
     }
     refresh_ci(

@@ -192,8 +192,8 @@ impl<'a> GithubPulls<'a> {
             status.sha.as_str()
         );
         let body = json!({
-            "state": status.state(),
-            "context": status.context(),
+            "state": status.state,
+            "context": status.context,
             "description": status.description,
         });
         let request = self.with_headers(self.client.post(&url)).json(&body);

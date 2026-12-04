@@ -1,8 +1,10 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::events::EventId;
 use crate::projects::ProjectId;
 use crate::tasks::{CheckFinished, CheckTier, CommitSha, LastChecks, TaskId};
 
@@ -126,9 +128,10 @@ const FAILURE: &str = "failure";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewCommitStatus {
     pub project: ProjectId,
+    pub task: TaskId,
     pub sha: CommitSha,
-    pub tier: CheckTier,
-    pub ok: bool,
+    pub context: String,
+    pub state: String,
     pub description: String,
 }
 
@@ -136,27 +139,31 @@ impl NewCommitStatus {
     pub fn of_check(check: &CheckFinished) -> Option<Self> {
         Some(Self {
             project: check.project.clone(),
+            task: check.task.clone(),
             sha: check.sha.clone()?,
-            tier: check.tier?,
-            ok: check.ok?,
+            context: context_of(check.tier?).to_owned(),
+            state: state_of(check.ok?).to_owned(),
             description: commit_status_description(tier_summary(check)),
         })
     }
+}
 
-    pub fn context(&self) -> &'static str {
-        match self.tier {
-            CheckTier::Fast => FAST_CONTEXT,
-            CheckTier::Full => FULL_CONTEXT,
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedCommitStatus {
+    pub status: NewCommitStatus,
+    pub event: EventId,
+    pub at: OffsetDateTime,
+}
 
-    pub fn state(&self) -> &'static str {
-        if self.ok { SUCCESS } else { FAILURE }
+fn context_of(tier: CheckTier) -> &'static str {
+    match tier {
+        CheckTier::Fast => FAST_CONTEXT,
+        CheckTier::Full => FULL_CONTEXT,
     }
+}
 
-    pub fn is_for_same_commit_and_tier(&self, other: &Self) -> bool {
-        self.project == other.project && self.sha == other.sha && self.tier == other.tier
-    }
+fn state_of(ok: bool) -> &'static str {
+    if ok { SUCCESS } else { FAILURE }
 }
 
 pub fn commit_status_description(summary: &str) -> String {

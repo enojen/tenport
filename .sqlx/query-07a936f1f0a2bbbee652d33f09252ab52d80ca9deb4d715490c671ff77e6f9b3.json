@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from commit_statuses where project_id = ? and sha = ? and context = ? and event_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "07a936f1f0a2bbbee652d33f09252ab52d80ca9deb4d715490c671ff77e6f9b3"
+}

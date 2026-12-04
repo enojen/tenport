@@ -26,17 +26,19 @@ use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
 use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError, Repo};
+use crate::retries::{Retries, StatusRetry};
 use crate::runs::Branch;
 use crate::tasks::{
-    self, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged,
-    PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask, TaskId, TasksError,
-    TasksEvent,
+    self, CheckFinished, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
+    PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
+    StartedTask, TaskId, TasksError, TasksEvent,
 };
-use crate::tracker::{StatusRetry, Trackers};
+use crate::tracker::Trackers;
 
-use commit_statuses::WaitingCommitStatus;
 use github_pulls::{GithubPull, GithubPulls, NewPull};
+use model::NewCommitStatus;
 
+pub use ci::is_tenbox_context;
 pub use model::{
     CiResult, OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
     pull_request_body,
@@ -121,9 +123,8 @@ pub struct PullRequests {
     trackers: Arc<Trackers>,
     client: Client,
     recording: Mutex<()>,
-    status_retry: StatusRetry,
     commit_statuses_waiting: Notify,
-    commit_statuses: std::sync::Mutex<Vec<WaitingCommitStatus>>,
+    commit_status_retries: Retries,
 }
 
 struct TaskBranch {
@@ -143,9 +144,8 @@ impl PullRequests {
             trackers,
             client: https_client(REQUEST_TIMEOUT)?,
             recording: Mutex::default(),
-            status_retry,
             commit_statuses_waiting: Notify::new(),
-            commit_statuses: std::sync::Mutex::default(),
+            commit_status_retries: Retries::new(status_retry),
         })
     }
 
@@ -355,6 +355,25 @@ pub(crate) async fn apply_opened(
     let pull_request = opened_pull_request(opened)
         .ok_or(ApplyError::Refused("pr.opened needs number, url and draft"))?;
     Ok(store::insert_pull_request(conn, &pull_request, stamp).await?)
+}
+
+pub(crate) async fn apply_check_finished(
+    conn: &mut SqliteConnection,
+    check: &CheckFinished,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    let Some(status) = NewCommitStatus::of_check(check) else {
+        tracing::debug!(task = %check.task, "no commit status: the check.finished has no sha, tier or ok");
+        return Ok(());
+    };
+    Ok(store::insert_commit_status(conn, &status, stamp).await?)
+}
+
+pub(crate) async fn apply_commit_status_written(
+    conn: &mut SqliteConnection,
+    written: &CommitStatusWritten,
+) -> Result<(), ApplyError> {
+    Ok(store::delete_commit_status(conn, written).await?)
 }
 
 pub(crate) async fn apply_ready_for_review(

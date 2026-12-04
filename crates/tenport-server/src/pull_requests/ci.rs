@@ -94,5 +94,9 @@ pub fn ci_of(outcomes: &[CheckOutcome]) -> CiResult {
 }
 
 fn is_outside_ci(status: &StatusContext) -> bool {
-    !status.context.starts_with(TENBOX_CONTEXT_PREFIX)
+    !is_tenbox_context(&status.context)
+}
+
+pub fn is_tenbox_context(context: &str) -> bool {
+    context.starts_with(TENBOX_CONTEXT_PREFIX)
 }
