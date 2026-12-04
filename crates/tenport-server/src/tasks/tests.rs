@@ -1,3 +1,4 @@
+use super::model::{CommitSha, CommitShaError, NoteAdded};
 use super::*;
 use crate::accounts::Role;
 use crate::db;
@@ -182,4 +183,35 @@ fn an_event_without_a_title_or_url_still_reads() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_commit_sha_is_full_lower_case_hex() {
+    let sha1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let sha256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
+    for good in [sha1, sha256] {
+        assert!(CommitSha::parse(good).is_ok(), "{good:?}");
+    }
+    let upper = sha1.to_uppercase();
+    for bad in ["", "4b825dc", upper.as_str(), &sha1.replace('b', "g")] {
+        assert_eq!(CommitSha::parse(bad), Err(CommitShaError), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_fields_of_a_task_event_hold_only_what_tenport_does_not_know() {
+    let body = serde_json::json!({
+        "type": "note.added",
+        "project": "k7f3qa",
+        "task": "TEN-1",
+        "sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "text": "a note",
+        "tags": ["a"]
+    });
+    let event: TasksEvent = serde_json::from_value(body).unwrap();
+    let TasksEvent::NoteAdded(NoteAdded { fields, .. }) = event else {
+        panic!("not a note.added: {event:?}");
+    };
+    let expected = serde_json::json!({ "text": "a note", "tags": ["a"] });
+    assert_eq!(serde_json::Value::Object(fields), expected);
 }

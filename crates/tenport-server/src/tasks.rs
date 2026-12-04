@@ -11,7 +11,9 @@ use time::OffsetDateTime;
 
 use crate::accounts::UserId;
 use crate::db::Db;
-use crate::events::{self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Stamp};
+use crate::events::{
+    self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
+};
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
@@ -89,6 +91,38 @@ pub async fn record_events(
     })
 }
 
+pub async fn list_events(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+    task: &TaskId,
+    after: Option<i64>,
+    limit: i64,
+) -> Result<Vec<Positioned<Reported>>, TasksError> {
+    projects::require_member(db, user, project).await?;
+    let subject = model::task_subject(project, task);
+    let entries = events::list_of_subject(db, &subject, after, limit).await?;
+    Ok(entries
+        .into_iter()
+        .filter_map(positioned_reported)
+        .collect())
+}
+
+fn positioned_reported(positioned: Positioned<Entry>) -> Option<Positioned<Reported>> {
+    let Positioned { position, value } = positioned;
+    match value.event {
+        Event::Tasks(event) => Some(Positioned {
+            position,
+            value: Reported {
+                id: value.id,
+                at: value.at,
+                event,
+            },
+        }),
+        _ => None,
+    }
+}
+
 pub(crate) async fn apply(
     conn: &mut SqliteConnection,
     event: &TasksEvent,
@@ -104,6 +138,20 @@ pub(crate) async fn apply(
             "the task is not open",
         ),
         TasksEvent::TaskDeleted(deleted) => Ok(store::delete_task(conn, deleted).await?),
+        TasksEvent::SessionStarted(_)
+        | TasksEvent::SessionStopped(_)
+        | TasksEvent::IntentWritten(_)
+        | TasksEvent::DecisionMade(_)
+        | TasksEvent::NoteAdded(_)
+        | TasksEvent::CheckFinished(_)
+        | TasksEvent::ProofRecorded(_)
+        | TasksEvent::ReviewFinished(_)
+        | TasksEvent::TryWritten(_)
+        | TasksEvent::GatePassed(_)
+        | TasksEvent::TryFinished(_)
+        | TasksEvent::PrOpened(_)
+        | TasksEvent::CardOpened(_)
+        | TasksEvent::CardAnswered(_) => Ok(()),
     }
 }
 

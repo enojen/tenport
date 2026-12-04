@@ -1,3 +1,4 @@
+use reqwest::header::LINK;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
@@ -172,4 +173,218 @@ async fn a_client_cannot_send_task_deleted_as_an_event() {
             .await
             .contains(&"task.deleted".to_owned())
     );
+}
+
+async fn list_task_events(server: &TestServer, token: &Token, task: &str, query: &str) -> Response {
+    reqwest::Client::new()
+        .get(server.url(&format!("/tasks/{task}/events?{query}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+}
+
+fn task_started_of(id: &str, project: &str, task: &str) -> Value {
+    json!({
+        "id": id,
+        "at": "2026-11-18T10:00:00Z",
+        "type": "task.started",
+        "project": project,
+        "task": task
+    })
+}
+
+fn listed(list: &Value) -> Vec<(i64, String, String)> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            let field = |name: &str| event[name].as_str().unwrap().to_owned();
+            (
+                event["position"].as_i64().unwrap(),
+                field("id"),
+                field("type"),
+            )
+        })
+        .collect()
+}
+
+fn item(position: i64, id: &str, kind: &str) -> (i64, String, String) {
+    (position, id.to_owned(), kind.to_owned())
+}
+
+fn next_page(response: &Response) -> Option<String> {
+    let link = response.headers().get(LINK)?.to_str().unwrap();
+    let start = link.find('<')? + 1;
+    let end = link.find('>')?;
+    Some(link[start..end].to_owned())
+}
+
+async fn three_events_of_ten_301(server: &TestServer, token: &Token, project: &str) {
+    let other_task = task_started_of("019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f39", project, "TEN-302");
+    let body = json!([
+        other_task,
+        task_event(FIRST_ID, "task.started", project),
+        task_event(SECOND_ID, "task.closed", project),
+        task_event(THIRD_ID, "task.started", project),
+    ]);
+    let response = post_events(server, token, body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn events_after(
+    server: &TestServer,
+    token: &Token,
+    task: &str,
+    project: &str,
+    after: &str,
+) -> Value {
+    let query = format!("project={project}&after={after}");
+    let response = list_task_events(server, token, task, &query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_events_of_a_task_come_by_position_and_only_of_that_task() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Member).await;
+    let admin = server.add_user("Wegobi", "veli", Role::Admin).await;
+    let project = project_of(&server, &admin).await;
+    three_events_of_ten_301(&server, &token, &project).await;
+
+    let response =
+        list_task_events(&server, &token, "TEN-301", &format!("project={project}")).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get(LINK).is_none());
+    let events: Value = response.json().await.unwrap();
+    assert_eq!(
+        listed(&events),
+        [
+            item(1, FIRST_ID, "task.started"),
+            item(2, SECOND_ID, "task.closed"),
+            item(3, THIRD_ID, "task.started"),
+        ]
+    );
+    assert_eq!(events[0]["project"], project.as_str());
+    assert_eq!(events[0]["task"], "TEN-301");
+    assert_eq!(events[0]["at"], "2026-11-18T10:00:00Z");
+}
+
+#[tokio::test]
+async fn each_task_numbers_its_own_events_from_one() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    three_events_of_ten_301(&server, &token, &project).await;
+
+    let other = events_after(&server, &token, "TEN-302", &project, "0").await;
+
+    assert_eq!(
+        listed(&other),
+        [item(
+            1,
+            "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f39",
+            "task.started"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_late_event_with_an_older_id_comes_after_the_last_position_seen() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let body = json!([
+        task_event(FIRST_ID, "task.started", &project),
+        task_event(THIRD_ID, "task.closed", &project),
+    ]);
+    post_events(&server, &token, body).await;
+    let seen = events_after(&server, &token, "TEN-301", &project, "0").await;
+    let last_seen = seen[1]["position"].as_i64().unwrap();
+
+    let late = json!([task_event(SECOND_ID, "task.started", &project)]);
+    post_events(&server, &token, late).await;
+    let newer = events_after(&server, &token, "TEN-301", &project, &last_seen.to_string()).await;
+
+    assert_eq!(listed(&newer), [item(3, SECOND_ID, "task.started")]);
+}
+
+#[tokio::test]
+async fn the_events_of_a_task_come_in_pages() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    three_events_of_ten_301(&server, &token, &project).await;
+
+    let first = list_task_events(
+        &server,
+        &token,
+        "TEN-301",
+        &format!("project={project}&limit=2"),
+    )
+    .await;
+    let next = next_page(&first).unwrap();
+    let first_events: Value = first.json().await.unwrap();
+    let second = reqwest::Client::new()
+        .get(server.url(&next))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap();
+
+    assert!(next.ends_with("after=2"), "{next}");
+    assert_eq!(
+        listed(&first_events),
+        [
+            item(1, FIRST_ID, "task.started"),
+            item(2, SECOND_ID, "task.closed")
+        ]
+    );
+    assert!(next_page(&second).is_none());
+    let second_events: Value = second.json().await.unwrap();
+    assert_eq!(listed(&second_events), [item(3, THIRD_ID, "task.started")]);
+}
+
+#[tokio::test]
+async fn after_a_position_gives_only_the_later_events() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    three_events_of_ten_301(&server, &token, &project).await;
+
+    let later = events_after(&server, &token, "TEN-301", &project, "1").await;
+    let none = events_after(&server, &token, "TEN-301", &project, "3").await;
+    let wrong = list_task_events(
+        &server,
+        &token,
+        "TEN-301",
+        &format!("project={project}&after={FIRST_ID}"),
+    )
+    .await;
+
+    assert_eq!(
+        listed(&later),
+        [
+            item(2, SECOND_ID, "task.closed"),
+            item(3, THIRD_ID, "task.started")
+        ]
+    );
+    assert_eq!(none, json!([]));
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_user_of_another_organization_cannot_read_the_events_of_a_task() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let stranger = server.add_user("Other", "ali", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    three_events_of_ten_301(&server, &token, &project).await;
+
+    let response =
+        list_task_events(&server, &stranger, "TEN-301", &format!("project={project}")).await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }

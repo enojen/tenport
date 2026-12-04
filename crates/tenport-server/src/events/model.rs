@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::accounts::{AccountsEvent, UserId};
 use crate::agents::AgentsEvent;
+use crate::id::IdError;
 use crate::projects::ProjectsEvent;
 use crate::runs::RunsEvent;
 use crate::tasks::TasksEvent;
@@ -20,6 +21,10 @@ impl EventId {
     pub fn now() -> Self {
         Self(Uuid::now_v7())
     }
+
+    pub fn parse(raw: &str) -> Result<Self, uuid::Error> {
+        Uuid::parse_str(raw).map(Self)
+    }
 }
 
 impl fmt::Display for EventId {
@@ -32,6 +37,15 @@ impl fmt::Display for EventId {
 pub enum Actor {
     Server,
     User(UserId),
+}
+
+impl Actor {
+    pub fn parse(raw: &str) -> Result<Self, IdError> {
+        if raw == SERVER_ACTOR {
+            return Ok(Self::Server);
+        }
+        UserId::parse(raw).map(Self::User)
+    }
 }
 
 impl fmt::Display for Actor {

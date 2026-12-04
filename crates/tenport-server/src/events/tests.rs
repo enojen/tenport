@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::*;
-use crate::accounts::{AccountsEvent, OrganizationAdded, OrganizationId};
+use crate::accounts::{AccountsEvent, OrganizationAdded, OrganizationId, Role};
 use crate::name::Name;
 use crate::{db, fixtures};
 
@@ -121,4 +121,51 @@ async fn a_batch_is_written_whole_or_not_at_all() {
     assert!(error.violates_unique("organizations.name"), "{error}");
     assert_eq!(events_in(&db).await, 0);
     assert!(!fixtures::organization_exists(&db, "Wegobi").await);
+}
+
+async fn positions_of(db: &Db, subject: &str) -> Vec<i64> {
+    store::list_positions_of_subject(db, subject).await.unwrap()
+}
+
+#[tokio::test]
+async fn each_subject_numbers_its_own_events_from_one() {
+    let (db, _dir) = db::temp().await;
+    let first = fixtures::add_user(&db, "Wegobi", "enojen", Role::Admin).await;
+    let second = fixtures::add_user(&db, "Wegobi", "veli", Role::Member).await;
+    let organization = format!("organization:{}", first.organization);
+    assert_eq!(positions_of(&db, &organization).await, [1]);
+    assert_eq!(
+        positions_of(&db, &format!("user:{}", first.user)).await,
+        [1, 2, 3]
+    );
+    assert_eq!(
+        positions_of(&db, &format!("user:{}", second.user)).await,
+        [1, 2, 3]
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_takes_no_position() {
+    let (db, _dir) = db::temp().await;
+    let first = entry(organization_added("Wegobi"));
+    append_entries(&db, slice::from_ref(&first)).await.unwrap();
+    append_entries(&db, slice::from_ref(&first)).await.unwrap();
+    let subject = first.event.subject();
+    assert_eq!(positions_of(&db, &subject).await, [1]);
+}
+
+#[tokio::test]
+async fn a_position_taken_twice_is_told_apart_from_other_unique_errors() {
+    let (db, _dir) = db::temp().await;
+    let insert = "insert into events (id, type, subject, actor, at, body, position)
+                  values (?, 'x', 'task:p/TEN-1', 'server', '', '{}', 1)";
+    sqlx::query(insert).bind("a").execute(&db).await.unwrap();
+    let error = sqlx::query(insert)
+        .bind("b")
+        .execute(&db)
+        .await
+        .unwrap_err();
+    let error = EventsError::Database(error);
+    assert!(error.takes_a_taken_position(), "{error}");
+    assert!(!error.violates_unique("organizations.name"), "{error}");
 }

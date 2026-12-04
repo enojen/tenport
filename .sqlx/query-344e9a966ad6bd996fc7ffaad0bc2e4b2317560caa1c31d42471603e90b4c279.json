@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select position from events where subject = ? order by rowid",
+  "describe": {
+    "columns": [
+      {
+        "name": "position",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "position"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "344e9a966ad6bd996fc7ffaad0bc2e4b2317560caa1c31d42471603e90b4c279"
+}
