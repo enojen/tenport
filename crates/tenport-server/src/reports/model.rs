@@ -109,7 +109,6 @@ pub struct ReportFiled {
     pub repository: ReportRepository,
     pub project: Option<ProjectId>,
     pub task: Option<TaskId>,
-    #[serde(alias = "tenbox_commit")]
     pub tenbox_sha: Option<CommitSha>,
     pub from_agent: bool,
 }
