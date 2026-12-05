@@ -1,6 +1,8 @@
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::runs::{get, project_of};
 use crate::server::TestServer;
@@ -43,7 +45,7 @@ pub async fn post_pull_request(server: &TestServer, token: &Token, body: Value) 
 fn event(id: &str, kind: &str, project: &str) -> Value {
     json!({
         "id": id,
-        "at": "2026-12-04T10:00:00Z",
+        "at": OffsetDateTime::now_utc().format(&Rfc3339).unwrap(),
         "type": kind,
         "project": project,
         "task": "TEN-301"
