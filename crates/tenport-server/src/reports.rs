@@ -52,7 +52,7 @@ pub struct NewReport {
     pub repository: ReportRepository,
     pub project: Option<ProjectId>,
     pub task: Option<TaskId>,
-    pub tenbox_commit: Option<CommitSha>,
+    pub tenbox_sha: Option<CommitSha>,
     pub from_agent: bool,
 }
 
@@ -155,7 +155,7 @@ fn filed_report(new: NewReport) -> ReportFiled {
         repository: new.repository,
         project: new.project,
         task: new.task,
-        tenbox_commit: new.tenbox_commit,
+        tenbox_sha: new.tenbox_sha,
         from_agent: new.from_agent,
     }
 }

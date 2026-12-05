@@ -610,7 +610,7 @@
               "null"
             ]
           },
-          "tenbox_commit": {
+          "tenbox_sha": {
             "type": [
               "string",
               "null"
@@ -1346,7 +1346,7 @@
               "null"
             ]
           },
-          "tenbox_commit": {
+          "tenbox_sha": {
             "type": [
               "string",
               "null"

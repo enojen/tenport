@@ -109,7 +109,7 @@ pub struct ReportFiled {
     pub repository: ReportRepository,
     pub project: Option<ProjectId>,
     pub task: Option<TaskId>,
-    pub tenbox_commit: Option<CommitSha>,
+    pub tenbox_sha: Option<CommitSha>,
     pub from_agent: bool,
 }
 
@@ -157,7 +157,7 @@ impl ReportFiled {
     }
 
     fn found_line(&self) -> Option<String> {
-        match (&self.task, &self.tenbox_commit) {
+        match (&self.task, &self.tenbox_sha) {
             (Some(task), Some(commit)) => Some(format!("Found by task {task} on tenbox {commit}.")),
             (Some(task), None) => Some(format!("Found by task {task}.")),
             (None, Some(commit)) => Some(format!("Found on tenbox {commit}.")),
