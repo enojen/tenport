@@ -8,6 +8,7 @@ use crate::accounts::{AccountsEvent, UserId};
 use crate::agents::AgentsEvent;
 use crate::id::IdError;
 use crate::projects::ProjectsEvent;
+use crate::reports::ReportsEvent;
 use crate::runs::RunsEvent;
 use crate::tasks::TasksEvent;
 
@@ -65,6 +66,7 @@ pub enum Event {
     Projects(ProjectsEvent),
     Tasks(TasksEvent),
     Runs(RunsEvent),
+    Reports(ReportsEvent),
 }
 
 impl Event {
@@ -75,6 +77,7 @@ impl Event {
             Self::Projects(event) => event.kind(),
             Self::Tasks(event) => event.kind(),
             Self::Runs(event) => event.kind(),
+            Self::Reports(event) => event.kind(),
         }
     }
 
@@ -85,6 +88,7 @@ impl Event {
             Self::Projects(event) => event.subject(),
             Self::Tasks(event) => event.subject(),
             Self::Runs(event) => event.subject(),
+            Self::Reports(event) => event.subject(),
         }
     }
 }

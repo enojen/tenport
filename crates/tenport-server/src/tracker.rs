@@ -19,7 +19,9 @@ use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
 use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
-use crate::projects::{self, Project, ProjectId, ProjectSecret, ProjectsError, project_secret};
+use crate::projects::{
+    self, Project, ProjectId, ProjectSecret, ProjectsError, Repo, project_secret,
+};
 use crate::retries::{Retries, StatusRetry};
 use crate::tasks::{TaskId, TasksError, TrackerTaskStatus};
 
@@ -136,7 +138,12 @@ impl Trackers {
             })?;
         let found = match settings.kind {
             TrackerKind::ClickUp => self.clickup(&project).await?.read_task(task).await?,
-            TrackerKind::Github => self.github_issues(&project).await?.read_task(task).await?,
+            TrackerKind::Github => {
+                self.github_issues(&project.repo)
+                    .await?
+                    .read_task(task)
+                    .await?
+            }
         };
         found.ok_or_else(|| TrackerError::NoTask { task: task.clone() })
     }
@@ -159,8 +166,16 @@ impl Trackers {
                 let place = clickup_place(&project, &settings)?;
                 self.clickup(&project).await?.create_task(place, task).await
             }
-            TrackerKind::Github => self.github_issues(&project).await?.create_task(task).await,
+            TrackerKind::Github => self.create_issue(&project.repo, task).await,
         }
+    }
+
+    pub async fn create_issue(
+        &self,
+        repo: &Repo,
+        task: &NewTrackerTask,
+    ) -> Result<CreatedTrackerTask, TrackerError> {
+        self.github_issues(repo).await?.create_task(task).await
     }
 
     async fn clickup(&self, project: &Project) -> Result<ClickUp<'_>, TrackerError> {
@@ -177,15 +192,15 @@ impl Trackers {
         Ok(ClickUp::new(&self.client, &self.clickup_api, key))
     }
 
-    async fn github_issues(&self, project: &Project) -> Result<GithubIssues<'_>, TrackerError> {
+    async fn github_issues(&self, repo: &Repo) -> Result<GithubIssues<'_>, TrackerError> {
         let token = self
             .github
-            .repo_token(&project.repo, OffsetDateTime::now_utc())
+            .repo_token(repo, OffsetDateTime::now_utc())
             .await?;
         Ok(GithubIssues::new(
             &self.client,
             self.github.api(),
-            project.repo.clone(),
+            repo.clone(),
             token.token,
         ))
     }

@@ -9,6 +9,7 @@ const URL_SCHEMES: [&str; 2] = ["https://", "http://"];
 const MAX_LIST_ID_LENGTH: usize = 64;
 const MAX_LABEL_LENGTH: usize = 50;
 const AGENT_LABEL: &str = "agent";
+const BUG_LABEL: &str = "bug";
 const ISSUE_STATES: [&str; 2] = ["open", "closed"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
@@ -211,6 +212,10 @@ impl Label {
 
     pub fn agent() -> Self {
         Self(AGENT_LABEL.to_owned())
+    }
+
+    pub fn bug() -> Self {
+        Self(BUG_LABEL.to_owned())
     }
 
     pub fn as_str(&self) -> &str {

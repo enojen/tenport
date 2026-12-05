@@ -11,6 +11,7 @@ mod openapi;
 mod page;
 mod projects;
 mod pull_requests;
+mod reports;
 mod router;
 mod run_credentials;
 mod runs;

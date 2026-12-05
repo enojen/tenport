@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::db::Db;
-use crate::{accounts, agents, projects, runs, tasks};
+use crate::{accounts, agents, projects, reports, runs, tasks};
 
 pub use model::{Actor, Entry, Event, EventId};
 
@@ -207,6 +207,7 @@ async fn apply(
         Event::Projects(event) => projects::apply(conn, event, &stamp).await?,
         Event::Tasks(event) => tasks::apply(conn, event, &stamp).await?,
         Event::Runs(event) => runs::apply(conn, event, &stamp).await?,
+        Event::Reports(event) => reports::apply(conn, event, &stamp).await?,
     }
     Ok(())
 }
