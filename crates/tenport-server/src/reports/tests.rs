@@ -25,7 +25,7 @@ fn filed(task: Option<&str>, commit: Option<&str>, given: &[&str]) -> ReportFile
         repository: ReportRepository::Tenbox,
         project: Some(ProjectId::parse("k3x9qa").unwrap()),
         task: task.map(|task| TaskId::parse(task).unwrap()),
-        tenbox_commit: commit.map(|commit| CommitSha::parse(commit).unwrap()),
+        tenbox_sha: commit.map(|commit| CommitSha::parse(commit).unwrap()),
         from_agent: true,
     }
 }
@@ -82,4 +82,27 @@ fn report_text_cannot_be_empty() {
 fn a_repository_names_its_github_repository() {
     assert_eq!(ReportRepository::Tenbox.repo().as_str(), "enojen/tenbox");
     assert_eq!(ReportRepository::Tenyard.repo().as_str(), "enojen/tenyard");
+}
+
+#[test]
+fn a_stored_report_filed_with_tenbox_commit_still_reads() {
+    let stored = serde_json::json!({
+        "type": "report.filed",
+        "id": ReportId::random(),
+        "title": "tenbox check loses the output",
+        "why": "The agent cannot see why a check failed.",
+        "what": "Keep the output of a failed check.",
+        "done": "tenbox check shows the output.",
+        "evidence": "$ tenbox check\nfailed",
+        "labels": [],
+        "repository": "tenbox",
+        "project": null,
+        "task": null,
+        "tenbox_commit": COMMIT,
+        "from_agent": true,
+    });
+    let ReportsEvent::ReportFiled(filed) = serde_json::from_value(stored).unwrap() else {
+        panic!("not a report.filed");
+    };
+    assert_eq!(filed.tenbox_sha, Some(CommitSha::parse(COMMIT).unwrap()));
 }

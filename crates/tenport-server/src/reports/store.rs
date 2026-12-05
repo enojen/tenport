@@ -24,7 +24,7 @@ struct ReportRow {
     repository: ReportRepository,
     project: Option<ProjectId>,
     task: Option<TaskId>,
-    tenbox_commit: Option<CommitSha>,
+    tenbox_sha: Option<CommitSha>,
     from_agent: bool,
     issue_number: Option<i64>,
     issue_url: Option<String>,
@@ -46,7 +46,7 @@ impl ReportRow {
                 repository: self.repository,
                 project: self.project,
                 task: self.task,
-                tenbox_commit: self.tenbox_commit,
+                tenbox_sha: self.tenbox_sha,
                 from_agent: self.from_agent,
             },
             state: self.state,
@@ -75,7 +75,7 @@ pub async fn insert_report(
     let state = ReportState::New;
     sqlx::query!(
         "insert into reports (id, state, title, why, what, done, evidence, labels, repository,
-                              project_id, task_id, tenbox_commit, from_agent, filed_at, filed_by)
+                              project_id, task_id, tenbox_sha, from_agent, filed_at, filed_by)
          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         filed.id,
         state,
@@ -88,7 +88,7 @@ pub async fn insert_report(
         filed.repository,
         filed.project,
         filed.task,
-        filed.tenbox_commit,
+        filed.tenbox_sha,
         filed.from_agent,
         stamp.at,
         stamp.actor,
@@ -153,7 +153,7 @@ pub async fn find_report_of_user(
         r#"select id as "id: _", state as "state: _", title as "title: _", why as "why: _",
                   what as "what: _", done as "done: _", evidence as "evidence: _", labels,
                   repository as "repository: _", project_id as "project: _", task_id as "task: _",
-                  tenbox_commit as "tenbox_commit: _", from_agent as "from_agent: bool",
+                  tenbox_sha as "tenbox_sha: _", from_agent as "from_agent: bool",
                   issue_number, issue_url, reason as "reason: _",
                   filed_at as "filed_at: OffsetDateTime"
            from reports
@@ -182,7 +182,7 @@ pub async fn list_reports_of_user(
         r#"select id as "id: _", state as "state: _", title as "title: _", why as "why: _",
                   what as "what: _", done as "done: _", evidence as "evidence: _", labels,
                   repository as "repository: _", project_id as "project: _", task_id as "task: _",
-                  tenbox_commit as "tenbox_commit: _", from_agent as "from_agent: bool",
+                  tenbox_sha as "tenbox_sha: _", from_agent as "from_agent: bool",
                   issue_number, issue_url, reason as "reason: _",
                   filed_at as "filed_at: OffsetDateTime"
            from reports

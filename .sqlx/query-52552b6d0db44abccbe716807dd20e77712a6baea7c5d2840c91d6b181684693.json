@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select id as \"id: _\", state as \"state: _\", title as \"title: _\", why as \"why: _\",\n                  what as \"what: _\", done as \"done: _\", evidence as \"evidence: _\", labels,\n                  repository as \"repository: _\", project_id as \"project: _\", task_id as \"task: _\",\n                  tenbox_commit as \"tenbox_commit: _\", from_agent as \"from_agent: bool\",\n                  issue_number, issue_url, reason as \"reason: _\",\n                  filed_at as \"filed_at: OffsetDateTime\"\n           from reports\n           where (? is null or state = ?)\n             and (project_id is null\n                  or exists (select 1 from projects\n                             join memberships on memberships.organization_id = projects.organization_id\n                             where projects.id = reports.project_id and memberships.user_id = ?))\n             and (? is null\n                  or (filed_at, id) > (select filed_at, id from reports where id = ?))\n           order by filed_at, id\n           limit ?",
+  "query": "select id as \"id: _\", state as \"state: _\", title as \"title: _\", why as \"why: _\",\n                  what as \"what: _\", done as \"done: _\", evidence as \"evidence: _\", labels,\n                  repository as \"repository: _\", project_id as \"project: _\", task_id as \"task: _\",\n                  tenbox_sha as \"tenbox_sha: _\", from_agent as \"from_agent: bool\",\n                  issue_number, issue_url, reason as \"reason: _\",\n                  filed_at as \"filed_at: OffsetDateTime\"\n           from reports\n           where (? is null or state = ?)\n             and (project_id is null\n                  or exists (select 1 from projects\n                             join memberships on memberships.organization_id = projects.organization_id\n                             where projects.id = reports.project_id and memberships.user_id = ?))\n             and (? is null\n                  or (filed_at, id) > (select filed_at, id from reports where id = ?))\n           order by filed_at, id\n           limit ?",
   "describe": {
     "columns": [
       {
@@ -125,13 +125,13 @@
         }
       },
       {
-        "name": "tenbox_commit: _",
+        "name": "tenbox_sha: _",
         "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "reports",
-            "name": "tenbox_commit"
+            "name": "tenbox_sha"
           }
         }
       },
@@ -214,5 +214,5 @@
       false
     ]
   },
-  "hash": "f96c6062588e7b092f2d2e8e3bdea610558c6b1f238283be26443d19ba76df89"
+  "hash": "52552b6d0db44abccbe716807dd20e77712a6baea7c5d2840c91d6b181684693"
 }
