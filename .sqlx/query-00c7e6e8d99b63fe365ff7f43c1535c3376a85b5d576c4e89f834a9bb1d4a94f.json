@@ -1,0 +1,218 @@
+{
+  "db_name": "SQLite",
+  "query": "select id as \"id: _\", state as \"state: _\", title as \"title: _\", why as \"why: _\",\n                  what as \"what: _\", done as \"done: _\", evidence as \"evidence: _\", labels,\n                  repository as \"repository: _\", project_id as \"project: _\", task_id as \"task: _\",\n                  tenbox_commit as \"tenbox_commit: _\", from_agent as \"from_agent: bool\",\n                  issue_number, issue_url, reason as \"reason: _\",\n                  filed_at as \"filed_at: OffsetDateTime\"\n           from reports\n           where id = ?\n             and (project_id is null\n                  or exists (select 1 from projects\n                             join memberships on memberships.organization_id = projects.organization_id\n                             where projects.id = reports.project_id and memberships.user_id = ?))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "state: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "title: _",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "why: _",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "why"
+          }
+        }
+      },
+      {
+        "name": "what: _",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "what"
+          }
+        }
+      },
+      {
+        "name": "done: _",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "done"
+          }
+        }
+      },
+      {
+        "name": "evidence: _",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "evidence"
+          }
+        }
+      },
+      {
+        "name": "labels",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "name": "repository: _",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "repository"
+          }
+        }
+      },
+      {
+        "name": "project: _",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: _",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "tenbox_commit: _",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "tenbox_commit"
+          }
+        }
+      },
+      {
+        "name": "from_agent: bool",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "from_agent"
+          }
+        }
+      },
+      {
+        "name": "issue_number",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "issue_number"
+          }
+        }
+      },
+      {
+        "name": "issue_url",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "issue_url"
+          }
+        }
+      },
+      {
+        "name": "reason: _",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "name": "filed_at: OffsetDateTime",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reports",
+            "name": "filed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "00c7e6e8d99b63fe365ff7f43c1535c3376a85b5d576c4e89f834a9bb1d4a94f"
+}

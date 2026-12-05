@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update reports set state = ?, reason = ?, closed_at = ?, closed_by = ?\n         where id = ? and state = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "2e9dd57987a89c208906173d09e3e3ed0c3f632fd188a9326e330401375d8241"
+}

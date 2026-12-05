@@ -127,7 +127,7 @@ impl Trackers {
                     .await?
             }
             TrackerKind::Github => {
-                self.github_issues(&project)
+                self.github_issues(&project.repo)
                     .await?
                     .change_status(&change.task, name)
                     .await?

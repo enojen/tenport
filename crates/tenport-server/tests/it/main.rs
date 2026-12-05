@@ -11,6 +11,7 @@ mod http;
 mod openapi;
 mod projects;
 mod pull_requests;
+mod reports;
 mod run_credentials;
 mod runs;
 mod secrets;

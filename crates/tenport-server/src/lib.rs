@@ -17,6 +17,7 @@ pub mod logs;
 pub mod name;
 pub mod projects;
 pub mod pull_requests;
+pub mod reports;
 pub mod retries;
 pub mod run_credentials;
 pub mod runs;

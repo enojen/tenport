@@ -361,6 +361,18 @@
         ],
         "type": "object"
       },
+      "Dismissal": {
+        "properties": {
+          "reason": {
+            "example": "The evidence shows a network error, not a bug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "GatePassed": {
         "additionalProperties": {},
         "properties": {
@@ -554,6 +566,74 @@
           "project",
           "task",
           "description"
+        ],
+        "type": "object"
+      },
+      "NewReport": {
+        "properties": {
+          "done": {
+            "type": "string"
+          },
+          "evidence": {
+            "example": "$ tenbox check\nfailed: exit 1, no output",
+            "type": "string"
+          },
+          "from_agent": {
+            "type": "boolean"
+          },
+          "labels": {
+            "example": [
+              "cli"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "enum": [
+              "tenbox",
+              "tenyard"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenbox_commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "example": "tenbox check loses the output of a failed check",
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "why",
+          "what",
+          "done",
+          "evidence",
+          "repository"
         ],
         "type": "object"
       },
@@ -1192,6 +1272,108 @@
         "required": [
           "stored",
           "skipped"
+        ],
+        "type": "object"
+      },
+      "Report": {
+        "properties": {
+          "done": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "filed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "from_agent": {
+            "type": "boolean"
+          },
+          "id": {
+            "example": "r-k3x9qa",
+            "type": "string"
+          },
+          "issue_number": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "enum": [
+              "tenbox",
+              "tenyard"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "new",
+              "issue_opened",
+              "dismissed"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenbox_commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "title",
+          "why",
+          "what",
+          "done",
+          "evidence",
+          "labels",
+          "repository",
+          "from_agent",
+          "filed_at"
         ],
         "type": "object"
       },
@@ -3479,6 +3661,410 @@
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/reports": {
+      "get": {
+        "operationId": "list_reports",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "new",
+                "issue_opened",
+                "dismissed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Report"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The reports the user may see, oldest first: a report without a project, or of a project of the user's organizations. `state` gives only the reports in that state. A Link header with rel=\"next\" gives the next page",
+            "headers": {
+              "Link": {
+                "description": "The next page, when there is one",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A state other than new, issue_opened or dismissed, a limit out of 1 to 100, or an after that is not a report id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "file_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReport"
+              }
+            }
+          },
+          "description": "A bug or a missing piece of Tenbox or Tenyard, with the evidence that shows it. `title`, `why`, `what`, `done` and `evidence` cannot be empty. `project` is the project it was seen in: Tenport keeps it and never puts it in the issue. `from_agent` is true when an agent session files it: the issue then has the label `agent` too",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "The report waits, in state `new`, for a person to open it as an issue or dismiss it. Nothing is sent to GitHub"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An empty title, why, what, done, evidence or label, a repository other than tenbox or tenyard, or a project id, task id or commit sha that is not valid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/NotMember"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/reports/{report}": {
+      "get": {
+        "operationId": "read_report",
+        "parameters": [
+          {
+            "description": "The report id, such as r-k3x9qa",
+            "in": "path",
+            "name": "report",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "The report"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a report id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is no such report that the user may see"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/reports/{report}/dismiss": {
+      "post": {
+        "operationId": "dismiss_report",
+        "parameters": [
+          {
+            "description": "The report id, such as r-k3x9qa",
+            "in": "path",
+            "name": "report",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Dismissal"
+              }
+            }
+          },
+          "description": "Why the report does not become an issue, for example because the evidence does not prove it. `reason` cannot be empty",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "A person dismissed the report: it is in state `dismissed`, with the reason"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a report id, or an empty reason"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not an admin of an organization: only a person dismisses a report"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is no such report that the user may see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The report is not new: it has an issue or is dismissed already"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/reports/{report}/issue": {
+      "post": {
+        "operationId": "open_issue",
+        "parameters": [
+          {
+            "description": "The report id, such as r-k3x9qa",
+            "in": "path",
+            "name": "report",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "A person opened the report as an issue in enojen/tenbox or enojen/tenyard: the sections Why, What, Done when and Evidence, then the task and the tenbox commit it was found on. Nothing of the project goes into the issue. The labels are the report's, with `bug` first when none of them is bug, feature, enhancement, docs or chore, and `agent` when an agent filed it; a label the repository lacks is made first. The report is in state `issue_opened`, with `issue_number` and `issue_url`"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a report id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not an admin of an organization: only a person opens a report as an issue"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is no such report that the user may see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The report is not new: it has an issue or is dismissed already. Or the GitHub App is not installed on the repository"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "GitHub did not answer, or answered with an error, also when the GitHub App may not make a missing label"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)",
+            "headers": {
+              "Retry-After": {
+                "description": "With code github-rate-limited: seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
