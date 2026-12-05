@@ -6,8 +6,7 @@ mod status_changes;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -18,15 +17,14 @@ use tokio::sync::Notify;
 use crate::accounts::UserId;
 use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
-use crate::events::EventId;
-use crate::github::{GithubApp, GithubError};
+use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
 use crate::projects::{self, Project, ProjectId, ProjectSecret, ProjectsError, project_secret};
+use crate::retries::{Retries, StatusRetry};
 use crate::tasks::{TaskId, TasksError, TrackerTaskStatus};
 
 use clickup::{ClickUp, ClickUpPlace};
 use github_issues::GithubIssues;
-use status_changes::Retry;
 
 pub use clickup::CLICKUP_API;
 pub use model::{
@@ -34,7 +32,6 @@ pub use model::{
     TrackerKind, TrackerSettings, TrackerSettingsError, TrackerStatuses, TrackerTask, TrackerUrl,
     TrackerUrlError,
 };
-pub use status_changes::StatusRetry;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -92,22 +89,10 @@ impl TrackerError {
         match self {
             Self::Request { .. } | Self::Cluster(_) | Self::Projects(_) | Self::Database(_) => true,
             Self::Answer { status, .. } => is_temporary_status(*status),
-            Self::Github(error) => is_temporary_github_error(error),
+            Self::Github(error) => error.is_temporary(),
             _ => false,
         }
     }
-}
-
-fn is_temporary_github_error(error: &GithubError) -> bool {
-    match error {
-        GithubError::Request { .. } | GithubError::RateLimited { .. } => true,
-        GithubError::Answer { status, .. } => is_temporary_status(*status),
-        _ => false,
-    }
-}
-
-fn is_temporary_status(status: StatusCode) -> bool {
-    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 pub struct Trackers {
@@ -115,9 +100,8 @@ pub struct Trackers {
     github: Arc<GithubApp>,
     clickup_api: String,
     client: Client,
-    status_retry: StatusRetry,
     status_changes_waiting: Notify,
-    status_retries: Mutex<HashMap<EventId, Retry>>,
+    status_retries: Retries,
 }
 
 impl Trackers {
@@ -132,9 +116,8 @@ impl Trackers {
             github,
             clickup_api: clickup_api.trim_end_matches('/').to_owned(),
             client: https_client(REQUEST_TIMEOUT)?,
-            status_retry,
             status_changes_waiting: Notify::new(),
-            status_retries: Mutex::default(),
+            status_retries: Retries::new(status_retry),
         })
     }
 

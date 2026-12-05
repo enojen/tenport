@@ -1,11 +1,16 @@
 use sqlx::{SqliteConnection, SqliteExecutor};
 
-use super::model::{CiResult, PullRequest, PullRequestNumber, PullRequestState};
-use crate::events::Stamp;
+use time::OffsetDateTime;
+
+use super::model::{
+    CiResult, NewCommitStatus, PullRequest, PullRequestNumber, PullRequestState, QueuedCommitStatus,
+};
+use crate::events::{EventId, Stamp};
 use crate::projects::{ProjectId, Repo};
 use crate::runs::Branch;
 use crate::tasks::{
-    CommitSha, PrCiFinished, PrClosed, PrMergeableChanged, PrMerged, PrSynchronized, TaskId,
+    CommitSha, CommitStatusWritten, PrCiFinished, PrClosed, PrMergeableChanged, PrMerged,
+    PrSynchronized, TaskId,
 };
 
 pub async fn insert_pull_request(
@@ -270,4 +275,89 @@ pub async fn list_open_pull_requests_of_repo_and_base(
     )
     .fetch_all(executor)
     .await
+}
+
+pub async fn insert_commit_status(
+    conn: &mut SqliteConnection,
+    status: &NewCommitStatus,
+    stamp: &Stamp<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "insert into commit_statuses
+             (project_id, task_id, sha, context, state, description, event_id)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict (project_id, sha, context)
+         do update set task_id = excluded.task_id, state = excluded.state,
+                       description = excluded.description, event_id = excluded.event_id",
+        status.project,
+        status.task,
+        status.sha,
+        status.context,
+        status.state,
+        status.description,
+        stamp.id,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_commit_status(
+    conn: &mut SqliteConnection,
+    written: &CommitStatusWritten,
+) -> Result<(), sqlx::Error> {
+    let event = written.event.to_string();
+    sqlx::query!(
+        "delete from commit_statuses where project_id = ? and sha = ? and context = ? and event_id = ?",
+        written.project,
+        written.sha,
+        written.context,
+        event,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+struct CommitStatusRow {
+    project: ProjectId,
+    task: TaskId,
+    sha: CommitSha,
+    context: String,
+    state: String,
+    description: String,
+    event: String,
+    at: OffsetDateTime,
+}
+
+pub async fn list_commit_statuses(
+    executor: impl SqliteExecutor<'_>,
+) -> Result<Vec<QueuedCommitStatus>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        CommitStatusRow,
+        r#"select statuses.project_id as "project: _", statuses.task_id as "task: _",
+                  statuses.sha as "sha: _", statuses.context, statuses.state,
+                  statuses.description, statuses.event_id as "event!", events.at as "at: _"
+           from commit_statuses as statuses join events on events.id = statuses.event_id
+           order by events.at"#,
+    )
+    .fetch_all(executor)
+    .await?;
+    rows.into_iter().map(queued_commit_status).collect()
+}
+
+fn queued_commit_status(row: CommitStatusRow) -> Result<QueuedCommitStatus, sqlx::Error> {
+    let event = EventId::parse(&row.event).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    Ok(QueuedCommitStatus {
+        status: NewCommitStatus {
+            project: row.project,
+            task: row.task,
+            sha: row.sha,
+            context: row.context,
+            state: row.state,
+            description: row.description,
+        },
+        event,
+        at: row.at,
+    })
 }

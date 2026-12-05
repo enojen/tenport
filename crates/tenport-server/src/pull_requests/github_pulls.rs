@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::PullRequestsError;
 use super::ci::{CheckRuns, CommitStatus};
 use super::expected_ci::{BranchRule, FileContent, FileEntry};
-use super::model::{PullRequestNumber, PullRequestState};
+use super::model::{NewCommitStatus, PullRequestNumber, PullRequestState};
 use crate::github::{API_ACCEPT, CLIENT_NAME, require_no_rate_limit};
 use crate::projects::Repo;
 use crate::runs::Branch;
@@ -179,6 +179,26 @@ impl<'a> GithubPulls<'a> {
     pub async fn read_commit_status(&self, sha: &str) -> Result<CommitStatus, PullRequestsError> {
         let url = format!("{}/status", self.commit_url(sha));
         Ok(self.get(&url).await?.unwrap_or_default())
+    }
+
+    pub async fn write_commit_status(
+        &self,
+        status: &NewCommitStatus,
+    ) -> Result<(), PullRequestsError> {
+        let url = format!(
+            "{}/repos/{}/statuses/{}",
+            self.api,
+            self.repo.as_str(),
+            status.sha.as_str()
+        );
+        let body = json!({
+            "state": status.state,
+            "context": status.context,
+            "description": status.description,
+        });
+        let request = self.with_headers(self.client.post(&url)).json(&body);
+        let _: Value = require_found(read_json(request, &url).await?, url)?;
+        Ok(())
     }
 
     pub async fn is_in_base(&self, base: &str, sha: &str) -> Result<bool, PullRequestsError> {

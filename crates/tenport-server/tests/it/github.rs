@@ -34,6 +34,8 @@ struct Seen {
     marked_ready: Vec<String>,
     check_runs: BTreeMap<String, Vec<Value>>,
     statuses: BTreeMap<String, Vec<Value>>,
+    status_writes_rate_limited: usize,
+    status_writes_retry_after: u64,
     comparisons: BTreeMap<String, String>,
     workflows: BTreeMap<String, String>,
     branches_with_required_checks: BTreeSet<String>,
@@ -81,6 +83,7 @@ impl FakeGithub {
                 get(check_runs),
             )
             .route("/repos/{owner}/{repo}/commits/{sha}/status", get(status))
+            .route("/repos/{owner}/{repo}/statuses/{sha}", post(write_status))
             .route("/repos/{owner}/{repo}/compare/{range}", get(compare))
             .route(
                 "/repos/{owner}/{repo}/rules/branches/{*branch}",
@@ -164,6 +167,26 @@ impl FakeGithub {
     pub fn set_statuses(&self, sha: &str, statuses: Vec<Value>) {
         let mut seen = self.seen.lock().unwrap();
         seen.statuses.insert(sha.to_owned(), statuses);
+    }
+
+    pub fn statuses(&self, sha: &str) -> Vec<Value> {
+        let seen = self.seen.lock().unwrap();
+        seen.statuses.get(sha).cloned().unwrap_or_default()
+    }
+
+    pub fn all_statuses(&self) -> Vec<Value> {
+        let seen = self.seen.lock().unwrap();
+        seen.statuses.values().flatten().cloned().collect()
+    }
+
+    pub fn rate_limit_status_writes(&self, times: usize, retry_after: u64) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.status_writes_rate_limited = times;
+        seen.status_writes_retry_after = retry_after;
+    }
+
+    pub fn rate_limited_status_writes_left(&self) -> usize {
+        self.seen.lock().unwrap().status_writes_rate_limited
     }
 
     pub fn set_comparison(&self, base: &str, head: &str, status: &str) {
@@ -497,6 +520,20 @@ async fn status(
         "statuses": statuses
     });
     Json(body)
+}
+
+async fn write_status(
+    State(seen): State<Arc<Mutex<Seen>>>,
+    Path((_, _, sha)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let mut seen = seen.lock().unwrap();
+    if seen.status_writes_rate_limited > 0 {
+        seen.status_writes_rate_limited -= 1;
+        return rate_limited(seen.status_writes_retry_after);
+    }
+    seen.statuses.entry(sha).or_default().push(body.clone());
+    (StatusCode::CREATED, Json(body)).into_response()
 }
 
 async fn compare(

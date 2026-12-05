@@ -55,7 +55,7 @@ async fn the_placeholder_of_an_open_job_gets_a_token_for_its_project_repository_
                 "pull_requests": "write",
                 "issues": "write",
                 "checks": "read",
-                "statuses": "read"
+                "statuses": "write"
             }
         })]
     );

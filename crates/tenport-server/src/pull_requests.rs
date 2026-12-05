@@ -1,5 +1,6 @@
 mod changes;
 mod ci;
+mod commit_statuses;
 mod expected_ci;
 mod github_pulls;
 mod model;
@@ -16,25 +17,28 @@ use reqwest::{Client, StatusCode};
 use serde_json::Map;
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::accounts::UserId;
 use crate::db::Db;
 use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
-use crate::github::{GithubApp, GithubError};
+use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
 use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError, Repo};
+use crate::retries::{Retries, StatusRetry};
 use crate::runs::Branch;
 use crate::tasks::{
-    self, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged,
-    PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask, TaskId, TasksError,
-    TasksEvent,
+    self, CheckFinished, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
+    PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
+    StartedTask, TaskId, TasksError, TasksEvent,
 };
 use crate::tracker::Trackers;
 
 use github_pulls::{GithubPull, GithubPulls, NewPull};
+use model::NewCommitStatus;
 
+pub use ci::is_tenbox_context;
 pub use model::{
     CiResult, OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
     pull_request_body,
@@ -94,11 +98,33 @@ pub enum PullRequestsError {
     Database(#[from] sqlx::Error),
 }
 
+impl PullRequestsError {
+    fn is_temporary(&self) -> bool {
+        match self {
+            Self::Request { .. } | Self::Projects(_) | Self::Database(_) => true,
+            Self::Answer { status, .. } => is_temporary_status(*status),
+            Self::Github(error) => error.is_temporary(),
+            _ => false,
+        }
+    }
+
+    fn asked_wait(&self) -> Duration {
+        match self {
+            Self::Github(GithubError::RateLimited { retry_after, .. }) => {
+                Duration::from_secs(*retry_after)
+            }
+            _ => Duration::ZERO,
+        }
+    }
+}
+
 pub struct PullRequests {
     github: Arc<GithubApp>,
     trackers: Arc<Trackers>,
     client: Client,
     recording: Mutex<()>,
+    commit_statuses_waiting: Notify,
+    commit_status_retries: Retries,
 }
 
 struct TaskBranch {
@@ -108,12 +134,18 @@ struct TaskBranch {
 }
 
 impl PullRequests {
-    pub fn new(github: Arc<GithubApp>, trackers: Arc<Trackers>) -> Result<Self, PullRequestsError> {
+    pub fn new(
+        github: Arc<GithubApp>,
+        trackers: Arc<Trackers>,
+        status_retry: StatusRetry,
+    ) -> Result<Self, PullRequestsError> {
         Ok(Self {
             github,
             trackers,
             client: https_client(REQUEST_TIMEOUT)?,
             recording: Mutex::default(),
+            commit_statuses_waiting: Notify::new(),
+            commit_status_retries: Retries::new(status_retry),
         })
     }
 
@@ -323,6 +355,25 @@ pub(crate) async fn apply_opened(
     let pull_request = opened_pull_request(opened)
         .ok_or(ApplyError::Refused("pr.opened needs number, url and draft"))?;
     Ok(store::insert_pull_request(conn, &pull_request, stamp).await?)
+}
+
+pub(crate) async fn apply_check_finished(
+    conn: &mut SqliteConnection,
+    check: &CheckFinished,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    let Some(status) = NewCommitStatus::of_check(check) else {
+        tracing::debug!(task = %check.task, "no commit status: the check.finished has no sha, tier or ok");
+        return Ok(());
+    };
+    Ok(store::insert_commit_status(conn, &status, stamp).await?)
+}
+
+pub(crate) async fn apply_commit_status_written(
+    conn: &mut SqliteConnection,
+    written: &CommitStatusWritten,
+) -> Result<(), ApplyError> {
+    Ok(store::delete_commit_status(conn, written).await?)
 }
 
 pub(crate) async fn apply_ready_for_review(

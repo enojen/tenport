@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into commit_statuses\n             (project_id, task_id, sha, context, state, description, event_id)\n         values (?, ?, ?, ?, ?, ?, ?)\n         on conflict (project_id, sha, context)\n         do update set task_id = excluded.task_id, state = excluded.state,\n                       description = excluded.description, event_id = excluded.event_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "19c99a91471948acc3f4b8b7b32ef8ea83807ec35bc30103c258df1d3312671f"
+}

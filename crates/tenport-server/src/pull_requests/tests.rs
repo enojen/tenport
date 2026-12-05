@@ -1,5 +1,6 @@
 use serde_json::Map;
 
+use super::model::commit_status_description;
 use super::*;
 use crate::tasks::{CheckFinished, CheckTier};
 
@@ -277,4 +278,26 @@ fn a_file_in_base64_lines_is_decoded() {
         encoding: "base64".to_owned(),
     };
     assert_eq!(decoded_text(&file).as_deref(), Some("on: pull_request\n"));
+}
+
+#[test]
+fn a_short_summary_is_the_whole_commit_status_description() {
+    assert_eq!(
+        commit_status_description("all 3 check(s) pass"),
+        "all 3 check(s) pass"
+    );
+}
+
+#[test]
+fn a_long_summary_is_cut_to_140_characters_with_a_mark() {
+    let summary = "ü".repeat(200);
+    let description = commit_status_description(&summary);
+    assert_eq!(description.chars().count(), 140);
+    assert_eq!(description, format!("{}\u{2026}", "ü".repeat(139)));
+}
+
+#[test]
+fn a_summary_of_140_characters_is_not_cut() {
+    let summary = "a".repeat(140);
+    assert_eq!(commit_status_description(&summary), summary);
 }

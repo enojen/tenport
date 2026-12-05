@@ -1,10 +1,12 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::events::EventId;
 use crate::projects::ProjectId;
-use crate::tasks::{CheckFinished, CommitSha, LastChecks, TaskId};
+use crate::tasks::{CheckFinished, CheckTier, CommitSha, LastChecks, TaskId};
 
 const CHECKS_HEADING: &str = "## Checks";
 
@@ -114,4 +116,60 @@ fn tier_summary(check: &CheckFinished) -> &str {
         (None, Some(false)) => RED,
         (None, None) => "",
     }
+}
+
+const DESCRIPTION_LIMIT: usize = 140;
+const CUT_MARK: char = '…';
+const FAST_CONTEXT: &str = "tenbox/fast";
+const FULL_CONTEXT: &str = "tenbox/full";
+const SUCCESS: &str = "success";
+const FAILURE: &str = "failure";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCommitStatus {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub sha: CommitSha,
+    pub context: String,
+    pub state: String,
+    pub description: String,
+}
+
+impl NewCommitStatus {
+    pub fn of_check(check: &CheckFinished) -> Option<Self> {
+        Some(Self {
+            project: check.project.clone(),
+            task: check.task.clone(),
+            sha: check.sha.clone()?,
+            context: context_of(check.tier?).to_owned(),
+            state: state_of(check.ok?).to_owned(),
+            description: commit_status_description(tier_summary(check)),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedCommitStatus {
+    pub status: NewCommitStatus,
+    pub event: EventId,
+    pub at: OffsetDateTime,
+}
+
+fn context_of(tier: CheckTier) -> &'static str {
+    match tier {
+        CheckTier::Fast => FAST_CONTEXT,
+        CheckTier::Full => FULL_CONTEXT,
+    }
+}
+
+fn state_of(ok: bool) -> &'static str {
+    if ok { SUCCESS } else { FAILURE }
+}
+
+pub fn commit_status_description(summary: &str) -> String {
+    if summary.chars().count() <= DESCRIPTION_LIMIT {
+        return summary.to_owned();
+    }
+    let kept: String = summary.chars().take(DESCRIPTION_LIMIT - 1).collect();
+    format!("{kept}{CUT_MARK}")
 }

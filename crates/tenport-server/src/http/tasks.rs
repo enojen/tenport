@@ -265,6 +265,7 @@ pub async fn record_events(
     let recorded = tasks::record_events(&state.db, &user.id, reported).await?;
     if recorded.stored > 0 {
         state.trackers.wake_status_sender();
+        state.pull_requests.wake_commit_status_writer();
     }
     Ok(Json(Recorded {
         stored: recorded.stored,
@@ -328,7 +329,8 @@ impl From<TasksError> for HttpError {
             TasksError::EventNotAllowed { .. }
             | TasksError::TrackerEventNotAllowed { .. }
             | TasksError::PullRequestEventNotAllowed { .. }
-            | TasksError::ServerEventNotAllowed { .. } => Self::BadRequest(error.to_string()),
+            | TasksError::ServerEventNotAllowed { .. }
+            | TasksError::CommitStatusEventNotAllowed { .. } => Self::BadRequest(error.to_string()),
             TasksError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
                 Self::Conflict(error.to_string())
             }

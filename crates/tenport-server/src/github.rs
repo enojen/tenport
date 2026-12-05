@@ -53,6 +53,20 @@ pub enum GithubError {
     RateLimited { url: String, retry_after: u64 },
 }
 
+impl GithubError {
+    pub(crate) fn is_temporary(&self) -> bool {
+        match self {
+            Self::Request { .. } | Self::RateLimited { .. } => true,
+            Self::Answer { status, .. } => is_temporary_status(*status),
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn is_temporary_status(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+}
+
 pub struct GithubApp {
     id: String,
     key: RsaKeyPair,
@@ -152,7 +166,7 @@ impl GithubApp {
                 "pull_requests": "write",
                 "issues": "write",
                 "checks": "read",
-                "statuses": "read",
+                "statuses": "write",
             },
         });
         let minted: Option<AccessToken> = self

@@ -20,10 +20,10 @@ use crate::runs::{Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 pub use model::{
-    CheckFinished, CheckTier, CommitSha, LastChecks, PrCiFinished, PrClosed, PrConvertedToDraft,
-    PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized, StartedTask,
-    TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
-    TrackerStatusChanged, TrackerTaskStatus,
+    CheckFinished, CheckTier, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
+    PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
+    StartedTask, TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent,
+    TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
 };
 
 const CHECK_FINISHED: &str = "check.finished";
@@ -38,6 +38,8 @@ pub enum TasksError {
     PullRequestEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it reads the pull request on GitHub")]
     ServerEventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}, after it writes the commit status on GitHub")]
+    CommitStatusEventNotAllowed { kind: &'static str },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
     #[error(transparent)]
@@ -205,12 +207,14 @@ pub(crate) async fn apply(
             .await
         }
         TasksEvent::TaskDeleted(deleted) => Ok(store::delete_task(conn, deleted).await?),
+        TasksEvent::CheckFinished(check) => {
+            pull_requests::apply_check_finished(conn, check, stamp).await
+        }
         TasksEvent::SessionStarted(_)
         | TasksEvent::SessionStopped(_)
         | TasksEvent::IntentWritten(_)
         | TasksEvent::DecisionMade(_)
         | TasksEvent::NoteAdded(_)
-        | TasksEvent::CheckFinished(_)
         | TasksEvent::ProofRecorded(_)
         | TasksEvent::ReviewFinished(_)
         | TasksEvent::TryWritten(_)
@@ -238,6 +242,9 @@ pub(crate) async fn apply(
         }
         TasksEvent::TrackerStatusChanged(changed) => {
             Ok(store::delete_tracker_status_change(conn, changed).await?)
+        }
+        TasksEvent::CommitStatusWritten(written) => {
+            pull_requests::apply_commit_status_written(conn, written).await
         }
     }
 }
@@ -272,6 +279,7 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
     match event {
         TasksEvent::TaskDeleted(_) => Err(TasksError::EventNotAllowed { kind }),
         TasksEvent::TrackerStatusChanged(_) => Err(TasksError::TrackerEventNotAllowed { kind }),
+        TasksEvent::CommitStatusWritten(_) => Err(TasksError::CommitStatusEventNotAllowed { kind }),
         TasksEvent::PrOpened(_) | TasksEvent::PrReadyForReview(_) => {
             Err(TasksError::PullRequestEventNotAllowed { kind })
         }

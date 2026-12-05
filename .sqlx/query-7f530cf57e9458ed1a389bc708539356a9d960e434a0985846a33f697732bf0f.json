@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "select statuses.project_id as \"project: _\", statuses.task_id as \"task: _\",\n                  statuses.sha as \"sha: _\", statuses.context, statuses.state,\n                  statuses.description, statuses.event_id as \"event!\", events.at as \"at: _\"\n           from commit_statuses as statuses join events on events.id = statuses.event_id\n           order by events.at",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "sha: _",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "name": "context",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "context"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "description",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "event!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "name": "at: _",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7f530cf57e9458ed1a389bc708539356a9d960e434a0985846a33f697732bf0f"
+}
