@@ -28,7 +28,7 @@ fn new_report(project: &str) -> Value {
         "repository": "tenbox",
         "project": project,
         "task": "TEN-301",
-        "tenbox_commit": COMMIT,
+        "tenbox_sha": COMMIT,
         "from_agent": true
     })
 }

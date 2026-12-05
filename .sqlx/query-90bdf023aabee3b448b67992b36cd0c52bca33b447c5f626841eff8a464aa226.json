@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into reports (id, state, title, why, what, done, evidence, labels, repository,\n                              project_id, task_id, tenbox_sha, from_agent, filed_at, filed_by)\n         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "90bdf023aabee3b448b67992b36cd0c52bca33b447c5f626841eff8a464aa226"
+}

@@ -25,7 +25,7 @@ fn filed(task: Option<&str>, commit: Option<&str>, given: &[&str]) -> ReportFile
         repository: ReportRepository::Tenbox,
         project: Some(ProjectId::parse("k3x9qa").unwrap()),
         task: task.map(|task| TaskId::parse(task).unwrap()),
-        tenbox_commit: commit.map(|commit| CommitSha::parse(commit).unwrap()),
+        tenbox_sha: commit.map(|commit| CommitSha::parse(commit).unwrap()),
         from_agent: true,
     }
 }

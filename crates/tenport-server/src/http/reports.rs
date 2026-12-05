@@ -47,7 +47,7 @@ pub struct NewReport {
     #[schema(value_type = Option<String>, example = "TEN-301")]
     task: Option<TaskId>,
     #[schema(value_type = Option<String>)]
-    tenbox_commit: Option<CommitSha>,
+    tenbox_sha: Option<CommitSha>,
     #[serde(default)]
     from_agent: bool,
 }
@@ -68,7 +68,7 @@ pub struct Report {
     repository: ReportRepository,
     project: Option<String>,
     task: Option<String>,
-    tenbox_commit: Option<String>,
+    tenbox_sha: Option<String>,
     from_agent: bool,
     issue_number: Option<i64>,
     issue_url: Option<String>,
@@ -117,7 +117,7 @@ pub async fn file_report(
         repository: body.repository,
         project: body.project,
         task: body.task,
-        tenbox_commit: body.tenbox_commit,
+        tenbox_sha: body.tenbox_sha,
         from_agent: body.from_agent,
     };
     let report = reports::file(&state.db, &user.id, new).await?;
@@ -239,7 +239,7 @@ impl From<reports::Report> for Report {
             repository: filed.repository,
             project: filed.project.map(String::from),
             task: filed.task.map(String::from),
-            tenbox_commit: filed.tenbox_commit.map(String::from),
+            tenbox_sha: filed.tenbox_sha.map(String::from),
             from_agent: filed.from_agent,
             issue_number: report.issue_number,
             issue_url: report.issue_url,
