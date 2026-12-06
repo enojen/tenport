@@ -9,7 +9,7 @@ use std::{env, fs, process};
 use tokio::net::TcpListener;
 
 use certs::Leaves;
-use server::TenboxServer;
+use server::Tenport;
 use tunnel::Injector;
 
 struct Options {
@@ -64,7 +64,7 @@ fn injector(o: &Options) -> Result<Injector, String> {
     Ok(Injector {
         hosts: o.hosts.clone(),
         leaves: Leaves::load(&read(&o.ca_cert)?, &read(&o.ca_key)?)?,
-        server: TenboxServer::new(&o.server, &read(&o.server_token)?)?,
+        server: Tenport::new(&o.server, &read(&o.server_token)?)?,
         upstream_tls: tunnel::upstream_tls(),
     })
 }

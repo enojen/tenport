@@ -38,7 +38,7 @@ impl AskError {
     }
 }
 
-pub struct TenboxServer {
+pub struct Tenport {
     authority: String,
     path: String,
     token: String,
@@ -47,9 +47,9 @@ pub struct TenboxServer {
     cache: Mutex<HashMap<(String, String), (String, Instant)>>,
 }
 
-impl TenboxServer {
-    pub fn new(url: &str, token: &str) -> Result<TenboxServer, String> {
-        TenboxServer::with_retry_times(url, token, RETRY_EVERY, RETRY_FOR)
+impl Tenport {
+    pub fn new(url: &str, token: &str) -> Result<Tenport, String> {
+        Tenport::with_retry_times(url, token, RETRY_EVERY, RETRY_FOR)
     }
 
     pub fn with_retry_times(
@@ -57,12 +57,12 @@ impl TenboxServer {
         token: &str,
         retry_every: Duration,
         retry_for: Duration,
-    ) -> Result<TenboxServer, String> {
+    ) -> Result<Tenport, String> {
         let rest = url
             .strip_prefix("http://")
             .ok_or_else(|| format!("--server {url}: not http://host:port/path"))?;
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-        Ok(TenboxServer {
+        Ok(Tenport {
             authority: authority.to_string(),
             path: format!("/{path}"),
             token: token.trim().to_string(),
@@ -201,7 +201,7 @@ mod tests {
     #[tokio::test]
     async fn the_value_comes_from_the_server_with_the_injector_token() {
         let fake = fake("200 OK", r#"{"value":"ghs_real"}"#).await;
-        let server = TenboxServer::new(&fake.url, "inj-token\n").unwrap();
+        let server = Tenport::new(&fake.url, "inj-token\n").unwrap();
         let value = server.value("tbxph_abc", "api.github.com").await;
         assert_eq!(value, Ok("ghs_real".to_string()));
         let request = fake.requests.lock().unwrap()[0].clone();
@@ -213,7 +213,7 @@ mod tests {
     #[tokio::test]
     async fn a_value_is_asked_once_a_minute() {
         let fake = fake("200 OK", r#"{"value":"ghs_real"}"#).await;
-        let server = TenboxServer::new(&fake.url, "t").unwrap();
+        let server = Tenport::new(&fake.url, "t").unwrap();
         for _ in 0..3 {
             assert!(server.value("tbxph_abc", "github.com").await.is_ok());
         }
@@ -224,7 +224,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_placeholder_is_an_error() {
         let fake = fake("404 Not Found", r#"{"title":"no such run"}"#).await;
-        let server = TenboxServer::new(&fake.url, "t").unwrap();
+        let server = Tenport::new(&fake.url, "t").unwrap();
         let value = server.value("tbxph_abc", "github.com").await;
         assert!(value.unwrap_err().contains("404"));
     }
@@ -238,8 +238,8 @@ mod tests {
         assert!(server.value("tbxph_abc", "github.com").await.is_err());
     }
 
-    fn quick(url: &str) -> TenboxServer {
-        TenboxServer::with_retry_times(
+    fn quick(url: &str) -> Tenport {
+        Tenport::with_retry_times(
             url,
             "t",
             Duration::from_millis(20),
@@ -315,6 +315,6 @@ mod tests {
 
     #[test]
     fn only_a_plain_http_url_is_taken() {
-        assert!(TenboxServer::new("https://server/run-credentials", "t").is_err());
+        assert!(Tenport::new("https://server/run-credentials", "t").is_err());
     }
 }
