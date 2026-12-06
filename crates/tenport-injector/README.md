@@ -13,7 +13,7 @@ box ── HTTPS_PROXY ──▶ Squid ──▶ the internet          every oth
                          │
                          └─ CONNECT <credential host> ──▶ injector ──TLS──▶ the host
                                                               │
-                                                              └─ placeholder? ask the tenbox server
+                                                              └─ placeholder? ask Tenport
 ```
 
 1. Squid sends only the CONNECT of a credential host (`--host`, e.g. `github.com`,
@@ -23,7 +23,7 @@ box ── HTTPS_PROXY ──▶ Squid ──▶ the internet          every oth
    through `SSL_CERT_FILE`, `GIT_SSL_CAINFO` and `NODE_EXTRA_CA_CERTS`; the CA's name
    constraints allow only the credential hosts, so its key cannot forge any other site.
 3. When `Authorization` holds a placeholder (git's Basic password, `token`, `Bearer` or the
-   bare value of a tracker key), the injector asks the tenbox server for the real value of that
+   bare value of a tracker key), the injector asks Tenport for the real value of that
    placeholder and host, keeps it for 60 seconds, and writes it in. It never reads or changes
    a body. A placeholder the server does not know is a 502 for the box.
 4. The request goes on over TLS to the real host, checked against the Mozilla roots
@@ -37,7 +37,7 @@ box ── HTTPS_PROXY ──▶ Squid ──▶ the internet          every oth
 | `src/tunnel.rs` | one box connection: the CONNECT, the TLS, each request on to the host |
 | `src/certs.rs` | the leaf of each host, signed by the CA |
 | `src/credentials.rs` | finds the placeholder in `Authorization` and writes the real value |
-| `src/server.rs` | asks the tenbox server `POST <--server>` `{ placeholder, host }` → `{ value }` |
+| `src/server.rs` | asks Tenport `POST <--server>` `{ placeholder, host }` → `{ value }` |
 
 ```
 injector --ca-cert <pem> --ca-key <pem> --host <name> [--host <name>...]

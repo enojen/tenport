@@ -22,7 +22,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::certs::Leaves;
 use crate::credentials;
-use crate::server::TenboxServer;
+use crate::server::Tenport;
 
 const HEAD_LIMIT: usize = 8192;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,7 +33,7 @@ type Upstream = Mutex<Option<SendRequest<Incoming>>>;
 pub struct Injector {
     pub hosts: Vec<String>,
     pub leaves: Leaves,
-    pub server: TenboxServer,
+    pub server: Tenport,
     pub upstream_tls: TlsConnector,
 }
 
