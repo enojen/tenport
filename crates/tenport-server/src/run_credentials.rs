@@ -1,4 +1,3 @@
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +11,7 @@ use crate::cluster::{
 };
 use crate::db::Db;
 use crate::github::{GITHUB_HOSTS, GithubApp, GithubError};
+use crate::hidden::hidden_debug;
 use crate::projects::{self, ProjectId, ProjectsError};
 
 #[cfg(test)]
@@ -106,11 +106,7 @@ impl RunCredentialKey {
     }
 }
 
-impl fmt::Debug for RunCredentialKey {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("RunCredentialKey(hidden)")
-    }
-}
+hidden_debug!(RunCredentialKey);
 
 pub struct InjectorToken([u8; 32]);
 
@@ -130,11 +126,7 @@ impl InjectorToken {
     }
 }
 
-impl fmt::Debug for InjectorToken {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("InjectorToken(hidden)")
-    }
-}
+hidden_debug!(InjectorToken);
 
 pub fn run_placeholder_secret(job: &JobName) -> SecretName {
     SecretName::new(format!("{}-placeholder", job.as_str()))

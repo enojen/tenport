@@ -1,11 +1,10 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::accounts::UserId;
 use crate::cluster::SecretName;
+use crate::hidden::hidden_debug;
 use crate::id::short_id;
 use crate::name::Name;
 
@@ -128,8 +127,4 @@ impl TryFrom<String> for AgentLogin {
     }
 }
 
-impl fmt::Debug for AgentLogin {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("AgentLogin(hidden)")
-    }
-}
+hidden_debug!(AgentLogin);
