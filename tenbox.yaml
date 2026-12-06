@@ -1,0 +1,10 @@
+project: tenport
+
+checks:
+  fast:
+    format: cargo fmt --check
+    lint: SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings
+  full:
+    test: SQLX_OFFLINE=true cargo test --workspace
+
+id: "0bh4gb"
