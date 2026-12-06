@@ -94,6 +94,20 @@ async fn actors_of_type(server: &TestServer, kind: &str) -> Vec<String> {
         .unwrap()
 }
 
+async fn wait_for_commit_statuses_written(server: &TestServer, count: usize) {
+    for _ in 0..200 {
+        if events_of_type(server, "task.commit_status_written")
+            .await
+            .len()
+            >= count
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the commit statuses were not written");
+}
+
 async fn count_events(server: &TestServer) -> i64 {
     sqlx::query_scalar("select count(*) from events")
         .fetch_one(&server.db)
@@ -560,6 +574,7 @@ async fn a_pull_request_that_tenport_does_not_know_is_ignored() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     opened_pull_request(&server, &token).await;
+    wait_for_commit_statuses_written(&server, 2).await;
     let before = count_events(&server).await;
 
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 99)).await;
