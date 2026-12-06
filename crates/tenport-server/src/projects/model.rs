@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::OrganizationId;
 use crate::cluster::SecretName;
+use crate::hidden::hidden_debug;
 use crate::id::short_id;
 use crate::name::{Name, parsed_text};
 use crate::tracker::TrackerSettings;
@@ -183,11 +184,7 @@ impl TryFrom<String> for SecretValue {
     }
 }
 
-impl fmt::Debug for SecretValue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SecretValue(hidden)")
-    }
-}
+hidden_debug!(SecretValue);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretChanged {

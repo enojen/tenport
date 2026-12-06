@@ -10,6 +10,7 @@ pub mod events;
 mod fixtures;
 pub mod github;
 pub mod github_webhooks;
+mod hidden;
 pub mod http;
 pub mod https_client;
 mod id;
