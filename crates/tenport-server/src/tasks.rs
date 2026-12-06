@@ -220,6 +220,7 @@ pub(crate) async fn apply(
         | TasksEvent::TryWritten(_)
         | TasksEvent::GatePassed(_)
         | TasksEvent::TryFinished(_)
+        | TasksEvent::RuntimeFailed(_)
         | TasksEvent::CardOpened(_)
         | TasksEvent::CardAnswered(_) => Ok(()),
         TasksEvent::PrOpened(opened) => pull_requests::apply_opened(conn, opened, stamp).await,
