@@ -1567,6 +1567,30 @@
         ],
         "type": "object"
       },
+      "RuntimeFailed": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "Secret": {
         "properties": {
           "changed": {
@@ -2060,6 +2084,27 @@
                   "type": {
                     "enum": [
                       "try.finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeFailed"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "runtime.failed"
                     ],
                     "type": "string"
                   }

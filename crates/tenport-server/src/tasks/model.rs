@@ -73,6 +73,8 @@ pub enum TasksEvent {
     GatePassed(GatePassed),
     #[serde(rename = "try.finished")]
     TryFinished(TryFinished),
+    #[serde(rename = "runtime.failed")]
+    RuntimeFailed(RuntimeFailed),
     #[serde(rename = "pr.opened")]
     PrOpened(PrOpened),
     #[serde(rename = "pr.ready_for_review")]
@@ -116,6 +118,7 @@ impl TasksEvent {
             Self::TryWritten(_) => "try.written",
             Self::GatePassed(_) => "gate.passed",
             Self::TryFinished(_) => "try.finished",
+            Self::RuntimeFailed(_) => "runtime.failed",
             Self::PrOpened(_) => "pr.opened",
             Self::PrReadyForReview(_) => "pr.ready_for_review",
             Self::PrCiFinished(_) => "pr.ci_finished",
@@ -151,6 +154,7 @@ impl TasksEvent {
             | Self::TryWritten(TryWritten { project, .. })
             | Self::GatePassed(GatePassed { project, .. })
             | Self::TryFinished(TryFinished { project, .. })
+            | Self::RuntimeFailed(RuntimeFailed { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
             | Self::PrReadyForReview(PrReadyForReview { project, .. })
             | Self::PrCiFinished(PrCiFinished { project, .. })
@@ -182,6 +186,7 @@ impl TasksEvent {
             | Self::TryWritten(TryWritten { task, .. })
             | Self::GatePassed(GatePassed { task, .. })
             | Self::TryFinished(TryFinished { task, .. })
+            | Self::RuntimeFailed(RuntimeFailed { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
             | Self::PrReadyForReview(PrReadyForReview { task, .. })
             | Self::PrCiFinished(PrCiFinished { task, .. })
@@ -264,6 +269,7 @@ task_event_with_fields!(
     TryWritten,
     GatePassed,
     TryFinished,
+    RuntimeFailed,
     CardOpened,
     CardAnswered,
 );
