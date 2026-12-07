@@ -286,8 +286,11 @@ impl From<RunsError> for HttpError {
             RunsError::Busy { .. } => Self::MachineBusy(error.to_string()),
             RunsError::NotOwnTask { .. } => Self::Forbidden(error.to_string()),
             RunsError::Manifest(_)
+            | RunsError::Compose(_)
             | RunsError::Template(
-                runs::TemplateError::NoClass { .. } | runs::TemplateError::NoService { .. },
+                runs::TemplateError::NoClass { .. }
+                | runs::TemplateError::NoService { .. }
+                | runs::TemplateError::BackingServiceNameTaken { .. },
             ) => Self::BadRequest(error.to_string()),
             other => Self::internal(other),
         }
