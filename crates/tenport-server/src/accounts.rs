@@ -48,6 +48,15 @@ pub struct AddedUser {
 }
 
 pub async fn add_user(db: &Db, actor: Actor, new: NewUser) -> Result<AddedUser, AccountsError> {
+    add_user_with_token(db, actor, new, Token::random()).await
+}
+
+pub async fn add_user_with_token(
+    db: &Db,
+    actor: Actor,
+    new: NewUser,
+    token: Token,
+) -> Result<AddedUser, AccountsError> {
     let NewUser {
         organization_name,
         name,
@@ -62,7 +71,6 @@ pub async fn add_user(db: &Db, actor: Actor, new: NewUser) -> Result<AddedUser, 
         None => add_organization(&mut events, organization_name),
     };
     let user = UserId::random();
-    let token = Token::random();
     events.push(Event::Accounts(AccountsEvent::UserAdded(UserAdded {
         id: user.clone(),
         name,

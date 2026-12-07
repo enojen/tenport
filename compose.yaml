@@ -1,0 +1,18 @@
+services:
+  tenport:
+    build: .
+    ports:
+      - "18080:8080"
+    environment:
+      TENPORT_MODE: try
+      TENPORT_TRY_TOKEN: tbx_0000000000000000000000000000000000000000000000000000000000000001
+      TENPORT_DATABASE: /data/tenport.db
+      TENPORT_RUN_CREDENTIAL_KEY_FILE: /etc/tenport/try/run-credential-key
+      TENPORT_INJECTOR_TOKEN_FILE: /etc/tenport/try/injector-token
+      TENPORT_GITHUB_APP_ID: "1"
+      TENPORT_GITHUB_APP_KEY_FILE: /etc/tenport/try/github-app-key.pem
+      TENPORT_GITHUB_WEBHOOK_SECRET_FILE: /etc/tenport/try/github-webhook-secret
+      TENPORT_TASK_ARCHIVE_BUCKET: http://bucket.invalid/tenport-try
+      TENPORT_TASK_ARCHIVE_BUCKET_REGION: us-east-1
+      TENPORT_TASK_ARCHIVE_BUCKET_KEY_FILE: /etc/tenport/try/bucket-key
+      TENPORT_TASK_ARCHIVE_BUCKET_SECRET_FILE: /etc/tenport/try/bucket-secret

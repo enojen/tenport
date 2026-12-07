@@ -86,6 +86,7 @@ pub enum Role {
     Member,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct Token(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

@@ -8,3 +8,8 @@ checks:
     test: SQLX_OFFLINE=true cargo test --workspace
 
 id: "0bh4gb"
+
+try:
+  database:
+    service: tenport
+    path: /data/tenport.db

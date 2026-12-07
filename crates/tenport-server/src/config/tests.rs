@@ -206,3 +206,58 @@ fn refuses_an_idle_time_that_is_not_a_number_of_seconds() {
         })
     );
 }
+
+const A_TOKEN: &str = "tbx_0000000000000000000000000000000000000000000000000000000000000001";
+
+#[test]
+fn is_in_production_mode_when_no_mode_is_set() {
+    let config = config(&[(DATABASE, "tenport.db")]).unwrap();
+    assert_eq!(config.mode, Mode::Production);
+}
+
+#[test]
+fn reads_the_try_mode_with_its_token() {
+    let config = config(&[
+        (DATABASE, "tenport.db"),
+        (MODE, "try"),
+        (TRY_TOKEN, A_TOKEN),
+    ])
+    .unwrap();
+    assert_eq!(
+        config.mode,
+        Mode::Try {
+            token: Token::parse(A_TOKEN).unwrap()
+        }
+    );
+}
+
+#[test]
+fn refuses_the_try_mode_without_a_token() {
+    assert_eq!(
+        config(&[(DATABASE, "tenport.db"), (MODE, "try")]),
+        Err(ConfigError::Missing { name: TRY_TOKEN })
+    );
+}
+
+#[test]
+fn refuses_a_try_token_that_is_not_a_token() {
+    assert!(matches!(
+        config(&[
+            (DATABASE, "tenport.db"),
+            (MODE, "try"),
+            (TRY_TOKEN, "secret")
+        ]),
+        Err(ConfigError::BadToken(_))
+    ));
+}
+
+#[test]
+fn refuses_an_unknown_mode() {
+    assert_eq!(
+        config(&[(DATABASE, "tenport.db"), (MODE, "demo")]),
+        Err(ConfigError::BadMode {
+            name: MODE,
+            value: "demo".to_owned()
+        })
+    );
+}

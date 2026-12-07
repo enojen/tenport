@@ -4,12 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use tenport_server::cluster::{Cluster, KubeCluster, StatefulSetRef};
+use tenport_server::accounts::{GithubLogin, NewUser, Role, Token};
+use tenport_server::cluster::{Cluster, FakeCluster, KubeCluster, StatefulSetRef};
 use tenport_server::command::{self, Command, USAGE};
-use tenport_server::config::Config;
+use tenport_server::config::{Config, Mode};
 use tenport_server::events::Actor;
 use tenport_server::github::{GITHUB_API, GithubApp};
 use tenport_server::http::{self, AppState, Limiter, Limits};
+use tenport_server::name::Name;
 use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
@@ -99,14 +101,15 @@ async fn serve() -> anyhow::Result<()> {
         );
     }
     let db = db::open(&config.database).await?;
-    let cluster = KubeCluster::connect(&config.run_namespace)
-        .await
-        .context("cannot reach the Kubernetes API")?;
+    let cluster = connect_cluster(&config).await?;
+    if let Mode::Try { token } = &config.mode {
+        add_try_user(&db, token.clone()).await?;
+    }
+    let buildkit_statefulset = buildkit_statefulset(&config);
     let template = RunTemplate {
         dir: config.run_template,
         services_dir: config.run_services,
     };
-    let cluster: Arc<dyn Cluster> = Arc::new(cluster);
     let task_archives = Arc::new(task_archives);
     let run_credentials = Arc::new(RunCredentials::new(
         cluster.clone(),
@@ -125,10 +128,7 @@ async fn serve() -> anyhow::Result<()> {
         StatusRetry::default(),
     )?);
     let buildkit = Buildkit {
-        statefulset: StatefulSetRef {
-            namespace: config.buildkit_namespace,
-            name: config.buildkit_statefulset,
-        },
+        statefulset: buildkit_statefulset,
         idle: config.buildkit_idle,
     };
     let runs = Runs::new(
@@ -184,6 +184,43 @@ async fn serve() -> anyhow::Result<()> {
         .with_graceful_shutdown(stopped(terminate))
         .await?;
     tracing::info!("stopped");
+    Ok(())
+}
+
+async fn connect_cluster(config: &Config) -> anyhow::Result<Arc<dyn Cluster>> {
+    if let Mode::Try { .. } = config.mode {
+        tracing::info!("TENPORT_MODE is try: the runs go to a fake cluster");
+        let cluster = FakeCluster::default();
+        cluster.set_scale(&buildkit_statefulset(config), 0);
+        return Ok(Arc::new(cluster));
+    }
+    let cluster = KubeCluster::connect(&config.run_namespace)
+        .await
+        .context("cannot reach the Kubernetes API")?;
+    Ok(Arc::new(cluster))
+}
+
+fn buildkit_statefulset(config: &Config) -> StatefulSetRef {
+    StatefulSetRef {
+        namespace: config.buildkit_namespace.clone(),
+        name: config.buildkit_statefulset.clone(),
+    }
+}
+
+async fn add_try_user(db: &db::Db, token: Token) -> anyhow::Result<()> {
+    if accounts::authenticate(db, &token).await?.is_some() {
+        return Ok(());
+    }
+    let try_user = NewUser {
+        organization_name: Name::parse("Try")?,
+        name: Name::parse("Try")?,
+        email: None,
+        github: GithubLogin::parse("try-user")?,
+        role: Role::Admin,
+        token_name: Name::parse("try")?,
+    };
+    accounts::add_user_with_token(db, Actor::Server, try_user, token).await?;
+    tracing::info!("TENPORT_MODE is try: the try user is added");
     Ok(())
 }
 
