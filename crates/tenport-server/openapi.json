@@ -456,6 +456,431 @@
         ],
         "type": "object"
       },
+      "Lane": {
+        "properties": {
+          "goal": {
+            "type": "string"
+          },
+          "id": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/Phase"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "organization",
+          "id",
+          "goal",
+          "opened_at",
+          "phases"
+        ],
+        "type": "object"
+      },
+      "LaneDecisionMade": {
+        "additionalProperties": {},
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane"
+        ],
+        "type": "object"
+      },
+      "LaneHandoffWritten": {
+        "additionalProperties": {},
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane"
+        ],
+        "type": "object"
+      },
+      "LaneNoteAdded": {
+        "additionalProperties": {},
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane"
+        ],
+        "type": "object"
+      },
+      "LaneOpened": {
+        "properties": {
+          "goal": {
+            "example": "Tenbox gets thin: the tracker moves to Tenport",
+            "type": "string"
+          },
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "goal"
+        ],
+        "type": "object"
+      },
+      "LanePhaseFinished": {
+        "properties": {
+          "evidence": {
+            "example": "PR #12 is merged and tenbox help lists no old command",
+            "type": "string"
+          },
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "phase",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "LanePhasePlanned": {
+        "properties": {
+          "done_when": {
+            "example": "No command of the old flow is left",
+            "type": "string"
+          },
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "name": {
+            "example": "Delete the old flow",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "phase",
+          "name",
+          "done_when"
+        ],
+        "type": "object"
+      },
+      "LanePhaseStarted": {
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "LaneTask": {
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/LaneTaskState"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "state"
+        ],
+        "type": "object"
+      },
+      "LaneTaskAdded": {
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "phase",
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "LaneTaskState": {
+        "enum": [
+          "not_started",
+          "started",
+          "closed"
+        ],
+        "type": "string"
+      },
+      "LanesEvent": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneOpened"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.opened"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LanePhasePlanned"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.phase_planned"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LanePhaseStarted"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.phase_started"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LanePhaseFinished"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.phase_finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneTaskAdded"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.task_added"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneDecisionMade"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.decision_made"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneNoteAdded"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.note_added"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneHandoffWritten"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.handoff_written"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        ]
+      },
       "Login": {
         "properties": {
           "changed": {
@@ -902,6 +1327,52 @@
           "task"
         ],
         "type": "object"
+      },
+      "Phase": {
+        "properties": {
+          "done_when": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PhaseState"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/LaneTask"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "phase",
+          "name",
+          "done_when",
+          "state",
+          "tasks"
+        ],
+        "type": "object"
+      },
+      "PhaseState": {
+        "enum": [
+          "planned",
+          "started",
+          "finished"
+        ],
+        "type": "string"
       },
       "PrCiFinished": {
         "properties": {
@@ -1426,10 +1897,20 @@
         ],
         "type": "object"
       },
+      "ReportedBody": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TasksEvent"
+          },
+          {
+            "$ref": "#/components/schemas/LanesEvent"
+          }
+        ]
+      },
       "ReportedEvent": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/TasksEvent"
+            "$ref": "#/components/schemas/ReportedBody"
           },
           {
             "properties": {
@@ -1728,6 +2209,36 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/TasksEvent"
+          },
+          {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "example": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40",
+                "type": "string"
+              },
+              "position": {
+                "example": 3,
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "position",
+              "id",
+              "at"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StoredLaneEvent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LanesEvent"
           },
           {
             "properties": {
@@ -2854,7 +3365,7 @@
                 }
               }
             },
-            "description": "The new events are stored; an id Tenport has is skipped"
+            "description": "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both"
           },
           "400": {
             "content": {
@@ -2864,7 +3375,7 @@
                 }
               }
             },
-            "description": "The body is not a list of valid events"
+            "description": "The body is not a list of valid events, or it has task events and lane events together"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2877,7 +3388,7 @@
                 }
               }
             },
-            "description": "The user is not a member of the project, or a run token sends an event of another task or project"
+            "description": "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event"
           },
           "409": {
             "content": {
@@ -3041,6 +3552,189 @@
             "$ref": "#/components/responses/Unavailable"
           }
         }
+      }
+    },
+    "/lanes/{lane}": {
+      "get": {
+        "operationId": "read_lane",
+        "parameters": [
+          {
+            "description": "The lane id, such as thin-tenbox",
+            "in": "path",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "example": "o-k3x9qa",
+            "in": "query",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lane"
+                }
+              }
+            },
+            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a lane id or an organization id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization has no such lane"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lanes/{lane}/events": {
+      "get": {
+        "operationId": "list_lane_events",
+        "parameters": [
+          {
+            "description": "The lane id, such as thin-tenbox",
+            "in": "path",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "example": "o-k3x9qa",
+            "in": "query",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StoredLaneEvent"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The events of the lane in the order Tenport stored them: by position, 1, 2, 3 within the lane. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page",
+            "headers": {
+              "Link": {
+                "description": "The next page, when there is one",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a lane id or an organization id, a limit out of 1 to 100, or an after that is not a position"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/me": {

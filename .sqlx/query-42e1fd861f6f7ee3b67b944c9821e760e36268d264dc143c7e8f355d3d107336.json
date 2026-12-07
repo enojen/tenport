@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select count(*) from lane_tasks\n         left join tasks on tasks.project_id = lane_tasks.project_id\n                        and tasks.id = lane_tasks.task_id\n         where lane_tasks.organization_id = ? and lane_tasks.lane_id = ? and lane_tasks.phase = ?\n           and tasks.closed_at is null",
+  "describe": {
+    "columns": [
+      {
+        "name": "count(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "42e1fd861f6f7ee3b67b944c9821e760e36268d264dc143c7e8f355d3d107336"
+}

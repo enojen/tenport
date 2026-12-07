@@ -9,6 +9,7 @@ mod github;
 mod github_webhooks;
 mod health;
 mod http;
+mod lanes;
 mod openapi;
 mod projects;
 mod pull_requests;

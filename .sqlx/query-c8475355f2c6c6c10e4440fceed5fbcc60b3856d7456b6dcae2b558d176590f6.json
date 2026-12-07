@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select organization_id as \"organization_id: OrganizationId\" from projects where id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "organization_id: OrganizationId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "organization_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c8475355f2c6c6c10e4440fceed5fbcc60b3856d7456b6dcae2b558d176590f6"
+}

@@ -14,6 +14,7 @@ mod hidden;
 pub mod http;
 pub mod https_client;
 mod id;
+pub mod lanes;
 pub mod logs;
 pub mod name;
 pub mod projects;

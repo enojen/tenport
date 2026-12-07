@@ -13,8 +13,8 @@ use super::extract::Json;
 use super::limits::limit_requests;
 use super::openapi::{ApiDoc, document};
 use super::{
-    accounts, agents, github_webhooks, health, projects, pull_requests, reports, run_credentials,
-    runs, tasks,
+    accounts, agents, github_webhooks, health, lanes, projects, pull_requests, reports,
+    run_credentials, runs, tasks,
 };
 
 pub fn router(state: AppState) -> Router {
@@ -25,6 +25,7 @@ pub fn router(state: AppState) -> Router {
         .merge(projects::routes())
         .merge(runs::routes())
         .merge(tasks::routes())
+        .merge(lanes::routes())
         .merge(pull_requests::routes())
         .merge(reports::routes())
         .merge(run_credentials::routes())

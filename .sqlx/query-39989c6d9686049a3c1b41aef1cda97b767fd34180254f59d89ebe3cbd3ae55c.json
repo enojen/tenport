@@ -1,0 +1,64 @@
+{
+  "db_name": "SQLite",
+  "query": "select lane_tasks.phase as \"phase: PhaseNumber\",\n                  lane_tasks.project_id as \"project: ProjectId\",\n                  lane_tasks.task_id as \"task: TaskId\",\n                  tasks.id is not null as \"started!: bool\",\n                  tasks.closed_at is not null as \"closed!: bool\"\n           from lane_tasks\n           left join tasks on tasks.project_id = lane_tasks.project_id\n                          and tasks.id = lane_tasks.task_id\n           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n           order by lane_tasks.phase, lane_tasks.added_at, lane_tasks.task_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "phase: PhaseNumber",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "lane_tasks",
+            "name": "phase"
+          }
+        }
+      },
+      {
+        "name": "project: ProjectId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_tasks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: TaskId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_tasks",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "started!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "closed!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "39989c6d9686049a3c1b41aef1cda97b767fd34180254f59d89ebe3cbd3ae55c"
+}
