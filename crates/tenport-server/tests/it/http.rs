@@ -9,7 +9,7 @@ use tenport_server::cluster::{FakeCluster, JobName, PodName, PodState};
 use tenport_server::events::{self, Actor, Event};
 use tenport_server::http::Limits;
 use tenport_server::projects::ProjectId;
-use tenport_server::runs::{ClassName, CommandName, RunName, RunStarted, RunsEvent};
+use tenport_server::runs::{ClassName, CommandName, RunKind, RunName, RunStarted, RunsEvent};
 use tenport_server::tasks::TaskId;
 
 use crate::runs::{build, get, post_run, project_of, started_run};
@@ -252,7 +252,8 @@ async fn record_run(server: &TestServer, project: &str, run: &str) {
         project: ProjectId::parse(project).unwrap(),
         task: TaskId::parse("TEN-301").unwrap(),
         run: RunName::from(JobName::new(run)),
-        command: CommandName::Build,
+        kind: RunKind::WorkerAgent,
+        command: Some(CommandName::Build),
         class: ClassName::parse("build").unwrap(),
         agent: None,
     };

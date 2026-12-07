@@ -6,13 +6,14 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use crate::cluster::{
-    Cluster, ClusterError, JobName, JobState, JobUid, PROJECT_ID_LABEL, SecretName,
+    Cluster, ClusterError, JobName, JobState, JobUid, KIND_LABEL, PROJECT_ID_LABEL, SecretName,
     TENPORT_JOB_LABELS,
 };
 use crate::db::Db;
 use crate::github::{GITHUB_HOSTS, GithubApp, GithubError};
 use crate::hidden::hidden_debug;
 use crate::projects::{self, ProjectId, ProjectsError};
+use crate::runs::RunKind;
 
 #[cfg(test)]
 mod tests;
@@ -76,11 +77,14 @@ impl RunCredentials {
             .get(PROJECT_ID_LABEL)
             .and_then(|id| ProjectId::parse(id).ok())
             .ok_or_else(none)?;
+        let kind = RunKind::of_job_label(job.labels.get(KIND_LABEL).map(String::as_str))
+            .ok_or_else(none)?;
         let project = projects::find(db, &project).await?.ok_or_else(none)?;
-        let token = self
-            .github
-            .repo_token(&project.repo, OffsetDateTime::now_utc())
-            .await?;
+        let now = OffsetDateTime::now_utc();
+        let token = match kind {
+            RunKind::WorkerAgent => self.github.repo_token(&project.repo, now).await?,
+            RunKind::CheckRun => self.github.read_only_repo_token(&project.repo, now).await?,
+        };
         Ok(token.token)
     }
 

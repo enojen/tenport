@@ -3,8 +3,10 @@ use std::path::Path;
 use super::*;
 use crate::accounts::Role;
 use crate::fixtures::{add_user, add_user_with_agent, project_of};
+use crate::retries::StatusRetry;
 use crate::run_credentials::{RunCredentialKey, RunCredentials};
 use crate::task_archives::TaskArchiveBucket;
+use crate::tracker::Trackers;
 use std::time::Duration;
 
 use futures::future::join_all;
@@ -21,24 +23,35 @@ fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
         dir: tests.join("run-template"),
         services_dir: tests.join("run-services"),
     };
+    let github = test_github();
     let run_credentials = RunCredentials::new(
         cluster.clone(),
         RunCredentialKey::new(RUN_CREDENTIAL_KEY),
-        test_github(),
+        github.clone(),
     );
+    let trackers = Trackers::new(
+        cluster.clone(),
+        github.clone(),
+        "https://clickup.example.test",
+        StatusRetry::default(),
+    )
+    .unwrap();
+    let pull_requests =
+        PullRequests::new(github, Arc::new(trackers), StatusRetry::default()).unwrap();
     Runs::new(
         cluster,
         template,
         "box:1".to_owned(),
         Arc::new(test_bucket()),
         Arc::new(run_credentials),
+        Arc::new(pull_requests),
     )
 }
 
 fn build(project: &ProjectId) -> NewRun {
     let task = TaskId::parse("TEN-1").unwrap();
     let words = ["tenbox", "build", "TEN-1"].map(str::to_owned).to_vec();
-    NewRun {
+    NewRun::WorkerAgent(NewWorkerAgent {
         project: project.clone(),
         command: Command::parse(words, &task).unwrap(),
         task,
@@ -52,7 +65,7 @@ fn build(project: &ProjectId) -> NewRun {
             email: Email::parse("1+enojen@users.noreply.github.com").unwrap(),
         },
         agent: None,
-    }
+    })
 }
 
 async fn count_runs(db: &Db) -> i64 {

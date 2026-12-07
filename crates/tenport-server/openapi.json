@@ -671,15 +671,31 @@
             ]
           },
           "author": {
-            "$ref": "#/components/schemas/Author"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Author"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "base": {
             "example": "main",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build_image": {
+            "type": "boolean"
           },
           "class": {
             "example": "build",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "command": {
             "example": [
@@ -690,7 +706,10 @@
             "items": {
               "type": "string"
             },
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "x-tenbox-commands": {
               "answer": {
                 "before_task": [],
@@ -782,6 +801,9 @@
             },
             "type": "object"
           },
+          "kind": {
+            "$ref": "#/components/schemas/RunKind"
+          },
           "project": {
             "type": "string"
           },
@@ -797,6 +819,13 @@
           "setup": {
             "type": "string"
           },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "task": {
             "example": "TEN-301",
             "type": "string"
@@ -804,11 +833,7 @@
         },
         "required": [
           "project",
-          "task",
-          "command",
-          "base",
-          "class",
-          "author"
+          "task"
         ],
         "type": "object"
       },
@@ -1505,6 +1530,13 @@
         ],
         "type": "object"
       },
+      "RunKind": {
+        "enum": [
+          "worker-agent",
+          "check-run"
+        ],
+        "type": "string"
+      },
       "RunPhase": {
         "enum": [
           "Running",
@@ -1529,7 +1561,10 @@
           },
           "command": {
             "example": "build",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created": {
             "format": "date-time",
@@ -1542,6 +1577,9 @@
               "integer",
               "null"
             ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RunKind"
           },
           "name": {
             "example": "task-ten-301-1117-101500",
@@ -1584,7 +1622,7 @@
           "name",
           "project",
           "task",
-          "command",
+          "kind",
           "class",
           "created",
           "phase"
@@ -4360,7 +4398,7 @@
               }
             }
           },
-          "description": "One tenbox command to run in a box",
+          "description": "One tenbox command to run in a box (kind worker-agent, the default), or the full tier of the checks of one commit (kind check-run)",
           "required": true
         },
         "responses": {
@@ -4382,7 +4420,7 @@
                 }
               }
             },
-            "description": "The body is not a valid run: an unknown command, class or service; or the user has no agent (code no-agent)"
+            "description": "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

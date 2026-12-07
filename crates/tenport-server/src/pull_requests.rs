@@ -73,6 +73,8 @@ pub enum PullRequestsError {
     NoMergeCommit { number: PullRequestNumber },
     #[error("GitHub gave {sha}, which is not a commit sha")]
     NotASha { sha: String },
+    #[error("GitHub gave the file {path} as something other than base64 text")]
+    NotText { path: String },
     #[error("GitHub answered {url} with JSON that Tenport cannot read: {source}")]
     Unreadable {
         url: String,
@@ -280,6 +282,32 @@ impl PullRequests {
                     project: project.clone(),
                 })?;
         self.github_pulls(&found).await
+    }
+
+    pub async fn read_text_file(
+        &self,
+        project: &Project,
+        path: &str,
+        sha: &CommitSha,
+    ) -> Result<Option<String>, PullRequestsError> {
+        let token = self
+            .github
+            .read_only_repo_token(&project.repo, OffsetDateTime::now_utc())
+            .await?;
+        let pulls = GithubPulls::new(
+            &self.client,
+            self.github.api(),
+            project.repo.clone(),
+            token.token,
+        );
+        let Some(file) = pulls.read_file(path, sha.as_str()).await? else {
+            return Ok(None);
+        };
+        expected_ci::decoded_text(&file)
+            .map(Some)
+            .ok_or_else(|| PullRequestsError::NotText {
+                path: path.to_owned(),
+            })
     }
 
     async fn github_pulls(&self, project: &Project) -> Result<GithubPulls<'_>, PullRequestsError> {

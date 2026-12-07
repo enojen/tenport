@@ -63,6 +63,14 @@ dns_label!(
     ClassNameError,
     "a class is lower-case letters, digits and -, as in classes.yaml"
 );
+impl ClassName {
+    pub fn of_check_run() -> Self {
+        Self(CHECK_RUN_CLASS.to_owned())
+    }
+}
+
+const CHECK_RUN_CLASS: &str = "build";
+
 dns_label!(
     ServiceName,
     ServiceNameError,
@@ -135,12 +143,43 @@ impl RunsEvent {
     }
 }
 
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type,
+)]
+#[serde(rename_all = "kebab-case")]
+#[sqlx(type_name = "text", rename_all = "kebab-case")]
+pub enum RunKind {
+    #[default]
+    WorkerAgent,
+    CheckRun,
+}
+
+impl RunKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WorkerAgent => "worker-agent",
+            Self::CheckRun => "check-run",
+        }
+    }
+
+    pub fn of_job_label(label: Option<&str>) -> Option<Self> {
+        match label {
+            None | Some("worker-agent") => Some(Self::WorkerAgent),
+            Some("check-run") => Some(Self::CheckRun),
+            Some(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunStarted {
     pub project: ProjectId,
     pub task: TaskId,
     pub run: RunName,
-    pub command: CommandName,
+    #[serde(default)]
+    pub kind: RunKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandName>,
     pub class: ClassName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentId>,
@@ -225,7 +264,8 @@ pub struct Run {
     pub name: RunName,
     pub project: ProjectId,
     pub task: TaskId,
-    pub command: CommandName,
+    pub kind: RunKind,
+    pub command: Option<CommandName>,
     pub class: ClassName,
     pub agent: Option<AgentId>,
     pub created: OffsetDateTime,

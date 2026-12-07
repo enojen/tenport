@@ -9,10 +9,11 @@ use serde_json::{Map, Value};
 
 use time::OffsetDateTime;
 
-use super::NewRun;
-use super::model::{ClassName, ServiceName};
+use super::manifest::Manifest;
+use super::model::{ClassName, RunKind, ServiceName};
+use super::{NewCheckRun, NewWorkerAgent};
 use crate::agents::AgentId;
-use crate::cluster::{BOX_CONTAINER, MANAGED_BY_LABEL, MANAGER};
+use crate::cluster::{BOX_CONTAINER, KIND_LABEL, MANAGED_BY_LABEL, MANAGER};
 use crate::projects::Project;
 use crate::task_archives::TaskArchiveUrls;
 use crate::tasks::TaskId;
@@ -20,6 +21,8 @@ use crate::tasks::TaskId;
 const GITHUB: &str = "https://github.com";
 const LABEL_VALUE_MAX: usize = 63;
 const JOB_FILE: &str = "job.yaml";
+const CHECK_RUN_FILE: &str = "check-run.yaml";
+const NO_ENV: &str = "{}";
 const CLASSES_FILE: &str = "classes.yaml";
 const SERVICE_EXTENSION: &str = "yaml";
 const APP_LABEL: &str = "app";
@@ -55,6 +58,9 @@ pub struct TemplateFields {
     pub archive_get: String,
     pub archive_put: String,
     pub setup: String,
+    pub sha: String,
+    pub checks: String,
+    pub build_image: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -137,7 +143,16 @@ impl RunTemplate {
         let path = self.dir.join(JOB_FILE);
         let mut job = fill(read_yaml::<Value>(&path).await?, &pairs);
         add_services(&mut job, patches);
-        mark_managed(&mut job);
+        mark_managed(&mut job, RunKind::WorkerAgent);
+        serde_json::from_value(job).map_err(|error| invalid(&path, error))
+    }
+
+    pub async fn check_run_job(&self, fields: &TemplateFields) -> Result<Job, TemplateError> {
+        let resources = self.resources(&fields.class).await?;
+        let pairs = placeholders(fields, &resources, NO_ENV);
+        let path = self.dir.join(CHECK_RUN_FILE);
+        let mut job = fill(read_yaml::<Value>(&path).await?, &pairs);
+        mark_managed(&mut job, RunKind::CheckRun);
         serde_json::from_value(job).map_err(|error| invalid(&path, error))
     }
 
@@ -235,6 +250,9 @@ fn placeholders(
         ("__ARCHIVE_GET__", fields.archive_get.clone()),
         ("__ARCHIVE_PUT__", fields.archive_put.clone()),
         ("__SETUP__", fields.setup.clone()),
+        ("__SHA__", fields.sha.clone()),
+        ("__CHECKS__", fields.checks.clone()),
+        ("__BUILD_IMAGE__", fields.build_image.clone()),
     ]
 }
 
@@ -282,44 +300,84 @@ fn replace_by_name(pod: &mut Map<String, Value>, key: &str, added: Vec<Map<Strin
     }
 }
 
-fn mark_managed(job: &mut Value) {
+fn mark_managed(job: &mut Value, kind: RunKind) {
     for pointer in LABEL_POINTERS {
         if let Some(labels) = job.pointer_mut(pointer).and_then(Value::as_object_mut) {
             labels.remove(APP_LABEL);
             labels.insert(MANAGED_BY_LABEL.to_owned(), Value::from(MANAGER));
+            labels.insert(KIND_LABEL.to_owned(), Value::from(kind.as_str()));
         }
     }
 }
 
 pub fn fields(
     project: &Project,
-    new: &NewRun,
+    new: &NewWorkerAgent,
     agent: &AgentId,
     image: &str,
     archive: TaskArchiveUrls,
     now: OffsetDateTime,
 ) -> TemplateFields {
-    let kube_task = kube_name(&new.task);
-    let run = run_stamp(now);
     TemplateFields {
-        name: kube_task,
-        task: new.task.to_string(),
-        run,
-        project: project_label(project),
-        project_id: project.id.to_string(),
         agent_id: agent.to_string(),
-        repo: format!("{GITHUB}/{}.git", project.repo.as_str()),
         base: new.base.as_str().to_owned(),
         git_name: new.author.name.as_str().to_owned(),
         git_email: new.author.email.to_string(),
-        image: image.to_owned(),
         command: new.command.name().as_str().to_owned(),
         cmd: new.command.shell_line(),
         env: new.env.clone(),
-        class: new.class.clone(),
         archive_get: archive.get,
         archive_put: archive.put,
         setup: new.setup.clone(),
+        ..common_fields(project, &new.task, &new.class, image, now)
+    }
+}
+
+pub fn check_run_fields(
+    project: &Project,
+    new: &NewCheckRun,
+    manifest: &Manifest,
+    image: &str,
+    now: OffsetDateTime,
+) -> TemplateFields {
+    TemplateFields {
+        setup: manifest.setup.clone(),
+        sha: new.sha.as_str().to_owned(),
+        checks: manifest.full_checks_text(),
+        build_image: if new.build_image { "yes" } else { "no" }.to_owned(),
+        ..common_fields(project, &new.task, &new.class, image, now)
+    }
+}
+
+fn common_fields(
+    project: &Project,
+    task: &TaskId,
+    class: &ClassName,
+    image: &str,
+    now: OffsetDateTime,
+) -> TemplateFields {
+    TemplateFields {
+        name: kube_name(task),
+        task: task.to_string(),
+        run: run_stamp(now),
+        project: project_label(project),
+        project_id: project.id.to_string(),
+        agent_id: String::new(),
+        repo: format!("{GITHUB}/{}.git", project.repo.as_str()),
+        base: String::new(),
+        git_name: String::new(),
+        git_email: String::new(),
+        image: image.to_owned(),
+        command: String::new(),
+        cmd: String::new(),
+        env: BTreeMap::new(),
+        class: class.clone(),
+        archive_get: String::new(),
+        archive_put: String::new(),
+        setup: String::new(),
+        sha: String::new(),
+        checks: String::new(),
+        build_image: String::new(),
     }
 }
 

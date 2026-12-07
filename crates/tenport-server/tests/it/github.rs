@@ -38,6 +38,7 @@ struct Seen {
     status_writes_retry_after: u64,
     comparisons: BTreeMap<String, String>,
     workflows: BTreeMap<String, String>,
+    manifests: BTreeMap<String, String>,
     branches_with_required_checks: BTreeSet<String>,
 }
 
@@ -224,6 +225,11 @@ impl FakeGithub {
     pub fn add_workflow(&self, name: &str, text: &str) {
         let mut seen = self.seen.lock().unwrap();
         seen.workflows.insert(name.to_owned(), text.to_owned());
+    }
+
+    pub fn add_manifest(&self, sha: &str, text: &str) {
+        let mut seen = self.seen.lock().unwrap();
+        seen.manifests.insert(sha.to_owned(), text.to_owned());
     }
 
     pub fn require_status_checks(&self, branch: &str) {
@@ -546,6 +552,7 @@ async fn compare(
 }
 
 const WORKFLOWS_FOLDER: &str = ".github/workflows";
+const MANIFEST_FILE: &str = "tenbox.yaml";
 
 async fn branch_rules(
     State(seen): State<Arc<Mutex<Seen>>>,
@@ -564,8 +571,19 @@ async fn branch_rules(
 async fn contents(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, path)): Path<(String, String, String)>,
+    Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, StatusCode> {
     let seen = seen.lock().unwrap();
+    if path == MANIFEST_FILE {
+        let sha = query.get("ref").ok_or(StatusCode::NOT_FOUND)?;
+        let text = seen.manifests.get(sha).ok_or(StatusCode::NOT_FOUND)?;
+        return Ok(Json(json!({
+            "type": "file",
+            "path": path,
+            "encoding": "base64",
+            "content": base64_in_lines(text)
+        })));
+    }
     if path == WORKFLOWS_FOLDER {
         return workflow_entries(&seen.workflows);
     }
