@@ -59,12 +59,37 @@ fn is_repo_name(name: &str) -> bool {
 
 parsed_text!(Repo, RepoError);
 
+const MAX_DESCRIPTION_LENGTH: usize = 200;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(try_from = "String", into = "String")]
+#[sqlx(transparent)]
+pub struct Description(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a description is 1 to {MAX_DESCRIPTION_LENGTH} characters")]
+pub struct DescriptionError;
+
+impl Description {
+    pub fn parse(raw: &str) -> Result<Self, DescriptionError> {
+        let length = raw.chars().count();
+        if (1..=MAX_DESCRIPTION_LENGTH).contains(&length) {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(DescriptionError)
+        }
+    }
+}
+
+parsed_text!(Description, DescriptionError);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     pub id: ProjectId,
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    pub description: Option<Description>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +136,8 @@ pub struct ProjectAdded {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Description>,
 }
 
 impl From<ProjectAdded> for Project {
@@ -120,6 +147,7 @@ impl From<ProjectAdded> for Project {
             organization: added.organization,
             name: added.name,
             repo: added.repo,
+            description: added.description,
         }
     }
 }

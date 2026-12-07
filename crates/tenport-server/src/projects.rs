@@ -14,9 +14,9 @@ use crate::name::Name;
 use crate::tracker::TrackerSettings;
 
 pub use model::{
-    Project, ProjectAdded, ProjectId, ProjectSecret, ProjectsEvent, Repo, RepoError, SecretChanged,
-    SecretDeleted, SecretState, SecretValue, SecretValueError, TrackerChanged, TrackerDeleted,
-    project_secret,
+    Description, Project, ProjectAdded, ProjectId, ProjectSecret, ProjectsEvent, Repo, RepoError,
+    SecretChanged, SecretDeleted, SecretState, SecretValue, SecretValueError, TrackerChanged,
+    TrackerDeleted, project_secret,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +49,7 @@ pub struct NewProject {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    pub description: Option<Description>,
 }
 
 pub async fn add(db: &Db, user: &UserId, project: NewProject) -> Result<Project, ProjectsError> {
@@ -58,6 +59,7 @@ pub async fn add(db: &Db, user: &UserId, project: NewProject) -> Result<Project,
         organization: project.organization,
         name: project.name,
         repo: project.repo,
+        description: project.description,
     };
     let event = Event::Projects(ProjectsEvent::ProjectAdded(added.clone()));
     events::append(db, Actor::User(user.clone()), event).await?;
