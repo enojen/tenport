@@ -32,6 +32,8 @@ RUN mkdir -p etc/tenport/try data \
 FROM scratch
 COPY --from=build /src/target/release/tenport /tenport
 COPY --from=try-files /out/etc/tenport/try /etc/tenport/try
+COPY crates/tenport-server/tests/run-template /etc/tenport/run-template
+COPY crates/tenport-server/tests/run-services /etc/tenport/run-services
 COPY --from=try-files --chown=65534:65534 /out/data /data
 USER 65534:65534
 ENV TENPORT_LISTEN=0.0.0.0:8080

@@ -17,12 +17,13 @@ mod run_credentials;
 mod runs;
 mod sse;
 mod tasks;
+mod tries;
 
 use std::sync::Arc;
 
 use ring::hmac;
 
-use crate::cluster::Cluster;
+use crate::cluster::{Cluster, FakeCluster};
 use crate::db::Db;
 use crate::pull_requests::PullRequests;
 use crate::run_credentials::{InjectorToken, RunCredentials};
@@ -45,4 +46,5 @@ pub struct AppState {
     pub injector_token: Arc<InjectorToken>,
     pub limiter: Arc<Limiter>,
     pub github_webhook_secret: Option<hmac::Key>,
+    pub fake_cluster: Option<Arc<FakeCluster>>,
 }
