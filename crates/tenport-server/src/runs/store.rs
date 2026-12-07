@@ -2,7 +2,11 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::command::CommandName;
-use super::model::{ClassName, Finish, FinishedPhase, Run, RunFinished, RunName, RunStarted};
+use super::model::{
+    ClassName, Finish, FinishedPhase, Run, RunCaller, RunFinished, RunName, RunStarted,
+    RunTokenAdded,
+};
+use crate::accounts::TokenHash;
 use crate::agents::AgentId;
 use crate::events::Stamp;
 use crate::projects::ProjectId;
@@ -75,6 +79,43 @@ pub async fn insert_run(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+pub async fn insert_run_token(
+    conn: &mut SqliteConnection,
+    added: &RunTokenAdded,
+    stamp: &Stamp<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "insert into run_tokens (hash, run, project_id, task_id, user_id, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?, ?)",
+        added.hash,
+        added.run,
+        added.project,
+        added.task,
+        added.user,
+        stamp.at,
+        stamp.actor,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn find_unfinished_run_caller_by_token_hash(
+    executor: impl SqliteExecutor<'_>,
+    hash: &TokenHash,
+) -> Result<Option<RunCaller>, sqlx::Error> {
+    sqlx::query_as!(
+        RunCaller,
+        r#"select run_tokens.run as "run: _", run_tokens.project_id as "project: _",
+                  run_tokens.task_id as "task: _", run_tokens.user_id as "user: _"
+           from run_tokens join runs on runs.name = run_tokens.run
+           where run_tokens.hash = ? and runs.finished_at is null"#,
+        hash,
+    )
+    .fetch_optional(executor)
+    .await
 }
 
 pub async fn update_run_finish(

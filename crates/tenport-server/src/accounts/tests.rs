@@ -137,3 +137,12 @@ fn an_event_with_a_bad_github_login_does_not_read() {
     });
     assert!(serde_json::from_value::<AccountsEvent>(body).is_err());
 }
+
+#[test]
+fn a_token_for_a_run_has_its_own_prefix_and_reads_back() {
+    let token = Token::random_for_run();
+    assert!(token.expose().starts_with("tbxr_"));
+    assert!(token.is_for_run());
+    assert!(!Token::random().is_for_run());
+    assert_eq!(Token::parse(token.expose()).unwrap().hash(), token.hash());
+}

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::accounts::{TokenHash, UserId};
 use crate::agents::AgentId;
 use crate::cluster::{JobName, JobPhase};
 use crate::name::parsed_text;
@@ -112,6 +113,8 @@ pub enum RunsEvent {
     RunStarted(RunStarted),
     #[serde(rename = "run.finished")]
     RunFinished(RunFinished),
+    #[serde(rename = "run_token.added")]
+    RunTokenAdded(RunTokenAdded),
 }
 
 impl RunsEvent {
@@ -119,6 +122,7 @@ impl RunsEvent {
         match self {
             Self::RunStarted(_) => "run.started",
             Self::RunFinished(_) => "run.finished",
+            Self::RunTokenAdded(_) => "run_token.added",
         }
     }
 
@@ -126,6 +130,7 @@ impl RunsEvent {
         match self {
             Self::RunStarted(started) => format!("run:{}", started.run),
             Self::RunFinished(finished) => format!("run:{}", finished.run),
+            Self::RunTokenAdded(added) => format!("run:{}", added.run),
         }
     }
 }
@@ -139,6 +144,23 @@ pub struct RunStarted {
     pub class: ClassName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunTokenAdded {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub run: RunName,
+    pub user: UserId,
+    pub hash: TokenHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCaller {
+    pub run: RunName,
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub user: UserId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

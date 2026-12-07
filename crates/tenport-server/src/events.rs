@@ -14,7 +14,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::db::Db;
 use crate::{accounts, agents, projects, reports, runs, tasks};
 
-pub use model::{Actor, Entry, Event, EventId};
+pub use model::{Actor, ActorError, Entry, Event, EventId};
 
 const APPEND_ATTEMPTS: u32 = 5;
 const UNIQUE_POSITION: &str = "events.position";

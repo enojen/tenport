@@ -12,7 +12,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::AppState;
-use super::auth::CurrentUser;
+use super::auth::{Caller, CurrentUser};
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem, RunNotFound};
 use super::extract::{Json, Path, Query};
 use super::limits::LogStreamPermit;
@@ -81,18 +81,23 @@ pub struct Run {
     responses(
         (status = CREATED, description = "The Job of the run is created", body = Run),
         (status = BAD_REQUEST, description = "The body is not a valid run: an unknown command, class or service; or the user has no agent (code no-agent)", body = Problem, content_type = PROBLEM_JSON),
-        (status = FORBIDDEN, response = NotMember),
+        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token names another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The run names an agent the user does not have", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "A Job of the task still runs (code machine-busy)", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn start_run(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     Json(body): Json<NewRun>,
 ) -> Result<(StatusCode, Json<Run>), HttpError> {
     let new = new_run(body)?;
-    let start = async move { state.runs.start(&state.db, &user.id, new).await };
+    let start = async move {
+        match caller {
+            Caller::User(user) => state.runs.start(&state.db, &user.id, new).await,
+            Caller::Run(caller) => state.runs.start_next(&state.db, &caller, new).await,
+        }
+    };
     let run = tokio::spawn(start).await.map_err(HttpError::internal)??;
     Ok((StatusCode::CREATED, Json(run.into())))
 }
@@ -270,6 +275,7 @@ impl From<RunsError> for HttpError {
             RunsError::NotStarted { .. } => Self::BoxNotStarted(error.to_string()),
             RunsError::JobGone { .. } => Self::JobGone(error.to_string()),
             RunsError::Busy { .. } => Self::MachineBusy(error.to_string()),
+            RunsError::NotOwnTask { .. } => Self::Forbidden(error.to_string()),
             RunsError::Template(
                 runs::TemplateError::NoClass { .. } | runs::TemplateError::NoService { .. },
             ) => Self::BadRequest(error.to_string()),

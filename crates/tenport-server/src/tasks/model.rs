@@ -174,7 +174,7 @@ impl TasksEvent {
         }
     }
 
-    fn task(&self) -> &TaskId {
+    pub fn task(&self) -> &TaskId {
         match self {
             Self::TaskStarted(started) => &started.task,
             Self::TaskClosed(closed) => &closed.task,

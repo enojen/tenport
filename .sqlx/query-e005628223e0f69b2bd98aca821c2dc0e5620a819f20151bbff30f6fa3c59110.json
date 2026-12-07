@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "select run_tokens.run as \"run: _\", run_tokens.project_id as \"project: _\",\n                  run_tokens.task_id as \"task: _\", run_tokens.user_id as \"user: _\"\n           from run_tokens join runs on runs.name = run_tokens.run\n           where run_tokens.hash = ? and runs.finished_at is null",
+  "describe": {
+    "columns": [
+      {
+        "name": "run: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "run_tokens",
+            "name": "run"
+          }
+        }
+      },
+      {
+        "name": "project: _",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "run_tokens",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: _",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "run_tokens",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "user: _",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "run_tokens",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e005628223e0f69b2bd98aca821c2dc0e5620a819f20151bbff30f6fa3c59110"
+}

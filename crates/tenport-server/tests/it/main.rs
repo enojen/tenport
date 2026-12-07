@@ -13,6 +13,7 @@ mod projects;
 mod pull_requests;
 mod reports;
 mod run_credentials;
+mod run_tokens;
 mod runs;
 mod secrets;
 mod server;
