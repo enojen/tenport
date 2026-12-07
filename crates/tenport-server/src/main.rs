@@ -101,7 +101,7 @@ async fn serve() -> anyhow::Result<()> {
         );
     }
     let db = db::open(&config.database).await?;
-    let cluster = connect_cluster(&config).await?;
+    let (cluster, fake_cluster) = connect_cluster(&config).await?;
     if let Mode::Try { token } = &config.mode {
         add_try_user(&db, token.clone()).await?;
     }
@@ -179,6 +179,7 @@ async fn serve() -> anyhow::Result<()> {
         injector_token: Arc::new(injector_token),
         limiter: Arc::new(Limiter::new(Limits::default())),
         github_webhook_secret,
+        fake_cluster,
     };
     axum::serve(listener, http::router(state))
         .with_graceful_shutdown(stopped(terminate))
@@ -187,17 +188,19 @@ async fn serve() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn connect_cluster(config: &Config) -> anyhow::Result<Arc<dyn Cluster>> {
+async fn connect_cluster(
+    config: &Config,
+) -> anyhow::Result<(Arc<dyn Cluster>, Option<Arc<FakeCluster>>)> {
     if let Mode::Try { .. } = config.mode {
         tracing::info!("TENPORT_MODE is try: the runs go to a fake cluster");
-        let cluster = FakeCluster::default();
+        let cluster = Arc::new(FakeCluster::default());
         cluster.set_scale(&buildkit_statefulset(config), 0);
-        return Ok(Arc::new(cluster));
+        return Ok((cluster.clone(), Some(cluster)));
     }
     let cluster = KubeCluster::connect(&config.run_namespace)
         .await
         .context("cannot reach the Kubernetes API")?;
-    Ok(Arc::new(cluster))
+    Ok((Arc::new(cluster), None))
 }
 
 fn buildkit_statefulset(config: &Config) -> StatefulSetRef {

@@ -397,6 +397,13 @@
         ],
         "type": "object"
       },
+      "EndedJobPhase": {
+        "enum": [
+          "Succeeded",
+          "Failed"
+        ],
+        "type": "string"
+      },
       "GatePassed": {
         "additionalProperties": {},
         "properties": {
@@ -453,6 +460,24 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "JobPhaseChange": {
+        "properties": {
+          "phase": {
+            "$ref": "#/components/schemas/EndedJobPhase"
+          },
+          "reason": {
+            "example": "DeadlineExceeded",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "phase"
         ],
         "type": "object"
       },
@@ -2984,6 +3009,22 @@
             ]
           }
         ]
+      },
+      "Tick": {
+        "properties": {
+          "buildkit_scaled_down": {
+            "type": "boolean"
+          },
+          "finished_runs": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finished_runs",
+          "buildkit_scaled_down"
+        ],
+        "type": "object"
       },
       "TrackerKind": {
         "enum": [
@@ -5719,6 +5760,123 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/try/jobs/{name}": {
+      "post": {
+        "operationId": "end_job",
+        "parameters": [
+          {
+            "description": "The name of the job, the same as the name of its run",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobPhaseChange"
+              }
+            }
+          },
+          "description": "The phase the job of the fake cluster ends in. `reason` is the reason of a Failed job, as Kubernetes gives it, such as DeadlineExceeded; the run shows it as its reason, except BackoffLimitExceeded, where the run shows the reason of its pod",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The job has the new phase. Tenport records the finish of its run at the next tick"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A phase other than Succeeded or Failed, or a reason with Succeeded"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not in try mode, or the fake cluster has no such job"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/try/tick": {
+      "post": {
+        "operationId": "tick",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tick"
+                }
+              }
+            },
+            "description": "The background work ran once, in this order: the finished runs are recorded, the queued commit statuses are written, the queued tracker status changes are sent, and buildkitd is scaled down when it is idle. `finished_runs` counts the runs whose finish was recorded"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not in try mode"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "GitHub or ClickUp did not answer, or answered with an error"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"

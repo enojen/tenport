@@ -55,6 +55,10 @@ impl FakeCluster {
             .collect()
     }
 
+    pub fn has_job(&self, job: &JobName) -> bool {
+        lock(&self.jobs).contains_key(job)
+    }
+
     pub fn set_phase(&self, job: &JobName, phase: JobPhase) {
         if let Some(fake) = lock(&self.jobs).get_mut(job) {
             fake.phase = phase;
