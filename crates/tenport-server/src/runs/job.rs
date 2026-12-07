@@ -30,6 +30,7 @@ const APP_LABEL: &str = "app";
 const LABEL_POINTERS: [&str; 2] = ["/metadata/labels", "/spec/template/metadata/labels"];
 const POD_SPEC_POINTER: &str = "/spec/template/spec";
 const INIT_CONTAINERS: &str = "initContainers";
+const CONTAINERS: &str = "containers";
 const VOLUMES: &str = "volumes";
 const NAME_KEY: &str = "name";
 const BACKING_SERVICE_CPU_REQUEST: &str = "100m";
@@ -80,6 +81,8 @@ pub enum TemplateError {
     NoClass { path: PathBuf, class: ClassName },
     #[error("there is no service {service}")]
     NoService { service: ServiceName },
+    #[error("the service {service} of compose.yaml has the name of a container of the pod")]
+    BackingServiceNameTaken { service: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,7 +163,7 @@ impl RunTemplate {
         let pairs = placeholders(fields, &resources, NO_ENV);
         let path = self.dir.join(CHECK_RUN_FILE);
         let mut job = fill(read_yaml::<Value>(&path).await?, &pairs);
-        add_backing_services(&mut job, backing_services);
+        add_backing_services(&mut job, backing_services)?;
         mark_managed(&mut job, RunKind::CheckRun);
         serde_json::from_value(job).map_err(|error| invalid(&path, error))
     }
@@ -297,15 +300,38 @@ fn add_services(job: &mut Value, patches: Vec<ServicePodSpec>) {
     }
 }
 
-fn add_backing_services(job: &mut Value, backing_services: &[BackingService]) {
+fn add_backing_services(
+    job: &mut Value,
+    backing_services: &[BackingService],
+) -> Result<(), TemplateError> {
     let Some(pod) = job
         .pointer_mut(POD_SPEC_POINTER)
         .and_then(Value::as_object_mut)
     else {
-        return;
+        return Ok(());
     };
+    let taken = container_names(pod);
+    if let Some(service) = backing_services
+        .iter()
+        .find(|service| taken.contains(&service.name))
+    {
+        return Err(TemplateError::BackingServiceNameTaken {
+            service: service.name.clone(),
+        });
+    }
     let sidecars = backing_services.iter().map(backing_service_sidecar);
     replace_by_name(pod, INIT_CONTAINERS, sidecars.collect());
+    Ok(())
+}
+
+fn container_names(pod: &Map<String, Value>) -> Vec<String> {
+    [INIT_CONTAINERS, CONTAINERS]
+        .iter()
+        .filter_map(|key| pod.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|container| container.get(NAME_KEY).and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn backing_service_sidecar(service: &BackingService) -> Map<String, Value> {

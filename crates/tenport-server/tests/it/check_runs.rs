@@ -585,3 +585,14 @@ async fn a_second_service_with_build_is_a_bad_request_that_names_the_service() {
     assert!(detail.contains("worker"), "{detail}");
     assert!(detail.contains("build"), "{detail}");
 }
+
+#[tokio::test]
+async fn a_compose_service_named_like_a_container_of_the_pod_is_a_bad_request() {
+    for name in ["processes", "box"] {
+        let compose = format!("services:\n  {name}:\n    image: x\n");
+
+        let detail = problem_of_compose(&compose).await;
+
+        assert!(detail.contains(name), "{detail}");
+    }
+}
