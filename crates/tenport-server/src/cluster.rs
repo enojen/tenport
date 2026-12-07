@@ -9,7 +9,7 @@ pub use fake::FakeCluster;
 pub use kube_api::KubeCluster;
 pub use model::{
     ClusterError, CreatedJob, JobName, JobPhase, JobState, JobUid, LogReader, PodName, PodState,
-    SecretName,
+    SecretName, StatefulSetRef,
 };
 
 pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
@@ -56,6 +56,15 @@ pub trait Cluster: Send + Sync {
         secret: &'a SecretName,
         key: &'a str,
     ) -> BoxFuture<'a, Result<bool, ClusterError>>;
+    fn read_scale<'a>(
+        &'a self,
+        statefulset: &'a StatefulSetRef,
+    ) -> BoxFuture<'a, Result<u32, ClusterError>>;
+    fn write_scale<'a>(
+        &'a self,
+        statefulset: &'a StatefulSetRef,
+        replicas: u32,
+    ) -> BoxFuture<'a, Result<(), ClusterError>>;
     fn create_job_secret<'a>(
         &'a self,
         secret: &'a SecretName,

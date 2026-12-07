@@ -172,3 +172,37 @@ fn reads_the_file_of_the_github_webhook_secret() {
         Some(PathBuf::from("/github/webhook-secret"))
     );
 }
+
+#[test]
+fn buildkitd_is_the_statefulset_buildkitd_of_the_namespace_buildkit_idle_for_30_minutes_by_default()
+{
+    let config = config(&[(DATABASE, "tenport.db")]).unwrap();
+    assert_eq!(config.buildkit_namespace, "buildkit");
+    assert_eq!(config.buildkit_statefulset, "buildkitd");
+    assert_eq!(config.buildkit_idle, Duration::from_secs(30 * 60));
+}
+
+#[test]
+fn reads_the_buildkitd_settings_that_are_set() {
+    let config = config(&[
+        (DATABASE, "tenport.db"),
+        (BUILDKIT_NAMESPACE, "builds"),
+        (BUILDKIT_STATEFULSET, "daemon"),
+        (BUILDKIT_IDLE_SECONDS, "90"),
+    ])
+    .unwrap();
+    assert_eq!(config.buildkit_namespace, "builds");
+    assert_eq!(config.buildkit_statefulset, "daemon");
+    assert_eq!(config.buildkit_idle, Duration::from_secs(90));
+}
+
+#[test]
+fn refuses_an_idle_time_that_is_not_a_number_of_seconds() {
+    assert_eq!(
+        config(&[(DATABASE, "tenport.db"), (BUILDKIT_IDLE_SECONDS, "soon")]),
+        Err(ConfigError::BadSeconds {
+            name: BUILDKIT_IDLE_SECONDS,
+            value: "soon".to_owned()
+        })
+    );
+}

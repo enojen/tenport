@@ -42,6 +42,12 @@ impl SecretName {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StatefulSetRef {
+    pub namespace: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JobUid(String);
 
@@ -106,6 +112,10 @@ pub enum ClusterError {
     NoPod(PodName),
     #[error("a key of the Secret {} is not UTF-8 text", .0.as_str())]
     NotText(SecretName),
+    #[error("the StatefulSet {}/{} is gone", .0.namespace, .0.name)]
+    NoStatefulSet(StatefulSetRef),
+    #[error("the scale of the StatefulSet {}/{} has no replica count", .0.namespace, .0.name)]
+    NoReplicas(StatefulSetRef),
     #[error("kubernetes: {0}")]
     Kube(#[source] kube::Error),
 }

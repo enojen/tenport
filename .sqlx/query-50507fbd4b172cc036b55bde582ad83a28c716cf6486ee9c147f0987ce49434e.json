@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select max(finished_at) as \"finished_at: OffsetDateTime\" from runs where kind = 'check-run'",
+  "describe": {
+    "columns": [
+      {
+        "name": "finished_at: OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "50507fbd4b172cc036b55bde582ad83a28c716cf6486ee9c147f0987ce49434e"
+}

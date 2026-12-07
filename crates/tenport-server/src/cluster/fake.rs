@@ -12,7 +12,7 @@ use k8s_openapi::api::batch::v1::Job;
 use super::Cluster;
 use super::model::{
     ClusterError, CreatedJob, JobName, JobPhase, JobState, JobUid, LogReader, PodName, PodState,
-    SecretName,
+    SecretName, StatefulSetRef,
 };
 
 type SecretData = BTreeMap<String, String>;
@@ -22,6 +22,9 @@ pub struct FakeCluster {
     jobs: Mutex<BTreeMap<JobName, FakeJob>>,
     secrets: Mutex<BTreeMap<SecretName, SecretData>>,
     secret_owners: Mutex<BTreeMap<SecretName, CreatedJob>>,
+    scales: Mutex<BTreeMap<StatefulSetRef, u32>>,
+    scale_writes: Mutex<Vec<u32>>,
+    scale_broken: Mutex<bool>,
     create_time: Duration,
 }
 
@@ -82,8 +85,36 @@ impl FakeCluster {
         lock(&self.secret_owners).get(name).cloned()
     }
 
+    pub fn set_scale(&self, statefulset: &StatefulSetRef, replicas: u32) {
+        lock(&self.scales).insert(statefulset.clone(), replicas);
+    }
+
+    pub fn scale_of(&self, statefulset: &StatefulSetRef) -> Option<u32> {
+        lock(&self.scales).get(statefulset).copied()
+    }
+
+    pub fn scale_writes(&self) -> Vec<u32> {
+        lock(&self.scale_writes).clone()
+    }
+
+    pub fn break_scale(&self) {
+        *lock(&self.scale_broken) = true;
+    }
+
     pub fn uid_of(job: &JobName) -> JobUid {
         JobUid::new(format!("uid-of-{}", job.as_str()))
+    }
+}
+
+impl FakeCluster {
+    fn working_scale(&self, statefulset: &StatefulSetRef) -> Result<u32, ClusterError> {
+        if *lock(&self.scale_broken) {
+            return Err(ClusterError::NoStatefulSet(statefulset.clone()));
+        }
+        lock(&self.scales)
+            .get(statefulset)
+            .copied()
+            .ok_or_else(|| ClusterError::NoStatefulSet(statefulset.clone()))
     }
 }
 
@@ -199,6 +230,26 @@ impl Cluster for FakeCluster {
             .get_mut(secret)
             .is_some_and(|data| data.remove(key).is_some());
         ready(Ok(deleted)).boxed()
+    }
+
+    fn read_scale<'a>(
+        &'a self,
+        statefulset: &'a StatefulSetRef,
+    ) -> BoxFuture<'a, Result<u32, ClusterError>> {
+        let scale = self.working_scale(statefulset);
+        ready(scale).boxed()
+    }
+
+    fn write_scale<'a>(
+        &'a self,
+        statefulset: &'a StatefulSetRef,
+        replicas: u32,
+    ) -> BoxFuture<'a, Result<(), ClusterError>> {
+        let written = self.working_scale(statefulset).map(|_| {
+            lock(&self.scales).insert(statefulset.clone(), replicas);
+            lock(&self.scale_writes).push(replicas);
+        });
+        ready(written).boxed()
     }
 
     fn create_job_secret<'a>(

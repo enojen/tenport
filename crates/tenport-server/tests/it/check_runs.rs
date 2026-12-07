@@ -6,7 +6,7 @@ use tenport_server::cluster::{FakeCluster, JobName, SecretName};
 use tenport_server::run_credentials::RunCredentialKey;
 
 use crate::runs::{build, post_run, project_of};
-use crate::server::{INJECTOR_TOKEN, RUN_CREDENTIAL_KEY, TestServer};
+use crate::server::{INJECTOR_TOKEN, RUN_CREDENTIAL_KEY, TestServer, buildkitd};
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -397,4 +397,75 @@ async fn a_run_row_written_before_the_kind_existed_shows_worker_agent() {
     let run = get_run(&server, &token, "task-ten-9-0101-000000").await;
 
     assert_eq!(run["kind"], "worker-agent");
+}
+
+async fn scale_after_posting(
+    server: &TestServer,
+    token: &Token,
+    scale: u32,
+    body: &Value,
+) -> StatusCode {
+    server.cluster.set_scale(&buildkitd(), scale);
+    post_run(server, token, body).await.status()
+}
+
+#[tokio::test]
+async fn a_check_run_with_the_image_scales_buildkitd_from_0_to_1() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+
+    let status = scale_after_posting(&server, &token, 0, &check_run(&project)).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(server.cluster.scale_of(&buildkitd()), Some(1));
+    assert_eq!(server.cluster.scale_writes(), vec![1]);
+}
+
+#[tokio::test]
+async fn a_scale_of_buildkitd_that_is_1_already_is_not_set_again() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+
+    scale_after_posting(&server, &token, 1, &check_run(&project)).await;
+
+    assert_eq!(server.cluster.scale_writes(), Vec::<u32>::new());
+}
+
+#[tokio::test]
+async fn a_check_run_without_the_image_leaves_buildkitd_at_0() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+    let mut body = check_run(&project);
+    body["build_image"] = json!(false);
+
+    let status = scale_after_posting(&server, &token, 0, &body).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(server.cluster.scale_of(&buildkitd()), Some(0));
+}
+
+#[tokio::test]
+async fn a_worker_agent_leaves_buildkitd_at_0() {
+    let server = TestServer::start().await;
+    let token = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let project = project_of(&server, &token).await;
+
+    let status = scale_after_posting(&server, &token, 0, &build(&project)).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(server.cluster.scale_of(&buildkitd()), Some(0));
+}
+
+#[tokio::test]
+async fn a_failed_scale_of_buildkitd_does_not_stop_the_check_run() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+    server.cluster.break_scale();
+
+    let response = post_run(&server, &token, &check_run(&project)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(server.cluster.jobs().len(), 1);
 }
