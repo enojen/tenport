@@ -64,7 +64,7 @@ The image builds with the `procs` profile of the workspace: the release profile 
 binary needs no libc in the `scratch` image.
 
 `.github/workflows/procs.yml` runs both on every change to `crates/tenport-procs/` and pushes the image
-to `ghcr.io/enojen/tenport-procs` as `:<commit>`, on `main` also as `:latest`. `task/job.yaml` in the tenyard repository
+to `ghcr.io/enojen/tenport-procs` as `:<commit>`, on `main` also as `:latest`. `run/job.yaml` in the tenyard repository
 names one image by commit and digest; a new one reaches the boxes only when that line changes.
 
 ## Safety

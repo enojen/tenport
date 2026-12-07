@@ -255,7 +255,7 @@ nodes, the costs and the backups, so it goes whole in step 11.
 
 Decided (2026-11-17):
 
-- Tenport starts the Jobs. `task/job.yaml` stays in tenyard; Flux gives it to Tenport as a
+- Tenport starts the Jobs. `run/job.yaml` stays in tenyard; Flux gives it to Tenport as a
   ConfigMap. Tenport's ServiceAccount may create, read and delete Jobs and Secrets in the
   `tenbox` namespace only.
 - Tenport talks to the cluster with the `kube` crate, behind one trait with a fake for tests.
