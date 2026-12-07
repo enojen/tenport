@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select name as \"name: _\", project_id as \"project: _\", task_id as \"task: _\",\n                  command as \"command: _\", class as \"class: _\", agent_id as \"agent: _\",\n                  created_at as \"created: _\",\n                  phase as \"phase: _\", reason, exit_code as \"exit_code: _\", oom_kill, output\n           from runs\n           where project_id = ? and task_id = ?\n             and (? is null\n                  or (created_at, name) > (select created_at, name from runs where name = ?))\n           order by created_at, name\n           limit ?",
+  "query": "select name as \"name: _\", project_id as \"project: _\", task_id as \"task: _\",\n                  command as \"command?: _\", class as \"class: _\", agent_id as \"agent: _\",\n                  created_at as \"created: _\",\n                  phase as \"phase: _\", reason, exit_code as \"exit_code: _\", oom_kill, output\n           from runs\n           where name = ?",
   "describe": {
     "columns": [
       {
@@ -37,7 +37,7 @@
         }
       },
       {
-        "name": "command: _",
+        "name": "command?: _",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
@@ -137,13 +137,13 @@
       }
     ],
     "parameters": {
-      "Right": 5
+      "Right": 1
     },
     "nullable": [
       false,
       false,
       false,
-      false,
+      true,
       false,
       true,
       false,
@@ -154,5 +154,5 @@
       true
     ]
   },
-  "hash": "dbc1ba6d29970e6849b9be5065ef9f110c36990a5cbb84a114507f4d56f7dd43"
+  "hash": "7d7a57e8c399b9640ca653542c0babb7d1526b3feebd7d78a6aff82d4a960c31"
 }

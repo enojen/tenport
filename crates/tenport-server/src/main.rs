@@ -129,6 +129,7 @@ async fn serve() -> anyhow::Result<()> {
         config.box_image,
         task_archives.clone(),
         run_credentials.clone(),
+        pull_requests.clone(),
     );
     let listener = TcpListener::bind(config.listen)
         .await

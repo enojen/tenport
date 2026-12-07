@@ -95,6 +95,7 @@ impl TestServer {
             cluster.clone(),
             task_archives.clone(),
             run_credentials.clone(),
+            pull_requests.clone(),
         );
         let app = router(AppState {
             db: db.clone(),
@@ -175,6 +176,7 @@ fn runs_on(
     cluster: Arc<FakeCluster>,
     task_archives: Arc<TaskArchiveBucket>,
     run_credentials: Arc<RunCredentials>,
+    pull_requests: Arc<PullRequests>,
 ) -> Runs {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let template = RunTemplate {
@@ -187,6 +189,7 @@ fn runs_on(
         "box:1".to_owned(),
         task_archives,
         run_credentials,
+        pull_requests,
     )
 }
 

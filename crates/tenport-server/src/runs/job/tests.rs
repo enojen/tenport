@@ -35,6 +35,9 @@ fn fields(class: &str) -> TemplateFields {
         archive_get: String::new(),
         archive_put: String::new(),
         setup: "bun install".to_owned(),
+        sha: String::new(),
+        checks: String::new(),
+        build_image: String::new(),
     }
 }
 

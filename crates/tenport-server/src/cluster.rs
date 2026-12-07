@@ -16,6 +16,7 @@ pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
 pub const MANAGER: &str = "tenport";
 pub const PROJECT_ID_LABEL: &str = "project-id";
 pub const TASK_LABEL: &str = "task";
+pub const KIND_LABEL: &str = "kind";
 pub const TENPORT_JOB_LABELS: &[(&str, &str)] = &[(MANAGED_BY_LABEL, MANAGER)];
 pub const BOX_CONTAINER: &str = "box";
 

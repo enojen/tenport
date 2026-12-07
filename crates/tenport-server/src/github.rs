@@ -72,7 +72,28 @@ pub struct GithubApp {
     key: RsaKeyPair,
     api: String,
     client: Client,
-    repo_tokens: Mutex<HashMap<Repo, RepoToken>>,
+    repo_tokens: Mutex<HashMap<(Repo, RepoAccess), RepoToken>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RepoAccess {
+    Write,
+    ReadOnly,
+}
+
+impl RepoAccess {
+    fn permissions(self) -> serde_json::Value {
+        match self {
+            Self::Write => json!({
+                "contents": "write",
+                "pull_requests": "write",
+                "issues": "write",
+                "checks": "read",
+                "statuses": "write",
+            }),
+            Self::ReadOnly => json!({ "contents": "read" }),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -121,22 +142,40 @@ impl GithubApp {
         repo: &Repo,
         now: OffsetDateTime,
     ) -> Result<RepoToken, GithubError> {
-        if let Some(token) = self.reusable_token(repo, now) {
+        self.repo_token_with(repo, RepoAccess::Write, now).await
+    }
+
+    pub async fn read_only_repo_token(
+        &self,
+        repo: &Repo,
+        now: OffsetDateTime,
+    ) -> Result<RepoToken, GithubError> {
+        self.repo_token_with(repo, RepoAccess::ReadOnly, now).await
+    }
+
+    async fn repo_token_with(
+        &self,
+        repo: &Repo,
+        access: RepoAccess,
+        now: OffsetDateTime,
+    ) -> Result<RepoToken, GithubError> {
+        let key = (repo.clone(), access);
+        if let Some(token) = self.reusable_token(&key, now) {
             return Ok(token);
         }
-        let token = self.mint_repo_token(repo, now).await?;
-        self.lock_repo_tokens().insert(repo.clone(), token.clone());
+        let token = self.mint_repo_token(repo, access, now).await?;
+        self.lock_repo_tokens().insert(key, token.clone());
         Ok(token)
     }
 
-    fn reusable_token(&self, repo: &Repo, now: OffsetDateTime) -> Option<RepoToken> {
+    fn reusable_token(&self, key: &(Repo, RepoAccess), now: OffsetDateTime) -> Option<RepoToken> {
         self.lock_repo_tokens()
-            .get(repo)
+            .get(key)
             .filter(|token| token.expires - now > TOKEN_REUSE_MARGIN)
             .cloned()
     }
 
-    fn lock_repo_tokens(&self) -> MutexGuard<'_, HashMap<Repo, RepoToken>> {
+    fn lock_repo_tokens(&self) -> MutexGuard<'_, HashMap<(Repo, RepoAccess), RepoToken>> {
         self.repo_tokens
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -145,6 +184,7 @@ impl GithubApp {
     async fn mint_repo_token(
         &self,
         repo: &Repo,
+        access: RepoAccess,
         now: OffsetDateTime,
     ) -> Result<RepoToken, GithubError> {
         let jwt = self.jwt(now)?;
@@ -161,13 +201,7 @@ impl GithubApp {
         );
         let body = json!({
             "repositories": [repo.name()],
-            "permissions": {
-                "contents": "write",
-                "pull_requests": "write",
-                "issues": "write",
-                "checks": "read",
-                "statuses": "write",
-            },
+            "permissions": access.permissions(),
         });
         let minted: Option<AccessToken> = self
             .send(self.client.post(&tokens_url).json(&body), &jwt, &tokens_url)

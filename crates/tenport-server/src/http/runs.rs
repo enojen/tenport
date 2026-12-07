@@ -22,8 +22,10 @@ use crate::agents::AgentId;
 use crate::cluster::LogReader;
 use crate::name::Name;
 use crate::projects::ProjectId;
-use crate::runs::{self, Branch, ClassName, Command, RunName, RunPhase, RunsError, ServiceName};
-use crate::tasks::TaskId;
+use crate::runs::{
+    self, Branch, ClassName, Command, RunKind, RunName, RunPhase, RunsError, ServiceName,
+};
+use crate::tasks::{CommitSha, TaskId};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -34,16 +36,18 @@ pub fn routes() -> OpenApiRouter<AppState> {
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewRun {
+    #[serde(default)]
+    kind: RunKind,
     #[schema(value_type = String)]
     project: ProjectId,
     #[schema(value_type = String, example = "TEN-301")]
     task: TaskId,
     #[schema(example = json!(["tenbox", "build", "TEN-301"]))]
-    command: Vec<String>,
-    #[schema(value_type = String, example = "main")]
-    base: Branch,
-    #[schema(value_type = String, example = "build")]
-    class: ClassName,
+    command: Option<Vec<String>>,
+    #[schema(value_type = Option<String>, example = "main")]
+    base: Option<Branch>,
+    #[schema(value_type = Option<String>, example = "build")]
+    class: Option<ClassName>,
     #[serde(default)]
     env: BTreeMap<String, String>,
     #[serde(default)]
@@ -51,9 +55,13 @@ pub struct NewRun {
     #[serde(default)]
     #[schema(value_type = Vec<String>, example = json!(["postgres"]))]
     services: Vec<ServiceName>,
-    author: Author,
+    author: Option<Author>,
     #[schema(value_type = Option<String>, example = "a-k3x9qa")]
     agent: Option<AgentId>,
+    #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    sha: Option<CommitSha>,
+    #[serde(default)]
+    build_image: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -77,10 +85,10 @@ pub struct Run {
     post,
     path = "/runs",
     security(("bearer" = [])),
-    request_body(content = NewRun, description = "One tenbox command to run in a box"),
+    request_body(content = NewRun, description = "One tenbox command to run in a box (kind worker-agent, the default), or the full tier of the checks of one commit (kind check-run)"),
     responses(
         (status = CREATED, description = "The Job of the run is created", body = Run),
-        (status = BAD_REQUEST, description = "The body is not a valid run: an unknown command, class or service; or the user has no agent (code no-agent)", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_REQUEST, description = "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent)", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token names another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The run names an agent the user does not have", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "A Job of the task still runs (code machine-busy)", body = Problem, content_type = PROBLEM_JSON),
@@ -119,7 +127,7 @@ pub struct RunState {
     #[schema(example = "TEN-301")]
     task: String,
     #[schema(example = "build")]
-    command: String,
+    command: Option<String>,
     #[schema(example = "build")]
     class: String,
     #[schema(example = "a-k3x9qa")]
@@ -276,7 +284,8 @@ impl From<RunsError> for HttpError {
             RunsError::JobGone { .. } => Self::JobGone(error.to_string()),
             RunsError::Busy { .. } => Self::MachineBusy(error.to_string()),
             RunsError::NotOwnTask { .. } => Self::Forbidden(error.to_string()),
-            RunsError::Template(
+            RunsError::Manifest(_)
+            | RunsError::Template(
                 runs::TemplateError::NoClass { .. } | runs::TemplateError::NoService { .. },
             ) => Self::BadRequest(error.to_string()),
             other => Self::internal(other),
@@ -291,7 +300,7 @@ impl From<runs::RunState> for RunState {
             name: run.name.to_string(),
             project: run.project.to_string(),
             task: run.task.to_string(),
-            command: run.command.as_str().to_owned(),
+            command: run.command.map(|command| command.as_str().to_owned()),
             class: run.class.as_str().to_owned(),
             agent: run.agent.map(|agent| agent.to_string()),
             created: run.created,
@@ -305,23 +314,69 @@ impl From<runs::RunState> for RunState {
 }
 
 fn new_run(body: NewRun) -> Result<runs::NewRun, HttpError> {
-    let command = Command::parse(body.command, &body.task)
+    match body.kind {
+        RunKind::WorkerAgent => worker_agent_run(body).map(runs::NewRun::WorkerAgent),
+        RunKind::CheckRun => check_run(body).map(runs::NewRun::CheckRun),
+    }
+}
+
+fn worker_agent_run(body: NewRun) -> Result<runs::NewWorkerAgent, HttpError> {
+    let command = required(body.command, "command")?;
+    let command = Command::parse(command, &body.task)
         .map_err(|error| HttpError::BadRequest(format!("command: {error}")))?;
-    Ok(runs::NewRun {
+    let author = required(body.author, "author")?;
+    Ok(runs::NewWorkerAgent {
         project: body.project,
         task: body.task,
         command,
-        base: body.base,
-        class: body.class,
+        base: required(body.base, "base")?,
+        class: required(body.class, "class")?,
         env: body.env,
         setup: body.setup,
         services: body.services,
         author: runs::Author {
-            name: body.author.name,
-            email: body.author.email,
+            name: author.name,
+            email: author.email,
         },
         agent: body.agent,
     })
+}
+
+fn check_run(body: NewRun) -> Result<runs::NewCheckRun, HttpError> {
+    let not_taken = fields_a_check_run_does_not_take(&body);
+    if !not_taken.is_empty() {
+        return Err(HttpError::BadRequest(format!(
+            "a check run does not take {}: Tenport reads them from tenbox.yaml or does not use them",
+            not_taken.join(", ")
+        )));
+    }
+    Ok(runs::NewCheckRun {
+        project: body.project,
+        task: body.task,
+        class: body.class.unwrap_or_else(ClassName::of_check_run),
+        sha: required(body.sha, "sha")?,
+        build_image: body.build_image,
+    })
+}
+
+fn fields_a_check_run_does_not_take(body: &NewRun) -> Vec<&'static str> {
+    let given = [
+        ("command", body.command.is_some()),
+        ("base", body.base.is_some()),
+        ("env", !body.env.is_empty()),
+        ("setup", !body.setup.is_empty()),
+        ("services", !body.services.is_empty()),
+        ("author", body.author.is_some()),
+        ("agent", body.agent.is_some()),
+    ];
+    given
+        .into_iter()
+        .filter_map(|(field, is_given)| is_given.then_some(field))
+        .collect()
+}
+
+fn required<T>(value: Option<T>, field: &str) -> Result<T, HttpError> {
+    value.ok_or_else(|| HttpError::BadRequest(format!("missing field `{field}`")))
 }
 
 impl From<runs::Run> for Run {

@@ -1,6 +1,7 @@
 mod command;
 mod finish;
 mod job;
+mod manifest;
 mod model;
 mod run_token;
 mod store;
@@ -17,9 +18,11 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::accounts::{Email, Token, UserId};
 use crate::agents::{self, AgentId, AgentsError};
+use crate::pull_requests::{PullRequests, PullRequestsError};
 use crate::run_credentials::{RUN_PLACEHOLDER_KEY, RunCredentials, run_placeholder_secret};
 use crate::task_archives::TaskArchiveBucket;
 use futures::future::try_join_all;
+use k8s_openapi::api::batch::v1::Job;
 use run_token::CreatedRun;
 
 use crate::cluster::{
@@ -30,15 +33,20 @@ use crate::db::Db;
 use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
 use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError};
-use crate::tasks::TaskId;
+use crate::tasks::{CommitSha, TaskId};
+
+use manifest::Manifest;
 
 pub use command::{Command, CommandError, CommandName, command_rules};
 pub use job::{RunTemplate, TemplateError};
+pub use manifest::ManifestError;
 pub use model::{
     Branch, BranchError, ClassName, ClassNameError, Finish, FinishedPhase, Run, RunCaller,
-    RunFinished, RunName, RunNameError, RunPhase, RunStarted, RunState, RunTokenAdded, RunsEvent,
-    ServiceName, ServiceNameError,
+    RunFinished, RunKind, RunName, RunNameError, RunPhase, RunStarted, RunState, RunTokenAdded,
+    RunsEvent, ServiceName, ServiceNameError,
 };
+
+const MANIFEST_FILE: &str = "tenbox.yaml";
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunsError {
@@ -57,6 +65,10 @@ pub enum RunsError {
     NotOwnTask { run: RunName },
     #[error("task {task} still runs on the cluster: {}; wait until it ends", jobs.join(", "))]
     Busy { task: TaskId, jobs: Vec<String> },
+    #[error(transparent)]
+    Manifest(#[from] ManifestError),
+    #[error(transparent)]
+    PullRequests(Box<PullRequestsError>),
     #[error(transparent)]
     Template(#[from] TemplateError),
     #[error(transparent)]
@@ -85,7 +97,38 @@ pub struct Author {
 }
 
 #[derive(Debug, Clone)]
-pub struct NewRun {
+pub enum NewRun {
+    WorkerAgent(NewWorkerAgent),
+    CheckRun(NewCheckRun),
+}
+
+impl NewRun {
+    fn project(&self) -> &ProjectId {
+        match self {
+            Self::WorkerAgent(new) => &new.project,
+            Self::CheckRun(new) => &new.project,
+        }
+    }
+
+    fn task(&self) -> &TaskId {
+        match self {
+            Self::WorkerAgent(new) => &new.task,
+            Self::CheckRun(new) => &new.task,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NewCheckRun {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub class: ClassName,
+    pub sha: CommitSha,
+    pub build_image: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewWorkerAgent {
     pub project: ProjectId,
     pub task: TaskId,
     pub command: Command,
@@ -105,9 +148,17 @@ struct Starter<'a> {
 
 struct Start<'a> {
     project: &'a Project,
-    new: &'a NewRun,
-    agent: &'a AgentId,
+    task: &'a TaskId,
     own_run: Option<&'a RunName>,
+    job: Job,
+}
+
+struct Launch {
+    job: Job,
+    kind: RunKind,
+    command: Option<CommandName>,
+    class: ClassName,
+    agent: Option<AgentId>,
 }
 
 pub struct Runs {
@@ -116,6 +167,7 @@ pub struct Runs {
     box_image: String,
     task_archives: Arc<TaskArchiveBucket>,
     run_credentials: Arc<RunCredentials>,
+    pull_requests: Arc<PullRequests>,
     start_lock: Mutex<()>,
 }
 
@@ -126,6 +178,7 @@ impl Runs {
         box_image: String,
         task_archives: Arc<TaskArchiveBucket>,
         run_credentials: Arc<RunCredentials>,
+        pull_requests: Arc<PullRequests>,
     ) -> Self {
         Self {
             cluster,
@@ -133,6 +186,7 @@ impl Runs {
             box_image,
             task_archives,
             run_credentials,
+            pull_requests,
             start_lock: Mutex::new(()),
         }
     }
@@ -151,7 +205,7 @@ impl Runs {
         caller: &RunCaller,
         new: NewRun,
     ) -> Result<Run, RunsError> {
-        caller.require_task(&new.project, &new.task)?;
+        caller.require_task(new.project(), new.task())?;
         let starter = Starter {
             user: &caller.user,
             own_run: Some(&caller.run),
@@ -165,26 +219,34 @@ impl Runs {
         starter: &Starter<'_>,
         new: NewRun,
     ) -> Result<Run, RunsError> {
-        let project = projects::require_member(db, starter.user, &new.project).await?;
-        let agent = agents::named_or_default(db, starter.user, new.agent.as_ref()).await?;
+        let project = projects::require_member(db, starter.user, new.project()).await?;
+        let task = new.task().clone();
+        let launch = match new {
+            NewRun::WorkerAgent(new) => {
+                self.launch_worker_agent(db, starter.user, &project, new)
+                    .await?
+            }
+            NewRun::CheckRun(new) => self.launch_check_run(&project, new).await?,
+        };
         let start = Start {
             project: &project,
-            new: &new,
-            agent: &agent,
+            task: &task,
             own_run: starter.own_run,
+            job: launch.job,
         };
-        let created = self.create_job_when_idle(&start).await?;
+        let created = self.create_job_when_idle(start).await?;
         let started = RunStarted {
             project: project.id.clone(),
-            task: new.task.clone(),
+            task: task.clone(),
             run: created.name.clone(),
-            command: new.command.name(),
-            class: new.class,
-            agent: Some(agent),
+            kind: launch.kind,
+            command: launch.command,
+            class: launch.class,
+            agent: launch.agent,
         };
         let token_added = RunTokenAdded {
             project: project.id,
-            task: new.task,
+            task,
             run: created.name.clone(),
             user: starter.user.clone(),
             hash: created.token.hash(),
@@ -197,23 +259,75 @@ impl Runs {
         find_run(db, &created.name).await
     }
 
-    async fn create_job_when_idle(&self, start: &Start<'_>) -> Result<CreatedRun, RunsError> {
-        let _idle = self
-            .lock_idle_task(start.project, &start.new.task, start.own_run)
-            .await?;
-        let archive = self
-            .task_archives
-            .presign(&start.project.id, &start.new.task);
+    async fn launch_worker_agent(
+        &self,
+        db: &Db,
+        user: &UserId,
+        project: &Project,
+        new: NewWorkerAgent,
+    ) -> Result<Launch, RunsError> {
+        let agent = agents::named_or_default(db, user, new.agent.as_ref()).await?;
+        let archive = self.task_archives.presign(&project.id, &new.task);
         let fields = job::fields(
-            start.project,
-            start.new,
-            start.agent,
+            project,
+            &new,
+            &agent,
             &self.box_image,
             archive,
             OffsetDateTime::now_utc(),
         );
-        let job = self.template.job(&fields, &start.new.services).await?;
-        let created = self.cluster.create_job(job).await?;
+        let job = self.template.job(&fields, &new.services).await?;
+        Ok(Launch {
+            job,
+            kind: RunKind::WorkerAgent,
+            command: Some(new.command.name()),
+            class: new.class,
+            agent: Some(agent),
+        })
+    }
+
+    async fn launch_check_run(
+        &self,
+        project: &Project,
+        new: NewCheckRun,
+    ) -> Result<Launch, RunsError> {
+        let manifest = self.read_manifest(project, &new.sha).await?;
+        let fields = job::check_run_fields(
+            project,
+            &new,
+            &manifest,
+            &self.box_image,
+            OffsetDateTime::now_utc(),
+        );
+        let job = self.template.check_run_job(&fields).await?;
+        Ok(Launch {
+            job,
+            kind: RunKind::CheckRun,
+            command: None,
+            class: new.class,
+            agent: None,
+        })
+    }
+
+    async fn read_manifest(
+        &self,
+        project: &Project,
+        sha: &CommitSha,
+    ) -> Result<Manifest, RunsError> {
+        let text = self
+            .pull_requests
+            .read_text_file(project, MANIFEST_FILE, sha)
+            .await
+            .map_err(|error| RunsError::PullRequests(Box::new(error)))?;
+        let text = text.ok_or_else(|| ManifestError::Missing { sha: sha.clone() })?;
+        Ok(Manifest::parse(&text)?)
+    }
+
+    async fn create_job_when_idle(&self, start: Start<'_>) -> Result<CreatedRun, RunsError> {
+        let _idle = self
+            .lock_idle_task(start.project, start.task, start.own_run)
+            .await?;
+        let created = self.cluster.create_job(start.job).await?;
         let token = Token::random_for_run();
         if let Err(error) = self.write_run_secrets(&created, &token).await {
             self.cluster.delete_job(&created.name).await?;
