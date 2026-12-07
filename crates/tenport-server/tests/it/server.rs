@@ -8,6 +8,7 @@ use tenport_server::accounts::{self, GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{FakeCluster, StatefulSetRef};
 use tenport_server::db::{self, Db};
 use tenport_server::events::Actor;
+use tenport_server::fakes::{FakeBucket, FakeClickUp, FakeGithub, FakeRequests};
 use tenport_server::github::GithubApp;
 use tenport_server::github_webhooks;
 use tenport_server::http::{AppState, Limiter, Limits, router};
@@ -19,10 +20,6 @@ use tenport_server::runs::{Buildkit, RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
-
-use crate::bucket::FakeBucket;
-use crate::clickup::FakeClickUp;
-use crate::github::FakeGithub;
 
 pub struct TestServer {
     pub address: SocketAddr,
@@ -74,9 +71,10 @@ impl TestServer {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let cluster = Arc::new(cluster);
-        let bucket = FakeBucket::start().await;
-        let github = FakeGithub::start().await;
-        let clickup = FakeClickUp::start().await;
+        let requests = FakeRequests::default();
+        let bucket = FakeBucket::start(&requests).await.unwrap();
+        let github = FakeGithub::start(&requests).await.unwrap();
+        let clickup = FakeClickUp::start(&requests).await.unwrap();
         let task_archives = Arc::new(test_bucket(&bucket.url));
         let github_app =
             Arc::new(GithubApp::new(GITHUB_APP_ID, GITHUB_APP_KEY, &github.url).unwrap());
@@ -120,6 +118,8 @@ impl TestServer {
             limiter: Arc::new(Limiter::new(limits)),
             github_webhook_secret: webhook_secret.map(github_webhooks::secret_key),
             fake_cluster: in_try_mode.then(|| cluster.clone()),
+            fake_github: in_try_mode.then(|| github.clone()),
+            fake_requests: in_try_mode.then(|| requests.clone()),
         });
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {

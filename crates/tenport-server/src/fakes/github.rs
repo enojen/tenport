@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
@@ -12,12 +13,14 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use tokio::net::TcpListener;
+
+use super::{FakeRequests, FakeService, listen, lock, serve};
 
 pub const INSTALLATION: u64 = 42;
 
 #[derive(Default)]
 struct Seen {
+    every_repo_installed: bool,
     installed: BTreeSet<String>,
     mints: Vec<Value>,
     authorizations: Vec<String>,
@@ -50,9 +53,9 @@ pub struct FakeGithub {
 }
 
 impl FakeGithub {
-    pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+    pub async fn start(requests: &FakeRequests) -> io::Result<Self> {
+        let (listener, address) = listen().await?;
+        let url = format!("http://{address}");
         let seen = Arc::new(Mutex::new(Seen::default()));
         let app = Router::new()
             .route("/repos/{owner}/{repo}/installation", get(installation))
@@ -94,48 +97,57 @@ impl FakeGithub {
             .route("/repos/{owner}/{repo}/contents/{*path}", get(contents))
             .route("/graphql", post(graphql))
             .with_state(seen.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url, seen }
+        let app = requests.record(app, FakeService::Github);
+        tokio::spawn(serve(listener, app, FakeService::Github));
+        Ok(Self { url, seen })
+    }
+
+    pub fn install_every_repo(&self) {
+        lock(&self.seen).every_repo_installed = true;
     }
 
     pub fn install(&self, repo: &str) {
-        self.seen.lock().unwrap().installed.insert(repo.to_owned());
+        lock(&self.seen).installed.insert(repo.to_owned());
     }
 
     pub fn mints(&self) -> Vec<Value> {
-        self.seen.lock().unwrap().mints.clone()
+        lock(&self.seen).mints.clone()
     }
 
     pub fn authorizations(&self) -> Vec<String> {
-        self.seen.lock().unwrap().authorizations.clone()
+        lock(&self.seen).authorizations.clone()
     }
 
     pub fn add_label(&self, name: &str) {
-        self.seen.lock().unwrap().labels.insert(name.to_owned());
+        lock(&self.seen).labels.insert(name.to_owned());
     }
 
     pub fn forbid_labels(&self) {
-        self.seen.lock().unwrap().labels_forbidden = true;
+        lock(&self.seen).labels_forbidden = true;
     }
 
     pub fn rate_limit_labels(&self, retry_after: u64) {
-        self.seen.lock().unwrap().labels_rate_limited = Some(retry_after);
+        lock(&self.seen).labels_rate_limited = Some(retry_after);
     }
 
     pub fn created_labels(&self) -> Vec<String> {
-        self.seen.lock().unwrap().created_labels.clone()
+        lock(&self.seen).created_labels.clone()
     }
 
     pub fn created_issues(&self) -> Vec<Value> {
-        self.seen.lock().unwrap().created_issues.clone()
+        lock(&self.seen).created_issues.clone()
     }
 
     pub fn issue(&self, number: u64) -> Value {
-        self.seen.lock().unwrap().issues[&number].clone()
+        lock(&self.seen)
+            .issues
+            .get(&number)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn push_branch(&self, branch: &str, sha: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.branches.insert(branch.to_owned(), sha.to_owned());
         for pull in seen.pulls.values_mut() {
             if pull["head"]["ref"] == branch {
@@ -144,107 +156,120 @@ impl FakeGithub {
         }
     }
 
+    pub fn branch(&self, branch: &str) -> Option<String> {
+        lock(&self.seen).branches.get(branch).cloned()
+    }
+
     pub fn push_branch_before_the_pull_sees_it(&self, branch: &str, sha: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.branches.insert(branch.to_owned(), sha.to_owned());
     }
 
     pub fn pull(&self, number: u64) -> Value {
-        self.seen.lock().unwrap().pulls[&number].clone()
+        lock(&self.seen)
+            .pulls
+            .get(&number)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn pull_writes(&self) -> Vec<Value> {
-        self.seen.lock().unwrap().pull_writes.clone()
+        lock(&self.seen).pull_writes.clone()
     }
 
     pub fn marked_ready(&self) -> Vec<String> {
-        self.seen.lock().unwrap().marked_ready.clone()
+        lock(&self.seen).marked_ready.clone()
     }
 
     pub fn set_check_runs(&self, sha: &str, runs: Vec<Value>) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.check_runs.insert(sha.to_owned(), runs);
     }
 
     pub fn set_statuses(&self, sha: &str, statuses: Vec<Value>) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.statuses.insert(sha.to_owned(), statuses);
     }
 
     pub fn statuses(&self, sha: &str) -> Vec<Value> {
-        let seen = self.seen.lock().unwrap();
+        let seen = lock(&self.seen);
         seen.statuses.get(sha).cloned().unwrap_or_default()
     }
 
     pub fn all_statuses(&self) -> Vec<Value> {
-        let seen = self.seen.lock().unwrap();
+        let seen = lock(&self.seen);
         seen.statuses.values().flatten().cloned().collect()
     }
 
     pub fn rate_limit_status_writes(&self, times: usize, retry_after: u64) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.status_writes_rate_limited = times;
         seen.status_writes_retry_after = retry_after;
     }
 
     pub fn rate_limited_status_writes_left(&self) -> usize {
-        self.seen.lock().unwrap().status_writes_rate_limited
+        lock(&self.seen).status_writes_rate_limited
     }
 
     pub fn set_comparison(&self, base: &str, head: &str, status: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.comparisons
             .insert(format!("{base}...{head}"), status.to_owned());
     }
 
-    pub fn merge_pull(&self, number: u64, merge_commit_sha: &str) {
-        let mut seen = self.seen.lock().unwrap();
-        let pull = seen.pulls.get_mut(&number).unwrap();
-        pull["state"] = json!("closed");
-        pull["merged"] = json!(true);
-        pull["merged_at"] = json!("2026-12-04T12:00:00Z");
-        pull["merge_commit_sha"] = json!(merge_commit_sha);
+    pub fn merge_pull(&self, number: u64, merge_commit_sha: &str) -> Option<Value> {
+        self.change_pull(number, |pull| {
+            pull["state"] = json!("closed");
+            pull["merged"] = json!(true);
+            pull["merged_at"] = json!("2026-12-04T12:00:00Z");
+            pull["merge_commit_sha"] = json!(merge_commit_sha);
+        })
     }
 
     pub fn set_draft(&self, number: u64, draft: bool) {
-        let mut seen = self.seen.lock().unwrap();
-        seen.pulls.get_mut(&number).unwrap()["draft"] = json!(draft);
+        self.change_pull(number, |pull| pull["draft"] = json!(draft));
     }
 
     pub fn set_mergeable(&self, number: u64, mergeable: Option<bool>, mergeable_state: &str) {
-        let mut seen = self.seen.lock().unwrap();
-        let pull = seen.pulls.get_mut(&number).unwrap();
-        pull["mergeable"] = json!(mergeable);
-        pull["mergeable_state"] = json!(mergeable_state);
+        self.change_pull(number, |pull| {
+            pull["mergeable"] = json!(mergeable);
+            pull["mergeable_state"] = json!(mergeable_state);
+        });
     }
 
     pub fn close_pull(&self, number: u64) {
-        let mut seen = self.seen.lock().unwrap();
-        seen.pulls.get_mut(&number).unwrap()["state"] = json!("closed");
+        self.change_pull(number, |pull| pull["state"] = json!("closed"));
+    }
+
+    fn change_pull(&self, number: u64, change: impl FnOnce(&mut Value)) -> Option<Value> {
+        let mut seen = lock(&self.seen);
+        let pull = seen.pulls.get_mut(&number)?;
+        change(pull);
+        Some(pull.clone())
     }
 
     pub fn add_workflow(&self, name: &str, text: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.workflows.insert(name.to_owned(), text.to_owned());
     }
 
     pub fn add_manifest(&self, sha: &str, text: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.manifests.insert(sha.to_owned(), text.to_owned());
     }
 
     pub fn add_compose(&self, sha: &str, text: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.composes.insert(sha.to_owned(), text.to_owned());
     }
 
     pub fn require_status_checks(&self, branch: &str) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.branches_with_required_checks.insert(branch.to_owned());
     }
 
     pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = lock(&self.seen);
         seen.issues.insert(number, issue);
         seen.issue_comments.insert(number, comments);
     }
@@ -256,7 +281,7 @@ async fn issue(
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     note_authorization(&seen, &headers);
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     seen.issues
         .get(&number)
         .cloned()
@@ -268,7 +293,7 @@ async fn label(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, name)): Path<(String, String, String)>,
 ) -> Response {
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     if let Some(retry_after) = seen.labels_rate_limited {
         return rate_limited(retry_after);
     }
@@ -291,7 +316,7 @@ async fn create_label(
     State(seen): State<Arc<Mutex<Seen>>>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     if seen.labels_forbidden {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -305,7 +330,7 @@ async fn create_issue(
     State(seen): State<Arc<Mutex<Seen>>>,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     seen.created_issues.push(body.clone());
     let number = 100 + seen.created_issues.len();
     let issue = json!({
@@ -323,7 +348,7 @@ async fn change_issue(
     Path((_, _, number)): Path<(String, String, u64)>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, StatusCode> {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     let issue = seen.issues.get_mut(&number).ok_or(StatusCode::NOT_FOUND)?;
     issue["state"] = body["state"].clone();
     Ok(Json(issue.clone()))
@@ -338,7 +363,7 @@ async fn issue_comments(
     note_authorization(&seen, &headers);
     let per_page = paging.get("per_page").copied().unwrap_or(30);
     let page = paging.get("page").copied().unwrap_or(1);
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     let comments: Vec<Value> = seen
         .issue_comments
         .get(&number)
@@ -357,7 +382,7 @@ fn note_authorization(seen: &Mutex<Seen>, headers: &HeaderMap) {
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    seen.lock().unwrap().authorizations.push(authorization);
+    lock(seen).authorizations.push(authorization);
 }
 
 async fn installation(
@@ -366,12 +391,8 @@ async fn installation(
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     note_authorization(&seen, &headers);
-    if seen
-        .lock()
-        .unwrap()
-        .installed
-        .contains(&format!("{owner}/{repo}"))
-    {
+    let seen = lock(&seen);
+    if seen.every_repo_installed || seen.installed.contains(&format!("{owner}/{repo}")) {
         Ok(Json(json!({ "id": INSTALLATION })))
     } else {
         Err(StatusCode::NOT_FOUND)
@@ -388,11 +409,11 @@ async fn access_token(
     if id != INSTALLATION {
         return Err(StatusCode::NOT_FOUND);
     }
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     seen.mints.push(body);
     let expires = (OffsetDateTime::now_utc() + time::Duration::hours(1))
         .format(&Rfc3339)
-        .unwrap();
+        .unwrap_or_default();
     Ok(Json(json!({
         "token": format!("ghs_test_{}", seen.mints.len()),
         "expires_at": expires,
@@ -403,7 +424,7 @@ async fn branch_reference(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, branch)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     let sha = seen.branches.get(&branch).ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(json!({
         "ref": format!("refs/heads/{branch}"),
@@ -416,12 +437,15 @@ async fn list_pulls(
     Path((owner, _)): Path<(String, String)>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Json<Value> {
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     let found: Vec<Value> = seen
         .pulls
         .values()
         .filter(|pull| {
-            let head = format!("{owner}:{}", pull["head"]["ref"].as_str().unwrap());
+            let head = format!(
+                "{owner}:{}",
+                pull["head"]["ref"].as_str().unwrap_or_default()
+            );
             query.get("head") == Some(&head)
                 && query.get("state").map(String::as_str) == pull["state"].as_str()
         })
@@ -434,10 +458,10 @@ async fn create_pull(
     State(seen): State<Arc<Mutex<Seen>>>,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     seen.pull_writes.push(body.clone());
     let number = 12 + seen.pulls.len() as u64;
-    let branch = body["head"].as_str().unwrap().to_owned();
+    let branch = body["head"].as_str().unwrap_or_default().to_owned();
     let sha = seen.branches.get(&branch).cloned().unwrap_or_default();
     let pull = json!({
         "number": number,
@@ -464,7 +488,7 @@ async fn change_pull(
     Path((_, _, number)): Path<(String, String, u64)>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, StatusCode> {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     seen.pull_writes.push(body.clone());
     let pull = seen.pulls.get_mut(&number).ok_or(StatusCode::NOT_FOUND)?;
     pull["title"] = body["title"].clone();
@@ -473,7 +497,7 @@ async fn change_pull(
 }
 
 async fn graphql(State(seen): State<Arc<Mutex<Seen>>>, Json(body): Json<Value>) -> Json<Value> {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     let id = body["variables"]["id"]
         .as_str()
         .unwrap_or_default()
@@ -492,7 +516,7 @@ async fn read_pull(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, number)): Path<(String, String, u64)>,
 ) -> Response {
-    let pull = seen.lock().unwrap().pulls.get(&number).cloned();
+    let pull = lock(&seen).pulls.get(&number).cloned();
     match pull {
         Some(pull) => Json(pull).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -503,9 +527,7 @@ async fn check_runs(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, sha)): Path<(String, String, String)>,
 ) -> Json<Value> {
-    let runs = seen
-        .lock()
-        .unwrap()
+    let runs = lock(&seen)
         .check_runs
         .get(&sha)
         .cloned()
@@ -518,13 +540,7 @@ async fn status(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, sha)): Path<(String, String, String)>,
 ) -> Json<Value> {
-    let statuses = seen
-        .lock()
-        .unwrap()
-        .statuses
-        .get(&sha)
-        .cloned()
-        .unwrap_or_default();
+    let statuses = lock(&seen).statuses.get(&sha).cloned().unwrap_or_default();
     let body = json!({
         "state": "pending",
         "sha": sha,
@@ -539,7 +555,7 @@ async fn write_status(
     Path((_, _, sha)): Path<(String, String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let mut seen = seen.lock().unwrap();
+    let mut seen = lock(&seen);
     if seen.status_writes_rate_limited > 0 {
         seen.status_writes_rate_limited -= 1;
         return rate_limited(seen.status_writes_retry_after);
@@ -552,7 +568,7 @@ async fn compare(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, range)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     let status = seen.comparisons.get(&range).ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(json!({ "status": status })))
 }
@@ -565,7 +581,7 @@ async fn branch_rules(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, branch)): Path<(String, String, String)>,
 ) -> Json<Value> {
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     if !seen.branches_with_required_checks.contains(&branch) {
         return Json(json!([]));
     }
@@ -580,7 +596,7 @@ async fn contents(
     Path((_, _, path)): Path<(String, String, String)>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, StatusCode> {
-    let seen = seen.lock().unwrap();
+    let seen = lock(&seen);
     let files = match path.as_str() {
         MANIFEST_FILE => Some(&seen.manifests),
         COMPOSE_FILE => Some(&seen.composes),
@@ -625,10 +641,10 @@ fn workflow_entries(workflows: &BTreeMap<String, String>) -> Result<Json<Value>,
 
 fn base64_in_lines(text: &str) -> String {
     let encoded = STANDARD.encode(text);
-    let lines: Vec<&str> = encoded
+    let lines: Vec<String> = encoded
         .as_bytes()
         .chunks(60)
-        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
         .collect();
     lines.join("\n")
 }

@@ -7,8 +7,9 @@ use anyhow::Context;
 use tenport_server::accounts::{GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{Cluster, FakeCluster, KubeCluster, StatefulSetRef};
 use tenport_server::command::{self, Command, USAGE};
-use tenport_server::config::{Config, Mode};
+use tenport_server::config::{Config, Mode, TaskArchiveBucketConfig};
 use tenport_server::events::Actor;
+use tenport_server::fakes::{FakeBucket, FakeClickUp, FakeGithub, FakeRequests};
 use tenport_server::github::{GITHUB_API, GithubApp};
 use tenport_server::http::{self, AppState, Limiter, Limits};
 use tenport_server::name::Name;
@@ -64,10 +65,11 @@ async fn add_user(new_user: accounts::NewUser) -> anyhow::Result<()> {
 
 async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()?;
+    let fakes = start_fakes(&config).await?;
     let bucket = config.task_archive_bucket.as_ref().context(
         "TENPORT_TASK_ARCHIVE_BUCKET is not set: runs need the bucket of the task archives",
     )?;
-    let task_archives = TaskArchiveBucket::open(bucket)?;
+    let task_archives = TaskArchiveBucket::open(&bucket_of(bucket, fakes.as_ref()))?;
     let key_file = config
         .run_credential_key_file
         .as_ref()
@@ -88,7 +90,7 @@ async fn serve() -> anyhow::Result<()> {
             .github_app_key_file
             .as_ref()
             .context("TENPORT_GITHUB_APP_KEY_FILE is not set: runs need the GitHub App")?,
-        GITHUB_API,
+        fakes.as_ref().map_or(GITHUB_API, |fakes| &fakes.github.url),
     )?);
     let github_webhook_secret = config
         .github_webhook_secret_file
@@ -119,7 +121,9 @@ async fn serve() -> anyhow::Result<()> {
     let trackers = Arc::new(Trackers::new(
         cluster.clone(),
         github.clone(),
-        CLICKUP_API,
+        fakes
+            .as_ref()
+            .map_or(CLICKUP_API, |fakes| &fakes.clickup.url),
         StatusRetry::default(),
     )?);
     let pull_requests = Arc::new(PullRequests::new(
@@ -180,6 +184,8 @@ async fn serve() -> anyhow::Result<()> {
         limiter: Arc::new(Limiter::new(Limits::default())),
         github_webhook_secret,
         fake_cluster,
+        fake_github: fakes.as_ref().map(|fakes| fakes.github.clone()),
+        fake_requests: fakes.map(|fakes| fakes.requests),
     };
     axum::serve(listener, http::router(state))
         .with_graceful_shutdown(stopped(terminate))
@@ -201,6 +207,45 @@ async fn connect_cluster(
         .await
         .context("cannot reach the Kubernetes API")?;
     Ok((Arc::new(cluster), None))
+}
+
+struct Fakes {
+    requests: FakeRequests,
+    github: FakeGithub,
+    clickup: FakeClickUp,
+    bucket: FakeBucket,
+}
+
+async fn start_fakes(config: &Config) -> anyhow::Result<Option<Fakes>> {
+    let Mode::Try { .. } = config.mode else {
+        return Ok(None);
+    };
+    let requests = FakeRequests::default();
+    let github = FakeGithub::start(&requests)
+        .await
+        .context("cannot start the fake GitHub")?;
+    github.install_every_repo();
+    let clickup = FakeClickUp::start(&requests)
+        .await
+        .context("cannot start the fake ClickUp")?;
+    let bucket = FakeBucket::start(&requests)
+        .await
+        .context("cannot start the fake bucket")?;
+    tracing::info!("TENPORT_MODE is try: GitHub, ClickUp and the bucket are fakes");
+    Ok(Some(Fakes {
+        requests,
+        github,
+        clickup,
+        bucket,
+    }))
+}
+
+fn bucket_of(config: &TaskArchiveBucketConfig, fakes: Option<&Fakes>) -> TaskArchiveBucketConfig {
+    let mut config = config.clone();
+    if let Some(fakes) = fakes {
+        config.url.clone_from(&fakes.bucket.url);
+    }
+    config
 }
 
 fn buildkit_statefulset(config: &Config) -> StatefulSetRef {

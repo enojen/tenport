@@ -34,7 +34,7 @@ async fn post_webhook_signed(
     request.send().await.unwrap()
 }
 
-async fn post_webhook(server: &TestServer, event: &str, payload: &Value) -> Response {
+pub async fn post_webhook(server: &TestServer, event: &str, payload: &Value) -> Response {
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
     let response = post_webhook_signed(server, event, payload, Some(signed)).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
@@ -45,7 +45,7 @@ fn repository() -> Value {
     json!({ "full_name": REPO })
 }
 
-fn pull_request_changed(action: &str, number: u64) -> Value {
+pub fn pull_request_changed(action: &str, number: u64) -> Value {
     json!({
         "action": action,
         "number": number,
@@ -73,7 +73,7 @@ async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     project
 }
 
-async fn events_of_type(server: &TestServer, kind: &str) -> Vec<Value> {
+pub async fn events_of_type(server: &TestServer, kind: &str) -> Vec<Value> {
     let bodies: Vec<String> =
         sqlx::query_scalar("select body from events where type = ? order by rowid")
             .bind(kind)

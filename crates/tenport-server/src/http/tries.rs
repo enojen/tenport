@@ -1,25 +1,29 @@
-use std::sync::Arc;
-
 use axum::extract::State;
 use axum::http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::AppState;
 use super::auth::CurrentUser;
 use super::error::{HttpError, PROBLEM_JSON, Problem};
-use super::extract::{Json, Path};
-use crate::cluster::{FakeCluster, JobName, JobPhase};
+use super::extract::{Json, Path, Query};
+use crate::cluster::{JobName, JobPhase};
+use crate::fakes::{FakeRequest, FakeService};
 
 const TICK_PATH: &str = "/try/tick";
+const REQUESTS_PATH: &str = "/try/requests";
+const HEAD_IN_BASE: &str = "behind";
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(end_job))
         .routes(routes!(tick))
+        .routes(routes!(list_fake_requests))
+        .routes(routes!(push_branch))
+        .routes(routes!(merge_pull_request))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -33,6 +37,24 @@ pub struct JobPhaseChange {
 pub enum EndedJobPhase {
     Succeeded,
     Failed,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FakeRequestFilter {
+    service: Option<FakeService>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct BranchPush {
+    #[schema(example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    sha: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct PullRequestMerge {
+    #[schema(example = "9f02f4b5d6c7e8f9a0b1c2d3e4f5a6b7c8d9e0f1")]
+    merge_commit_sha: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -59,7 +81,11 @@ pub async fn end_job(
     Path(name): Path<String>,
     Json(change): Json<JobPhaseChange>,
 ) -> Result<StatusCode, HttpError> {
-    let cluster = fake_cluster(&state, &format!("/try/jobs/{name}"))?;
+    let cluster = in_try_mode(
+        &state.fake_cluster,
+        Method::POST,
+        &format!("/try/jobs/{name}"),
+    )?;
     let job = JobName::new(name);
     if !cluster.has_job(&job) {
         return Err(HttpError::NotFound(format!(
@@ -94,7 +120,7 @@ pub async fn tick(
     State(state): State<AppState>,
     CurrentUser(_user): CurrentUser,
 ) -> Result<Json<Tick>, HttpError> {
-    fake_cluster(&state, TICK_PATH)?;
+    in_try_mode(&state.fake_cluster, Method::POST, TICK_PATH)?;
     let finished_runs = state.runs.record_finished_runs(&state.db).await?;
     state.pull_requests.write_commit_statuses(&state.db).await?;
     state.trackers.send_status_changes(&state.db).await?;
@@ -108,12 +134,82 @@ pub async fn tick(
     }))
 }
 
-fn fake_cluster(state: &AppState, path: &str) -> Result<Arc<FakeCluster>, HttpError> {
-    state
-        .fake_cluster
-        .clone()
-        .ok_or_else(|| HttpError::NoRoute {
-            method: Method::POST,
-            path: path.to_owned(),
-        })
+#[utoipa::path(
+    get,
+    path = "/try/requests",
+    security(("bearer" = [])),
+    params(FakeRequestFilter),
+    responses(
+        (status = OK, description = "The requests that Tenport sent to the fake GitHub, the fake ClickUp and the fake bucket, oldest first, with the status each fake answered. `service` gives only the requests to that fake. `body` is the JSON body, a string when the body is not JSON, or null when there is no body", body = Vec<FakeRequest>),
+        (status = BAD_REQUEST, description = "A service other than github, clickup or bucket", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The server is not in try mode", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn list_fake_requests(
+    State(state): State<AppState>,
+    CurrentUser(_user): CurrentUser,
+    Query(filter): Query<FakeRequestFilter>,
+) -> Result<Json<Vec<FakeRequest>>, HttpError> {
+    let requests = in_try_mode(&state.fake_requests, Method::GET, REQUESTS_PATH)?;
+    Ok(Json(requests.list(filter.service)))
+}
+
+#[utoipa::path(
+    put,
+    path = "/try/github/branches/{branch}",
+    security(("bearer" = [])),
+    params(("branch" = String, Path, description = "The name of the branch; a slash in it is written %2F, such as feat%2F99")),
+    request_body(content = BranchPush, description = "The sha the branch points to after the push. The fake GitHub has one state for every repo"),
+    responses(
+        (status = NO_CONTENT, description = "The fake GitHub has the branch at the sha, and an open pull request of the branch has it as its head"),
+        (status = NOT_FOUND, description = "The server is not in try mode", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn push_branch(
+    State(state): State<AppState>,
+    CurrentUser(_user): CurrentUser,
+    Path(branch): Path<String>,
+    Json(push): Json<BranchPush>,
+) -> Result<StatusCode, HttpError> {
+    let path = format!("/try/github/branches/{branch}");
+    let github = in_try_mode(&state.fake_github, Method::PUT, &path)?;
+    github.push_branch(&branch, &push.sha);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/try/github/pulls/{number}/merge",
+    security(("bearer" = [])),
+    params(("number" = u64, Path, description = "The number of a pull request that Tenport opened on the fake GitHub")),
+    request_body(content = PullRequestMerge, description = "The sha of the merge commit. The fake GitHub has one state for every repo"),
+    responses(
+        (status = NO_CONTENT, description = "The fake GitHub shows the pull request as merged and closed, by a merge commit: its head is in its base. Tenport sees it when it reads the pull request again, such as on a pull_request webhook"),
+        (status = NOT_FOUND, description = "The server is not in try mode, or the fake GitHub has no such pull request", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn merge_pull_request(
+    State(state): State<AppState>,
+    CurrentUser(_user): CurrentUser,
+    Path(number): Path<u64>,
+    Json(merge): Json<PullRequestMerge>,
+) -> Result<StatusCode, HttpError> {
+    let path = format!("/try/github/pulls/{number}/merge");
+    let github = in_try_mode(&state.fake_github, Method::POST, &path)?;
+    let pull = github
+        .merge_pull(number, &merge.merge_commit_sha)
+        .ok_or_else(|| {
+            HttpError::NotFound(format!("the fake GitHub has no pull request {number}"))
+        })?;
+    let base = pull["base"]["ref"].as_str().unwrap_or_default();
+    let head = pull["head"]["sha"].as_str().unwrap_or_default();
+    github.set_comparison(base, head, HEAD_IN_BASE);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn in_try_mode<T: Clone>(fake: &Option<T>, method: Method, path: &str) -> Result<T, HttpError> {
+    fake.clone().ok_or_else(|| HttpError::NoRoute {
+        method,
+        path: path.to_owned(),
+    })
 }
