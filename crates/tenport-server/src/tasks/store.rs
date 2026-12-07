@@ -14,11 +14,12 @@ pub async fn insert_task(
     stamp: &Stamp<'_>,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
-        "insert into tasks (project_id, id, title, url, branch, base, created_at, created_by)
-         values (?, ?, ?, ?, ?, ?, ?, ?)
+        "insert into tasks (project_id, id, title, url, branch, base, runs_on, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?, coalesce(?, 'local'), ?, ?)
          on conflict (project_id, id) do update set closed_at = null, closed_by = null,
              branch = coalesce(excluded.branch, tasks.branch),
-             base = coalesce(excluded.base, tasks.base)
+             base = coalesce(excluded.base, tasks.base),
+             runs_on = excluded.runs_on
          where tasks.closed_at is not null",
         started.project,
         started.task,
@@ -26,6 +27,7 @@ pub async fn insert_task(
         started.url,
         started.branch,
         started.base,
+        started.runs_on,
         stamp.at,
         stamp.actor,
     )
@@ -41,7 +43,8 @@ pub async fn find_task(
 ) -> Result<Option<StartedTask>, sqlx::Error> {
     sqlx::query_as!(
         StartedTask,
-        r#"select title as "title: _", branch as "branch: _", base as "base: _"
+        r#"select title as "title: _", branch as "branch: _", base as "base: _",
+                  runs_on as "runs_on: _"
            from tasks where project_id = ? and id = ?"#,
         project,
         task,

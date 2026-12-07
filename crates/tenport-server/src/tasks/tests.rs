@@ -14,6 +14,7 @@ fn started(project: &ProjectId, task: &str) -> Reported {
         url: Some(TrackerUrl::parse("https://github.com/enojen/tenport/issues/7").unwrap()),
         branch: None,
         base: None,
+        runs_on: None,
     }))
 }
 

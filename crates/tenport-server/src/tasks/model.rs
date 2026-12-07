@@ -226,6 +226,19 @@ pub struct TaskStarted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, example = "main")]
     pub base: Option<Branch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<RunsOn>,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum RunsOn {
+    #[default]
+    Local,
+    Cluster,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -491,6 +504,7 @@ pub struct StartedTask {
     pub title: Option<Name>,
     pub branch: Option<Branch>,
     pub base: Option<Branch>,
+    pub runs_on: RunsOn,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
