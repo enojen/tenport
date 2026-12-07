@@ -16,7 +16,7 @@ use crate::github::GithubError;
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
-use crate::tasks::{self, Reported, TaskId, TasksError, TasksEvent};
+use crate::tasks::{self, Reported, RunsOn, TaskId, TasksError, TasksEvent};
 use crate::tracker::{
     CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
 };
@@ -43,6 +43,7 @@ pub struct Task {
     title: String,
     description: Option<String>,
     url: String,
+    runs_on: RunsOn,
     comments: Vec<Comment>,
 }
 
@@ -55,13 +56,14 @@ pub struct Comment {
     body: String,
 }
 
-impl From<TrackerTask> for Task {
-    fn from(task: TrackerTask) -> Self {
+impl Task {
+    fn of(task: TrackerTask, runs_on: RunsOn) -> Self {
         Self {
             id: task.id,
             title: task.title,
             description: task.description,
             url: task.url,
+            runs_on,
             comments: task.comments.into_iter().map(Comment::from).collect(),
         }
     }
@@ -102,7 +104,10 @@ pub async fn read_task(
         .trackers
         .read_task(&state.db, &user.id, &query.project, &task)
         .await?;
-    Ok(Json(found.into()))
+    let runs_on = tasks::find_task(&state.db, &query.project, &task)
+        .await?
+        .map_or_else(RunsOn::default, |started| started.runs_on);
+    Ok(Json(Task::of(found, runs_on)))
 }
 
 #[derive(Deserialize, ToSchema)]

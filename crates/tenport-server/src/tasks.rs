@@ -22,7 +22,7 @@ use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesErro
 pub use model::{
     CheckFinished, CheckTier, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
     PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
-    StartedTask, TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent,
+    RunsOn, StartedTask, TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent,
     TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
 };
 
