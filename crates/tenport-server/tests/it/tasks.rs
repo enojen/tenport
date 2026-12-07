@@ -5,6 +5,7 @@ use tenport_server::accounts::{Role, Token};
 
 use crate::runs::{build, post_run, project_of};
 use crate::server::TestServer;
+use crate::tracker::with_clickup_tracker;
 
 const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const SECOND_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
@@ -23,7 +24,7 @@ async fn delete_task(server: &TestServer, token: &Token, project: &str) -> Respo
         .unwrap()
 }
 
-async fn post_events(server: &TestServer, token: &Token, body: Value) -> Response {
+pub(crate) async fn post_events(server: &TestServer, token: &Token, body: Value) -> Response {
     reqwest::Client::new()
         .post(server.url("/events"))
         .bearer_auth(token.expose())
@@ -500,4 +501,57 @@ async fn a_card_expired_is_stored_and_listed_with_its_card_and_seconds() {
     assert_eq!(listed(&events), [item(1, FIRST_ID, "card.expired")]);
     assert_eq!(events[0]["card"], "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f50");
     assert_eq!(events[0]["seconds"], 1800);
+}
+
+async fn runs_on_after_start(started_extra: Value) -> (StatusCode, Option<String>) {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server.clickup.add_task(
+        "86c1abcde",
+        json!({
+            "id": "86c1abcde",
+            "name": "Add the field",
+            "url": "https://app.clickup.com/t/86c1abcde",
+            "status": { "status": "to do" },
+            "list": { "id": "901234567" }
+        }),
+        vec![],
+    );
+    let mut started = task_event(FIRST_ID, "task.started", &project);
+    started["task"] = json!("86c1abcde");
+    started
+        .as_object_mut()
+        .unwrap()
+        .extend(started_extra.as_object().unwrap().clone());
+    let posted = post_events(&server, &admin, json!([started])).await;
+    if posted.status() != StatusCode::OK {
+        return (posted.status(), None);
+    }
+    let read = crate::runs::get(
+        &server,
+        &admin,
+        &format!("/tasks/86c1abcde?project={project}"),
+    )
+    .await;
+    let body: Value = read.json().await.unwrap();
+    (StatusCode::OK, body["runs_on"].as_str().map(str::to_owned))
+}
+
+#[tokio::test]
+async fn a_task_started_on_the_cluster_is_read_back_as_on_the_cluster() {
+    let read = runs_on_after_start(json!({ "runs_on": "cluster" })).await;
+    assert_eq!(read, (StatusCode::OK, Some("cluster".to_owned())));
+}
+
+#[tokio::test]
+async fn a_task_started_without_runs_on_is_read_back_as_local() {
+    let read = runs_on_after_start(json!({})).await;
+    assert_eq!(read, (StatusCode::OK, Some("local".to_owned())));
+}
+
+#[tokio::test]
+async fn a_task_started_with_an_unknown_runs_on_is_refused() {
+    let read = runs_on_after_start(json!({ "runs_on": "moon" })).await;
+    assert_eq!(read, (StatusCode::BAD_REQUEST, None));
 }
