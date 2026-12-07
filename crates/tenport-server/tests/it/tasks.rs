@@ -479,3 +479,25 @@ async fn a_user_of_another_organization_cannot_read_the_events_of_a_task() {
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_card_expired_is_stored_and_listed_with_its_card_and_seconds() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Member).await;
+    let admin = server.add_user("Wegobi", "veli", Role::Admin).await;
+    let project = project_of(&server, &admin).await;
+    let mut expired = task_event(FIRST_ID, "card.expired", &project);
+    expired["card"] = json!("019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f50");
+    expired["seconds"] = json!(1800);
+
+    let posted = post_events(&server, &token, json!([expired])).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+
+    let response =
+        list_task_events(&server, &token, "TEN-301", &format!("project={project}")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let events: Value = response.json().await.unwrap();
+    assert_eq!(listed(&events), [item(1, FIRST_ID, "card.expired")]);
+    assert_eq!(events[0]["card"], "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f50");
+    assert_eq!(events[0]["seconds"], 1800);
+}
