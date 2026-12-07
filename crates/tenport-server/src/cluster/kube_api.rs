@@ -1,5 +1,6 @@
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use k8s_openapi::api::apps::v1::StatefulSet;
 use k8s_openapi::api::batch::v1::Job;
 use std::collections::BTreeMap;
 
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::model::{
     ClusterError, CreatedJob, JobName, JobPhase, JobState, JobUid, LogReader, PodName, PodState,
-    SecretName,
+    SecretName, StatefulSetRef,
 };
 use super::{BOX_CONTAINER, Cluster, MANAGER};
 
@@ -27,6 +28,7 @@ pub struct KubeCluster {
     jobs: Api<Job>,
     pods: Api<Pod>,
     secrets: Api<Secret>,
+    client: Client,
 }
 
 impl KubeCluster {
@@ -39,7 +41,8 @@ impl KubeCluster {
         Self {
             jobs: Api::namespaced(client.clone(), namespace),
             pods: Api::namespaced(client.clone(), namespace),
-            secrets: Api::namespaced(client, namespace),
+            secrets: Api::namespaced(client.clone(), namespace),
+            client,
         }
     }
 
@@ -60,6 +63,10 @@ impl KubeCluster {
             }
             Err(error) => Err(ClusterError::Kube(error)),
         }
+    }
+
+    fn statefulsets(&self, statefulset: &StatefulSetRef) -> Api<StatefulSet> {
+        Api::namespaced(self.client.clone(), &statefulset.namespace)
     }
 
     async fn patch_secret(&self, secret: &SecretName, patch: Value) -> Result<(), ClusterError> {
@@ -224,6 +231,44 @@ impl Cluster for KubeCluster {
                     .await?;
             }
             Ok(has_key)
+        }
+        .boxed()
+    }
+
+    fn read_scale<'a>(
+        &'a self,
+        statefulset: &'a StatefulSetRef,
+    ) -> BoxFuture<'a, Result<u32, ClusterError>> {
+        async move {
+            let scale = self
+                .statefulsets(statefulset)
+                .get_scale(&statefulset.name)
+                .await
+                .map_err(ClusterError::Kube)?;
+            let replicas = scale.spec.and_then(|spec| spec.replicas);
+            replicas
+                .and_then(|replicas| u32::try_from(replicas).ok())
+                .ok_or_else(|| ClusterError::NoReplicas(statefulset.clone()))
+        }
+        .boxed()
+    }
+
+    fn write_scale<'a>(
+        &'a self,
+        statefulset: &'a StatefulSetRef,
+        replicas: u32,
+    ) -> BoxFuture<'a, Result<(), ClusterError>> {
+        async move {
+            let params = PatchParams {
+                field_manager: Some(MANAGER.to_owned()),
+                ..PatchParams::default()
+            };
+            let patch = json!({ "spec": { "replicas": replicas } });
+            self.statefulsets(statefulset)
+                .patch_scale(&statefulset.name, &params, &Patch::Merge(patch))
+                .await
+                .map(|_| ())
+                .map_err(ClusterError::Kube)
         }
         .boxed()
     }

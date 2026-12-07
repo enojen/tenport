@@ -213,6 +213,26 @@ pub async fn list_unfinished_runs(
     rows.into_iter().map(RunRow::into_run).collect()
 }
 
+pub async fn count_unfinished_check_runs(
+    executor: impl SqliteExecutor<'_>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        "select count(*) from runs where kind = 'check-run' and finished_at is null"
+    )
+    .fetch_one(executor)
+    .await
+}
+
+pub async fn find_last_check_run_finish(
+    executor: impl SqliteExecutor<'_>,
+) -> Result<Option<OffsetDateTime>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select max(finished_at) as "finished_at: OffsetDateTime" from runs where kind = 'check-run'"#
+    )
+    .fetch_one(executor)
+    .await
+}
+
 #[cfg(test)]
 pub async fn count_runs(executor: impl SqliteExecutor<'_>) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!("select count(*) from runs")

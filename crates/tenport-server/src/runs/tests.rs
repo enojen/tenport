@@ -11,13 +11,22 @@ use std::time::Duration;
 
 use futures::future::join_all;
 
-use crate::cluster::{FakeCluster, JobName, JobPhase};
+use crate::cluster::{FakeCluster, JobName, JobPhase, StatefulSetRef};
 use crate::db;
 
 const STARTED_TOGETHER: usize = 8;
 const CREATE_TIME: Duration = Duration::from_millis(50);
 
-fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
+pub(super) const BUILDKIT_IDLE: Duration = Duration::from_secs(30 * 60);
+
+pub(super) fn buildkitd() -> StatefulSetRef {
+    StatefulSetRef {
+        namespace: "buildkit".to_owned(),
+        name: "buildkitd".to_owned(),
+    }
+}
+
+pub(super) fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let template = RunTemplate {
         dir: tests.join("run-template"),
@@ -45,6 +54,10 @@ fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
         Arc::new(test_bucket()),
         Arc::new(run_credentials),
         Arc::new(pull_requests),
+        Buildkit {
+            statefulset: buildkitd(),
+            idle: BUILDKIT_IDLE,
+        },
     )
 }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use tenport_server::cluster::{Cluster, KubeCluster};
+use tenport_server::cluster::{Cluster, KubeCluster, StatefulSetRef};
 use tenport_server::command::{self, Command, USAGE};
 use tenport_server::config::Config;
 use tenport_server::events::Actor;
@@ -13,7 +13,7 @@ use tenport_server::http::{self, AppState, Limiter, Limits};
 use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
-use tenport_server::runs::{RunTemplate, Runs};
+use tenport_server::runs::{Buildkit, RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
 use tenport_server::tracker::{CLICKUP_API, Trackers};
 use tenport_server::{accounts, db, github_webhooks, logs};
@@ -22,6 +22,7 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 
 const USAGE_EXIT: u8 = 2;
 const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
+const BUILDKIT_IDLE_PERIOD: Duration = Duration::from_secs(60);
 const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
 const COMMIT_STATUSES_PERIOD: Duration = Duration::from_secs(60);
 
@@ -123,6 +124,13 @@ async fn serve() -> anyhow::Result<()> {
         trackers.clone(),
         StatusRetry::default(),
     )?);
+    let buildkit = Buildkit {
+        statefulset: StatefulSetRef {
+            namespace: config.buildkit_namespace,
+            name: config.buildkit_statefulset,
+        },
+        idle: config.buildkit_idle,
+    };
     let runs = Runs::new(
         cluster.clone(),
         template,
@@ -130,6 +138,7 @@ async fn serve() -> anyhow::Result<()> {
         task_archives.clone(),
         run_credentials.clone(),
         pull_requests.clone(),
+        buildkit,
     );
     let listener = TcpListener::bind(config.listen)
         .await
@@ -140,6 +149,10 @@ async fn serve() -> anyhow::Result<()> {
     tokio::spawn(
         runs.clone()
             .record_finished_runs_every(db.clone(), FINISHED_RUNS_PERIOD),
+    );
+    tokio::spawn(
+        runs.clone()
+            .scale_down_buildkit_when_idle_every(db.clone(), BUILDKIT_IDLE_PERIOD),
     );
     tokio::spawn(
         trackers

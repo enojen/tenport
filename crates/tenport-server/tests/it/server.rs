@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tenport_server::accounts::{self, GithubLogin, NewUser, Role, Token};
-use tenport_server::cluster::FakeCluster;
+use tenport_server::cluster::{FakeCluster, StatefulSetRef};
 use tenport_server::db::{self, Db};
 use tenport_server::events::Actor;
 use tenport_server::github::GithubApp;
@@ -15,7 +15,7 @@ use tenport_server::name::Name;
 use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
-use tenport_server::runs::{RunTemplate, Runs};
+use tenport_server::runs::{Buildkit, RunTemplate, Runs};
 use tenport_server::task_archives::TaskArchiveBucket;
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
@@ -190,7 +190,20 @@ fn runs_on(
         task_archives,
         run_credentials,
         pull_requests,
+        Buildkit {
+            statefulset: buildkitd(),
+            idle: BUILDKIT_IDLE,
+        },
     )
+}
+
+pub const BUILDKIT_IDLE: Duration = Duration::from_secs(30 * 60);
+
+pub fn buildkitd() -> StatefulSetRef {
+    StatefulSetRef {
+        namespace: "buildkit".to_owned(),
+        name: "buildkitd".to_owned(),
+    }
 }
 
 fn run_credentials_on(cluster: Arc<FakeCluster>, github: Arc<GithubApp>) -> RunCredentials {

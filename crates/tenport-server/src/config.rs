@@ -1,6 +1,7 @@
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,9 @@ const DATABASE: &str = "TENPORT_DATABASE";
 const RUN_TEMPLATE: &str = "TENPORT_RUN_TEMPLATE";
 const RUN_SERVICES: &str = "TENPORT_RUN_SERVICES";
 const RUN_NAMESPACE: &str = "TENPORT_RUN_NAMESPACE";
+const BUILDKIT_NAMESPACE: &str = "TENPORT_BUILDKIT_NAMESPACE";
+const BUILDKIT_STATEFULSET: &str = "TENPORT_BUILDKIT_STATEFULSET";
+const BUILDKIT_IDLE_SECONDS: &str = "TENPORT_BUILDKIT_IDLE_SECONDS";
 const BOX_IMAGE: &str = "TENPORT_BOX_IMAGE";
 const RUN_CREDENTIAL_KEY_FILE: &str = "TENPORT_RUN_CREDENTIAL_KEY_FILE";
 const INJECTOR_TOKEN_FILE: &str = "TENPORT_INJECTOR_TOKEN_FILE";
@@ -24,6 +28,9 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
 const DEFAULT_RUN_TEMPLATE: &str = "/etc/tenport/run-template";
 const DEFAULT_RUN_SERVICES: &str = "/etc/tenport/run-services";
 const DEFAULT_RUN_NAMESPACE: &str = "tenbox";
+const DEFAULT_BUILDKIT_NAMESPACE: &str = "buildkit";
+const DEFAULT_BUILDKIT_STATEFULSET: &str = "buildkitd";
+const DEFAULT_BUILDKIT_IDLE_SECONDS: u64 = 30 * 60;
 const DEFAULT_BOX_IMAGE: &str = "ghcr.io/enojen/tenbox-box:latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +41,9 @@ pub struct Config {
     pub run_services: PathBuf,
     pub run_namespace: String,
     pub box_image: String,
+    pub buildkit_namespace: String,
+    pub buildkit_statefulset: String,
+    pub buildkit_idle: Duration,
     pub task_archive_bucket: Option<TaskArchiveBucketConfig>,
     pub run_credential_key_file: Option<PathBuf>,
     pub injector_token_file: Option<PathBuf>,
@@ -56,6 +66,8 @@ pub enum ConfigError {
     Missing { name: &'static str },
     #[error("{name} is not an address and a port: {value}")]
     BadAddress { name: &'static str, value: String },
+    #[error("{name} is not a number of seconds: {value}")]
+    BadSeconds { name: &'static str, value: String },
 }
 
 impl Config {
@@ -71,6 +83,12 @@ impl Config {
             run_services: PathBuf::from(or_default(lookup(RUN_SERVICES), DEFAULT_RUN_SERVICES)),
             run_namespace: or_default(lookup(RUN_NAMESPACE), DEFAULT_RUN_NAMESPACE),
             box_image: or_default(lookup(BOX_IMAGE), DEFAULT_BOX_IMAGE),
+            buildkit_namespace: or_default(lookup(BUILDKIT_NAMESPACE), DEFAULT_BUILDKIT_NAMESPACE),
+            buildkit_statefulset: or_default(
+                lookup(BUILDKIT_STATEFULSET),
+                DEFAULT_BUILDKIT_STATEFULSET,
+            ),
+            buildkit_idle: idle_seconds(lookup(BUILDKIT_IDLE_SECONDS), BUILDKIT_IDLE_SECONDS)?,
             task_archive_bucket: task_archive_bucket(&lookup)?,
             run_credential_key_file: lookup(RUN_CREDENTIAL_KEY_FILE).map(PathBuf::from),
             injector_token_file: lookup(INJECTOR_TOKEN_FILE).map(PathBuf::from),
@@ -87,6 +105,16 @@ fn listen(value: Option<String>) -> Result<SocketAddr, ConfigError> {
         name: LISTEN,
         value,
     })
+}
+
+fn idle_seconds(value: Option<String>, name: &'static str) -> Result<Duration, ConfigError> {
+    let Some(value) = value else {
+        return Ok(Duration::from_secs(DEFAULT_BUILDKIT_IDLE_SECONDS));
+    };
+    match value.parse() {
+        Ok(seconds) => Ok(Duration::from_secs(seconds)),
+        Err(_) => Err(ConfigError::BadSeconds { name, value }),
+    }
 }
 
 fn database(value: Option<String>) -> Result<PathBuf, ConfigError> {

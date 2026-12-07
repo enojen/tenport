@@ -1,3 +1,4 @@
+mod buildkit;
 mod command;
 mod finish;
 mod job;
@@ -37,6 +38,7 @@ use crate::tasks::{CommitSha, TaskId};
 
 use manifest::Manifest;
 
+pub use buildkit::Buildkit;
 pub use command::{Command, CommandError, CommandName, command_rules};
 pub use job::{RunTemplate, TemplateError};
 pub use manifest::ManifestError;
@@ -159,6 +161,7 @@ struct Launch {
     command: Option<CommandName>,
     class: ClassName,
     agent: Option<AgentId>,
+    build_image: bool,
 }
 
 pub struct Runs {
@@ -168,6 +171,7 @@ pub struct Runs {
     task_archives: Arc<TaskArchiveBucket>,
     run_credentials: Arc<RunCredentials>,
     pull_requests: Arc<PullRequests>,
+    buildkit: Buildkit,
     start_lock: Mutex<()>,
 }
 
@@ -179,6 +183,7 @@ impl Runs {
         task_archives: Arc<TaskArchiveBucket>,
         run_credentials: Arc<RunCredentials>,
         pull_requests: Arc<PullRequests>,
+        buildkit: Buildkit,
     ) -> Self {
         Self {
             cluster,
@@ -187,6 +192,7 @@ impl Runs {
             task_archives,
             run_credentials,
             pull_requests,
+            buildkit,
             start_lock: Mutex::new(()),
         }
     }
@@ -256,6 +262,9 @@ impl Runs {
             Event::Runs(RunsEvent::RunTokenAdded(token_added)),
         ];
         events::append_all(db, Actor::User(starter.user.clone()), events).await?;
+        if launch.build_image {
+            self.scale_up_buildkit_for_check_run().await;
+        }
         find_run(db, &created.name).await
     }
 
@@ -283,6 +292,7 @@ impl Runs {
             command: Some(new.command.name()),
             class: new.class,
             agent: Some(agent),
+            build_image: false,
         })
     }
 
@@ -306,6 +316,7 @@ impl Runs {
             command: None,
             class: new.class,
             agent: None,
+            build_image: new.build_image,
         })
     }
 
