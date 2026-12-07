@@ -95,6 +95,8 @@ pub enum TasksEvent {
     CardOpened(CardOpened),
     #[serde(rename = "card.answered")]
     CardAnswered(CardAnswered),
+    #[serde(rename = "card.expired")]
+    CardExpired(CardExpired),
     #[serde(rename = "task.tracker_status_changed")]
     TrackerStatusChanged(TrackerStatusChanged),
     #[serde(rename = "task.commit_status_written")]
@@ -129,6 +131,7 @@ impl TasksEvent {
             Self::PrMergeableChanged(_) => "pr.mergeable_changed",
             Self::CardOpened(_) => "card.opened",
             Self::CardAnswered(_) => "card.answered",
+            Self::CardExpired(_) => "card.expired",
             Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
             Self::CommitStatusWritten(_) => "task.commit_status_written",
         }
@@ -164,7 +167,8 @@ impl TasksEvent {
             | Self::PrConvertedToDraft(PrConvertedToDraft { project, .. })
             | Self::PrMergeableChanged(PrMergeableChanged { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
-            | Self::CardAnswered(CardAnswered { project, .. }) => project,
+            | Self::CardAnswered(CardAnswered { project, .. })
+            | Self::CardExpired(CardExpired { project, .. }) => project,
             Self::TrackerStatusChanged(changed) => &changed.project,
             Self::CommitStatusWritten(written) => &written.project,
         }
@@ -196,7 +200,8 @@ impl TasksEvent {
             | Self::PrConvertedToDraft(PrConvertedToDraft { task, .. })
             | Self::PrMergeableChanged(PrMergeableChanged { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
-            | Self::CardAnswered(CardAnswered { task, .. }) => task,
+            | Self::CardAnswered(CardAnswered { task, .. })
+            | Self::CardExpired(CardExpired { task, .. }) => task,
             Self::TrackerStatusChanged(changed) => &changed.task,
             Self::CommitStatusWritten(written) => &written.task,
         }
@@ -272,6 +277,7 @@ task_event_with_fields!(
     RuntimeFailed,
     CardOpened,
     CardAnswered,
+    CardExpired,
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

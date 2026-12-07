@@ -222,7 +222,8 @@ pub(crate) async fn apply(
         | TasksEvent::TryFinished(_)
         | TasksEvent::RuntimeFailed(_)
         | TasksEvent::CardOpened(_)
-        | TasksEvent::CardAnswered(_) => Ok(()),
+        | TasksEvent::CardAnswered(_)
+        | TasksEvent::CardExpired(_) => Ok(()),
         TasksEvent::PrOpened(opened) => pull_requests::apply_opened(conn, opened, stamp).await,
         TasksEvent::PrReadyForReview(ready) => {
             pull_requests::apply_ready_for_review(conn, ready).await
