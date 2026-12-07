@@ -126,6 +126,7 @@ pub struct RunState {
     project: String,
     #[schema(example = "TEN-301")]
     task: String,
+    kind: RunKind,
     #[schema(example = "build")]
     command: Option<String>,
     #[schema(example = "build")]
@@ -300,6 +301,7 @@ impl From<runs::RunState> for RunState {
             name: run.name.to_string(),
             project: run.project.to_string(),
             task: run.task.to_string(),
+            kind: run.kind,
             command: run.command.map(|command| command.as_str().to_owned()),
             class: run.class.as_str().to_owned(),
             agent: run.agent.map(|agent| agent.to_string()),

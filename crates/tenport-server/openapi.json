@@ -1578,6 +1578,9 @@
               "null"
             ]
           },
+          "kind": {
+            "$ref": "#/components/schemas/RunKind"
+          },
           "name": {
             "example": "task-ten-301-1117-101500",
             "type": "string"
@@ -1619,6 +1622,7 @@
           "name",
           "project",
           "task",
+          "kind",
           "class",
           "created",
           "phase"

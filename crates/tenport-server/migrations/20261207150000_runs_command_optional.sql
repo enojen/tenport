@@ -5,6 +5,7 @@ create table runs_with_optional_command (
     name text primary key,
     project_id text not null references projects (id) on delete cascade,
     task_id text not null,
+    kind text not null default 'worker-agent',
     command text,
     class text not null,
     created_at text not null,

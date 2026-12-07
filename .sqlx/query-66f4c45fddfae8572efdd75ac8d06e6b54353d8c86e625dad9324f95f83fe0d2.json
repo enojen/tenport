@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into runs (name, project_id, task_id, kind, command, class, agent_id, created_at, created_by)\n         values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "66f4c45fddfae8572efdd75ac8d06e6b54353d8c86e625dad9324f95f83fe0d2"
+}

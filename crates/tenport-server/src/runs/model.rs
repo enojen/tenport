@@ -143,8 +143,11 @@ impl RunsEvent {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type,
+)]
 #[serde(rename_all = "kebab-case")]
+#[sqlx(type_name = "text", rename_all = "kebab-case")]
 pub enum RunKind {
     #[default]
     WorkerAgent,
@@ -261,6 +264,7 @@ pub struct Run {
     pub name: RunName,
     pub project: ProjectId,
     pub task: TaskId,
+    pub kind: RunKind,
     pub command: Option<CommandName>,
     pub class: ClassName,
     pub agent: Option<AgentId>,

@@ -342,3 +342,59 @@ async fn a_worker_agent_still_gets_its_token_after_a_check_run_got_a_read_only_o
         "{mints:?}"
     );
 }
+
+async fn get_run(server: &TestServer, token: &Token, name: &str) -> Value {
+    reqwest::Client::new()
+        .get(server.url(&format!("/runs/{name}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_worker_agent_run_and_a_check_run_show_their_kind_and_a_check_run_shows_no_command() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+    let check: Value = post_run(&server, &token, &check_run(&project))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mut worker = build(&project);
+    worker["task"] = json!("TEN-302");
+    worker["command"] = json!(["tenbox", "build", "TEN-302"]);
+    let worker: Value = post_run(&server, &token, &worker)
+        .await
+        .json()
+        .await
+        .unwrap();
+
+    let check = get_run(&server, &token, check["name"].as_str().unwrap()).await;
+    let worker = get_run(&server, &token, worker["name"].as_str().unwrap()).await;
+
+    assert_eq!(check["kind"], "check-run");
+    assert_eq!(check["command"], Value::Null);
+    assert_eq!(worker["kind"], "worker-agent");
+    assert_eq!(worker["command"], "build");
+}
+
+#[tokio::test]
+async fn a_run_row_written_before_the_kind_existed_shows_worker_agent() {
+    let (server, token, project) = server_with_project().await;
+    sqlx::query(
+        "insert into runs (name, project_id, task_id, command, class, created_at, created_by)
+         values ('task-ten-9-0101-000000', ?, 'TEN-9', 'build', 'build', '2026-12-07T10:00:00Z', 'u-1')",
+    )
+    .bind(&project)
+    .execute(&server.db)
+    .await
+    .unwrap();
+
+    let run = get_run(&server, &token, "task-ten-9-0101-000000").await;
+
+    assert_eq!(run["kind"], "worker-agent");
+}
