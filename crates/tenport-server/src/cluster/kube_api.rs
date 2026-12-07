@@ -1,6 +1,7 @@
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use k8s_openapi::api::apps::v1::StatefulSet;
+use k8s_openapi::api::autoscaling::v1::Scale;
 use k8s_openapi::api::batch::v1::Job;
 use std::collections::BTreeMap;
 
@@ -245,10 +246,7 @@ impl Cluster for KubeCluster {
                 .get_scale(&statefulset.name)
                 .await
                 .map_err(ClusterError::Kube)?;
-            let replicas = scale.spec.and_then(|spec| spec.replicas);
-            replicas
-                .and_then(|replicas| u32::try_from(replicas).ok())
-                .ok_or_else(|| ClusterError::NoReplicas(statefulset.clone()))
+            Ok(replicas_of(&scale))
         }
         .boxed()
     }
@@ -427,6 +425,13 @@ fn box_exit_code(status: &ContainerStatus) -> Option<i32> {
         .terminated
         .as_ref()
         .map(|terminated| terminated.exit_code)
+}
+
+fn replicas_of(scale: &Scale) -> u32 {
+    let replicas = scale.spec.as_ref().and_then(|spec| spec.replicas);
+    replicas
+        .and_then(|count| u32::try_from(count).ok())
+        .unwrap_or(0)
 }
 
 fn box_reason(status: &ContainerStatus) -> Option<String> {

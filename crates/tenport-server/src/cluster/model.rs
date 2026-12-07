@@ -114,8 +114,6 @@ pub enum ClusterError {
     NotText(SecretName),
     #[error("the StatefulSet {}/{} is gone", .0.namespace, .0.name)]
     NoStatefulSet(StatefulSetRef),
-    #[error("the scale of the StatefulSet {}/{} has no replica count", .0.namespace, .0.name)]
-    NoReplicas(StatefulSetRef),
     #[error("kubernetes: {0}")]
     Kube(#[source] kube::Error),
 }
