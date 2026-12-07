@@ -14,7 +14,7 @@ use super::limits::limit_requests;
 use super::openapi::{ApiDoc, document};
 use super::{
     accounts, agents, github_webhooks, health, projects, pull_requests, reports, run_credentials,
-    runs, tasks,
+    runs, tasks, tries,
 };
 
 pub fn router(state: AppState) -> Router {
@@ -29,6 +29,7 @@ pub fn router(state: AppState) -> Router {
         .merge(reports::routes())
         .merge(run_credentials::routes())
         .merge(github_webhooks::routes())
+        .merge(tries::routes())
         .split_for_parts();
     let document = document(api);
     router

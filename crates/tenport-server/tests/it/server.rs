@@ -45,17 +45,28 @@ impl TestServer {
     }
 
     pub async fn start_with(cluster: FakeCluster, limits: Limits) -> Self {
-        Self::start_with_webhook_secret(cluster, limits, Some(GITHUB_WEBHOOK_SECRET)).await
+        Self::start_with_options(cluster, limits, Some(GITHUB_WEBHOOK_SECRET), false).await
     }
 
     pub async fn start_without_github_webhook_secret() -> Self {
-        Self::start_with_webhook_secret(FakeCluster::default(), Limits::default(), None).await
+        Self::start_with_options(FakeCluster::default(), Limits::default(), None, false).await
     }
 
-    async fn start_with_webhook_secret(
+    pub async fn start_in_try_mode(cluster: FakeCluster) -> Self {
+        Self::start_with_options(
+            cluster,
+            Limits::default(),
+            Some(GITHUB_WEBHOOK_SECRET),
+            true,
+        )
+        .await
+    }
+
+    async fn start_with_options(
         cluster: FakeCluster,
         limits: Limits,
         webhook_secret: Option<&str>,
+        in_try_mode: bool,
     ) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = tempfile::tempdir().unwrap();
@@ -108,6 +119,7 @@ impl TestServer {
             injector_token: Arc::new(InjectorToken::new(INJECTOR_TOKEN)),
             limiter: Arc::new(Limiter::new(limits)),
             github_webhook_secret: webhook_secret.map(github_webhooks::secret_key),
+            fake_cluster: in_try_mode.then(|| cluster.clone()),
         });
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
