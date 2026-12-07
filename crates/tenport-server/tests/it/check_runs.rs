@@ -469,3 +469,119 @@ async fn a_failed_scale_of_buildkitd_does_not_stop_the_check_run() {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(server.cluster.jobs().len(), 1);
 }
+
+const COMPOSE: &str = "services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: demo
+    ports:
+      - \"5432:5432\"
+    healthcheck:
+      test: [\"CMD-SHELL\", \"pg_isready -U postgres\"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    ports:
+      - \"3000:3000\"
+    depends_on:
+      - db
+";
+
+fn init_containers(job: &Job) -> &Vec<k8s_openapi::api::core::v1::Container> {
+    let pod = job.spec.as_ref().unwrap().template.spec.as_ref().unwrap();
+    pod.init_containers.as_ref().unwrap()
+}
+
+async fn problem_of_compose(compose: &str) -> String {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+    server.github.add_compose(SHA, compose);
+    let detail = problem_detail(post_run(&server, &token, &check_run(&project)).await).await;
+    assert!(server.cluster.jobs().is_empty());
+    detail
+}
+
+#[tokio::test]
+async fn an_image_service_of_compose_yaml_becomes_a_sidecar_and_a_build_service_does_not() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+    server.github.add_compose(SHA, COMPOSE);
+
+    let response = post_run(&server, &token, &check_run(&project)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let job = &server.cluster.jobs()[0];
+    let names: Vec<&str> = init_containers(job)
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, ["processes", "db"]);
+    let db = &init_containers(job)[1];
+    assert_eq!(db.image.as_deref(), Some("postgres:16"));
+    assert_eq!(db.restart_policy.as_deref(), Some("Always"));
+    let env = db.env.as_ref().unwrap();
+    assert_eq!(env[0].name, "POSTGRES_PASSWORD");
+    assert_eq!(env[0].value.as_deref(), Some("demo"));
+    assert_eq!(db.ports.as_ref().unwrap()[0].container_port, 5432);
+    let probe = db.startup_probe.as_ref().unwrap();
+    assert_eq!(
+        probe.exec.as_ref().unwrap().command.as_ref().unwrap(),
+        &["sh", "-c", "pg_isready -U postgres"]
+    );
+    assert_eq!(probe.period_seconds, Some(2));
+    assert_eq!(probe.timeout_seconds, Some(3));
+    assert_eq!(probe.failure_threshold, Some(20));
+    let resources = db.resources.as_ref().unwrap();
+    assert_eq!(resources.requests.as_ref().unwrap()["cpu"].0, "100m");
+    assert_eq!(resources.limits.as_ref().unwrap()["memory"].0, "512Mi");
+}
+
+#[tokio::test]
+async fn a_check_run_with_no_compose_yaml_adds_no_sidecar() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+
+    let response = post_run(&server, &token, &check_run(&project)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let jobs = server.cluster.jobs();
+    let names: Vec<&str> = init_containers(&jobs[0])
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, ["processes"]);
+}
+
+#[tokio::test]
+async fn a_compose_key_outside_the_subset_is_a_bad_request_that_names_the_service_and_the_key() {
+    let detail = problem_of_compose(
+        "services:\n  db:\n    image: postgres\n    volumes: [\"/data:/data\"]\n",
+    )
+    .await;
+
+    assert!(detail.contains("db"), "{detail}");
+    assert!(detail.contains("volumes"), "{detail}");
+}
+
+#[tokio::test]
+async fn a_host_port_different_from_the_container_port_is_a_bad_request_that_names_the_service() {
+    let detail =
+        problem_of_compose("services:\n  db:\n    image: postgres\n    ports: [\"15432:5432\"]\n")
+            .await;
+
+    assert!(detail.contains("db"), "{detail}");
+    assert!(detail.contains("15432:5432"), "{detail}");
+}
+
+#[tokio::test]
+async fn a_second_service_with_build_is_a_bad_request_that_names_the_service() {
+    let detail =
+        problem_of_compose("services:\n  app:\n    build: .\n  worker:\n    build: ./worker\n")
+            .await;
+
+    assert!(detail.contains("worker"), "{detail}");
+    assert!(detail.contains("build"), "{detail}");
+}

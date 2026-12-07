@@ -1,5 +1,6 @@
 mod buildkit;
 mod command;
+mod compose;
 mod finish;
 mod job;
 mod manifest;
@@ -36,10 +37,12 @@ use crate::name::Name;
 use crate::projects::{self, Project, ProjectId, ProjectsError};
 use crate::tasks::{CommitSha, TaskId};
 
+use compose::ComposeFile;
 use manifest::Manifest;
 
 pub use buildkit::Buildkit;
 pub use command::{Command, CommandError, CommandName, command_rules};
+pub use compose::ComposeError;
 pub use job::{RunTemplate, TemplateError};
 pub use manifest::ManifestError;
 pub use model::{
@@ -49,6 +52,7 @@ pub use model::{
 };
 
 const MANIFEST_FILE: &str = "tenbox.yaml";
+const COMPOSE_FILE: &str = "compose.yaml";
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunsError {
@@ -69,6 +73,8 @@ pub enum RunsError {
     Busy { task: TaskId, jobs: Vec<String> },
     #[error(transparent)]
     Manifest(#[from] ManifestError),
+    #[error(transparent)]
+    Compose(#[from] ComposeError),
     #[error(transparent)]
     PullRequests(Box<PullRequestsError>),
     #[error(transparent)]
@@ -309,7 +315,11 @@ impl Runs {
             &self.box_image,
             OffsetDateTime::now_utc(),
         );
-        let job = self.template.check_run_job(&fields).await?;
+        let compose = self.read_compose(project, &new.sha).await?;
+        let job = self
+            .template
+            .check_run_job(&fields, &compose.backing_services)
+            .await?;
         Ok(Launch {
             job,
             kind: RunKind::CheckRun,
@@ -332,6 +342,22 @@ impl Runs {
             .map_err(|error| RunsError::PullRequests(Box::new(error)))?;
         let text = text.ok_or_else(|| ManifestError::Missing { sha: sha.clone() })?;
         Ok(Manifest::parse(&text)?)
+    }
+
+    async fn read_compose(
+        &self,
+        project: &Project,
+        sha: &CommitSha,
+    ) -> Result<ComposeFile, RunsError> {
+        let text = self
+            .pull_requests
+            .read_text_file(project, COMPOSE_FILE, sha)
+            .await
+            .map_err(|error| RunsError::PullRequests(Box::new(error)))?;
+        match text {
+            Some(text) => Ok(ComposeFile::parse(&text)?),
+            None => Ok(ComposeFile::default()),
+        }
     }
 
     async fn create_job_when_idle(&self, start: Start<'_>) -> Result<CreatedRun, RunsError> {

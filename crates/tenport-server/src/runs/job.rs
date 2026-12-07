@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use k8s_openapi::api::batch::v1::Job;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use time::OffsetDateTime;
 
+use super::compose::{BackingService, Healthcheck};
 use super::manifest::Manifest;
 use super::model::{ClassName, RunKind, ServiceName};
 use super::{NewCheckRun, NewWorkerAgent};
@@ -31,6 +32,9 @@ const POD_SPEC_POINTER: &str = "/spec/template/spec";
 const INIT_CONTAINERS: &str = "initContainers";
 const VOLUMES: &str = "volumes";
 const NAME_KEY: &str = "name";
+const BACKING_SERVICE_CPU_REQUEST: &str = "100m";
+const BACKING_SERVICE_MEMORY_REQUEST: &str = "128Mi";
+const BACKING_SERVICE_MEMORY_LIMIT: &str = "512Mi";
 
 #[derive(Debug, Clone)]
 pub struct RunTemplate {
@@ -147,11 +151,16 @@ impl RunTemplate {
         serde_json::from_value(job).map_err(|error| invalid(&path, error))
     }
 
-    pub async fn check_run_job(&self, fields: &TemplateFields) -> Result<Job, TemplateError> {
+    pub async fn check_run_job(
+        &self,
+        fields: &TemplateFields,
+        backing_services: &[BackingService],
+    ) -> Result<Job, TemplateError> {
         let resources = self.resources(&fields.class).await?;
         let pairs = placeholders(fields, &resources, NO_ENV);
         let path = self.dir.join(CHECK_RUN_FILE);
         let mut job = fill(read_yaml::<Value>(&path).await?, &pairs);
+        add_backing_services(&mut job, backing_services);
         mark_managed(&mut job, RunKind::CheckRun);
         serde_json::from_value(job).map_err(|error| invalid(&path, error))
     }
@@ -286,6 +295,59 @@ fn add_services(job: &mut Value, patches: Vec<ServicePodSpec>) {
         replace_by_name(pod, INIT_CONTAINERS, patch.init_containers);
         replace_by_name(pod, VOLUMES, patch.volumes);
     }
+}
+
+fn add_backing_services(job: &mut Value, backing_services: &[BackingService]) {
+    let Some(pod) = job
+        .pointer_mut(POD_SPEC_POINTER)
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let sidecars = backing_services.iter().map(backing_service_sidecar);
+    replace_by_name(pod, INIT_CONTAINERS, sidecars.collect());
+}
+
+fn backing_service_sidecar(service: &BackingService) -> Map<String, Value> {
+    let env: Vec<Value> = service
+        .environment
+        .iter()
+        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .collect();
+    let ports: Vec<Value> = service
+        .ports
+        .iter()
+        .map(|port| json!({ "containerPort": port }))
+        .collect();
+    let mut sidecar = Map::new();
+    sidecar.insert(NAME_KEY.to_owned(), json!(service.name));
+    sidecar.insert("image".to_owned(), json!(service.image));
+    sidecar.insert("restartPolicy".to_owned(), json!("Always"));
+    sidecar.insert("env".to_owned(), Value::Array(env));
+    sidecar.insert("ports".to_owned(), Value::Array(ports));
+    sidecar.insert(
+        "resources".to_owned(),
+        json!({
+            "requests": {
+                "cpu": BACKING_SERVICE_CPU_REQUEST,
+                "memory": BACKING_SERVICE_MEMORY_REQUEST
+            },
+            "limits": { "memory": BACKING_SERVICE_MEMORY_LIMIT }
+        }),
+    );
+    if let Some(healthcheck) = &service.healthcheck {
+        sidecar.insert("startupProbe".to_owned(), startup_probe(healthcheck));
+    }
+    sidecar
+}
+
+fn startup_probe(healthcheck: &Healthcheck) -> Value {
+    json!({
+        "exec": { "command": healthcheck.command },
+        "periodSeconds": healthcheck.interval_seconds,
+        "timeoutSeconds": healthcheck.timeout_seconds,
+        "failureThreshold": healthcheck.retries
+    })
 }
 
 fn replace_by_name(pod: &mut Map<String, Value>, key: &str, added: Vec<Map<String, Value>>) {
