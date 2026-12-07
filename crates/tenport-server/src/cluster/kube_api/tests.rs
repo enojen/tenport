@@ -219,3 +219,21 @@ fn label_pairs_join_into_one_selector() {
     let selector = label_selector(&[(PROJECT_ID_LABEL, "abc123"), (TASK_LABEL, "TEN-1")]);
     assert_eq!(selector, "project-id=abc123,task=TEN-1");
 }
+
+#[test]
+fn a_scale_with_no_replica_count_has_zero_replicas() {
+    let scale = k8s_openapi::api::autoscaling::v1::Scale {
+        spec: Some(k8s_openapi::api::autoscaling::v1::ScaleSpec { replicas: None }),
+        ..Default::default()
+    };
+    assert_eq!(replicas_of(&scale), 0);
+}
+
+#[test]
+fn a_scale_with_a_replica_count_has_that_count() {
+    let scale = k8s_openapi::api::autoscaling::v1::Scale {
+        spec: Some(k8s_openapi::api::autoscaling::v1::ScaleSpec { replicas: Some(1) }),
+        ..Default::default()
+    };
+    assert_eq!(replicas_of(&scale), 1);
+}
