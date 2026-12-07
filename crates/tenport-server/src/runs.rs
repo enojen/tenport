@@ -2,6 +2,7 @@ mod command;
 mod finish;
 mod job;
 mod model;
+mod run_token;
 mod store;
 
 #[cfg(test)]
@@ -14,11 +15,12 @@ use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, MutexGuard};
 
-use crate::accounts::{Email, UserId};
+use crate::accounts::{Email, Token, UserId};
 use crate::agents::{self, AgentId, AgentsError};
 use crate::run_credentials::{RUN_PLACEHOLDER_KEY, RunCredentials, run_placeholder_secret};
 use crate::task_archives::TaskArchiveBucket;
 use futures::future::try_join_all;
+use run_token::CreatedRun;
 
 use crate::cluster::{
     Cluster, ClusterError, CreatedJob, JobName, JobState, LogReader, PROJECT_ID_LABEL, PodState,
@@ -33,9 +35,9 @@ use crate::tasks::TaskId;
 pub use command::{Command, CommandError, CommandName, command_rules};
 pub use job::{RunTemplate, TemplateError};
 pub use model::{
-    Branch, BranchError, ClassName, ClassNameError, Finish, FinishedPhase, Run, RunFinished,
-    RunName, RunNameError, RunPhase, RunStarted, RunState, RunsEvent, ServiceName,
-    ServiceNameError,
+    Branch, BranchError, ClassName, ClassNameError, Finish, FinishedPhase, Run, RunCaller,
+    RunFinished, RunName, RunNameError, RunPhase, RunStarted, RunState, RunTokenAdded, RunsEvent,
+    ServiceName, ServiceNameError,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +53,8 @@ pub enum RunsError {
     Log(String),
     #[error("the run {run} has no log: its Job is gone")]
     JobGone { run: RunName },
+    #[error("the run token of {run} reaches only the events and the runs of its own task")]
+    NotOwnTask { run: RunName },
     #[error("task {task} still runs on the cluster: {}; wait until it ends", jobs.join(", "))]
     Busy { task: TaskId, jobs: Vec<String> },
     #[error(transparent)]
@@ -94,6 +98,18 @@ pub struct NewRun {
     pub agent: Option<AgentId>,
 }
 
+struct Starter<'a> {
+    user: &'a UserId,
+    own_run: Option<&'a RunName>,
+}
+
+struct Start<'a> {
+    project: &'a Project,
+    new: &'a NewRun,
+    agent: &'a AgentId,
+    own_run: Option<&'a RunName>,
+}
+
 pub struct Runs {
     cluster: Arc<dyn Cluster>,
     template: RunTemplate,
@@ -122,45 +138,96 @@ impl Runs {
     }
 
     pub async fn start(&self, db: &Db, user: &UserId, new: NewRun) -> Result<Run, RunsError> {
-        let project = projects::require_member(db, user, &new.project).await?;
-        let agent = agents::named_or_default(db, user, new.agent.as_ref()).await?;
-        let name = self.create_job_when_idle(&project, &new, &agent).await?;
+        let starter = Starter {
+            user,
+            own_run: None,
+        };
+        self.start_as(db, &starter, new).await
+    }
+
+    pub async fn start_next(
+        &self,
+        db: &Db,
+        caller: &RunCaller,
+        new: NewRun,
+    ) -> Result<Run, RunsError> {
+        caller.require_task(&new.project, &new.task)?;
+        let starter = Starter {
+            user: &caller.user,
+            own_run: Some(&caller.run),
+        };
+        self.start_as(db, &starter, new).await
+    }
+
+    async fn start_as(
+        &self,
+        db: &Db,
+        starter: &Starter<'_>,
+        new: NewRun,
+    ) -> Result<Run, RunsError> {
+        let project = projects::require_member(db, starter.user, &new.project).await?;
+        let agent = agents::named_or_default(db, starter.user, new.agent.as_ref()).await?;
+        let start = Start {
+            project: &project,
+            new: &new,
+            agent: &agent,
+            own_run: starter.own_run,
+        };
+        let created = self.create_job_when_idle(&start).await?;
         let started = RunStarted {
             project: project.id.clone(),
             task: new.task.clone(),
-            run: name.clone(),
+            run: created.name.clone(),
             command: new.command.name(),
             class: new.class,
             agent: Some(agent),
         };
-        let event = Event::Runs(RunsEvent::RunStarted(started));
-        events::append(db, Actor::User(user.clone()), event).await?;
-        find_run(db, &name).await
+        let token_added = RunTokenAdded {
+            project: project.id,
+            task: new.task,
+            run: created.name.clone(),
+            user: starter.user.clone(),
+            hash: created.token.hash(),
+        };
+        let events = vec![
+            Event::Runs(RunsEvent::RunStarted(started)),
+            Event::Runs(RunsEvent::RunTokenAdded(token_added)),
+        ];
+        events::append_all(db, Actor::User(starter.user.clone()), events).await?;
+        find_run(db, &created.name).await
     }
 
-    async fn create_job_when_idle(
-        &self,
-        project: &Project,
-        new: &NewRun,
-        agent: &AgentId,
-    ) -> Result<RunName, RunsError> {
-        let _idle = self.lock_idle_task(project, &new.task).await?;
-        let archive = self.task_archives.presign(&project.id, &new.task);
+    async fn create_job_when_idle(&self, start: &Start<'_>) -> Result<CreatedRun, RunsError> {
+        let _idle = self
+            .lock_idle_task(start.project, &start.new.task, start.own_run)
+            .await?;
+        let archive = self
+            .task_archives
+            .presign(&start.project.id, &start.new.task);
         let fields = job::fields(
-            project,
-            new,
-            agent,
+            start.project,
+            start.new,
+            start.agent,
             &self.box_image,
             archive,
             OffsetDateTime::now_utc(),
         );
-        let job = self.template.job(&fields, &new.services).await?;
+        let job = self.template.job(&fields, &start.new.services).await?;
         let created = self.cluster.create_job(job).await?;
-        if let Err(error) = self.write_run_placeholder_secret(&created).await {
+        let token = Token::random_for_run();
+        if let Err(error) = self.write_run_secrets(&created, &token).await {
             self.cluster.delete_job(&created.name).await?;
             return Err(error);
         }
-        Ok(RunName::from(created.name))
+        Ok(CreatedRun {
+            name: RunName::from(created.name),
+            token,
+        })
+    }
+
+    async fn write_run_secrets(&self, job: &CreatedJob, token: &Token) -> Result<(), RunsError> {
+        self.write_run_placeholder_secret(job).await?;
+        self.write_run_token_secret(job, token).await
     }
 
     async fn write_run_placeholder_secret(&self, job: &CreatedJob) -> Result<(), RunsError> {
@@ -267,6 +334,7 @@ impl Runs {
         &self,
         project: &Project,
         task: &TaskId,
+        own_run: Option<&RunName>,
     ) -> Result<MutexGuard<'_, ()>, RunsError> {
         // Careful: two limits of this lock.
         // 1. One lock for all tasks: starts of different tasks also wait for each other.
@@ -278,15 +346,21 @@ impl Runs {
         //    place both replicas share: a fixed Job name per task (Kubernetes answers
         //    409 to the second create), or a row in the database.
         let idle = self.start_lock.lock().await;
-        self.require_idle(project, task).await?;
+        self.require_idle(project, task, own_run).await?;
         Ok(idle)
     }
 
-    async fn require_idle(&self, project: &Project, task: &TaskId) -> Result<(), RunsError> {
+    async fn require_idle(
+        &self,
+        project: &Project,
+        task: &TaskId,
+        own_run: Option<&RunName>,
+    ) -> Result<(), RunsError> {
         let jobs = self.list_jobs_of_task(&project.id, task).await?;
         let running: Vec<String> = jobs
             .into_iter()
             .filter(|job| job.is_running())
+            .filter(|job| own_run.is_none_or(|own| job.name.as_str() != own.as_str()))
             .map(|job| job.name.as_str().to_owned())
             .collect();
         if running.is_empty() {
@@ -334,6 +408,7 @@ pub(crate) async fn apply(
 ) -> Result<(), ApplyError> {
     match event {
         RunsEvent::RunStarted(started) => store::insert_run(conn, started, stamp).await?,
+        RunsEvent::RunTokenAdded(added) => store::insert_run_token(conn, added, stamp).await?,
         RunsEvent::RunFinished(finished) => {
             if !store::update_run_finish(conn, finished, stamp).await? {
                 return Err(ApplyError::Refused(

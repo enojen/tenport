@@ -16,7 +16,7 @@ use crate::events::{
 };
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::pull_requests;
-use crate::runs::{Runs, RunsError};
+use crate::runs::{RunCaller, Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 pub use model::{
@@ -74,7 +74,7 @@ pub async fn delete_task(
     task: &TaskId,
 ) -> Result<TaskArchiveState, TasksError> {
     let project = projects::require_member(db, user, project).await?;
-    let _idle = runs.lock_idle_task(&project, task).await?;
+    let _idle = runs.lock_idle_task(&project, task, None).await?;
     let archive = task_archives.delete(&project.id, task).await?;
     let deleted = TaskDeleted {
         project: project.id,
@@ -90,14 +90,46 @@ pub async fn record_events(
     user: &UserId,
     reported: Vec<Reported>,
 ) -> Result<Recorded, TasksError> {
+    let sender = Sender {
+        user,
+        actor: Actor::User(user.clone()),
+    };
+    record_events_of(db, sender, reported).await
+}
+
+pub async fn record_events_of_run(
+    db: &Db,
+    caller: &RunCaller,
+    reported: Vec<Reported>,
+) -> Result<Recorded, TasksError> {
+    for reported in &reported {
+        caller.require_task(reported.event.project(), reported.event.task())?;
+    }
+    let sender = Sender {
+        user: &caller.user,
+        actor: Actor::Run(caller.run.clone()),
+    };
+    record_events_of(db, sender, reported).await
+}
+
+struct Sender<'a> {
+    user: &'a UserId,
+    actor: Actor,
+}
+
+async fn record_events_of(
+    db: &Db,
+    sender: Sender<'_>,
+    reported: Vec<Reported>,
+) -> Result<Recorded, TasksError> {
     require_allowed_events(&reported)?;
-    require_member_of_all(db, user, &reported).await?;
+    require_member_of_all(db, sender.user, &reported).await?;
     let entries: Vec<Entry> = reported
         .into_iter()
         .map(|reported| Entry {
             id: reported.id,
             at: reported.at,
-            actor: Actor::User(user.clone()),
+            actor: sender.actor.clone(),
             event: Event::Tasks(reported.event),
         })
         .collect();

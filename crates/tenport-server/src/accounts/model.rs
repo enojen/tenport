@@ -8,6 +8,7 @@ use crate::id::short_id;
 use crate::name::{Name, parsed_text};
 
 const TOKEN_PREFIX: &str = "tbx_";
+const RUN_TOKEN_PREFIX: &str = "tbxr_";
 const TOKEN_BYTES: usize = 32;
 const GITHUB_LOGIN_MAX: usize = 39;
 
@@ -88,17 +89,32 @@ pub enum Role {
 pub struct Token(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("a token is {TOKEN_PREFIX} and {} lowercase hex characters", TOKEN_BYTES * 2)]
+#[error("a token is {TOKEN_PREFIX} or {RUN_TOKEN_PREFIX} and {} lowercase hex characters", TOKEN_BYTES * 2)]
 pub struct TokenError;
 
 impl Token {
     pub fn random() -> Self {
+        Self::random_with_prefix(TOKEN_PREFIX)
+    }
+
+    pub fn random_for_run() -> Self {
+        Self::random_with_prefix(RUN_TOKEN_PREFIX)
+    }
+
+    fn random_with_prefix(prefix: &str) -> Self {
         let bytes: [u8; TOKEN_BYTES] = rand::random();
-        Self(format!("{TOKEN_PREFIX}{}", hex::encode(bytes)))
+        Self(format!("{prefix}{}", hex::encode(bytes)))
+    }
+
+    pub fn is_for_run(&self) -> bool {
+        self.0.starts_with(RUN_TOKEN_PREFIX)
     }
 
     pub fn parse(raw: &str) -> Result<Self, TokenError> {
-        let hex_part = raw.strip_prefix(TOKEN_PREFIX).ok_or(TokenError)?;
+        let hex_part = raw
+            .strip_prefix(RUN_TOKEN_PREFIX)
+            .or_else(|| raw.strip_prefix(TOKEN_PREFIX))
+            .ok_or(TokenError)?;
         let well_formed = hex_part.len() == TOKEN_BYTES * 2
             && hex_part
                 .chars()

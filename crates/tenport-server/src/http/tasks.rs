@@ -7,7 +7,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::AppState;
-use super::auth::CurrentUser;
+use super::auth::{Caller, CurrentUser};
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
@@ -245,13 +245,13 @@ pub struct Recorded {
     responses(
         (status = OK, description = "The new events are stored; an id Tenport has is skipped", body = Recorded),
         (status = BAD_REQUEST, description = "The body is not a list of valid events", body = Problem, content_type = PROBLEM_JSON),
-        (status = FORBIDDEN, response = NotMember),
+        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token sends an event of another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "An id came before with other content, or an event does not fit the state; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn record_events(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     Json(body): Json<Vec<ReportedEvent>>,
 ) -> Result<Json<Recorded>, HttpError> {
     let reported = body
@@ -262,7 +262,10 @@ pub async fn record_events(
             event: event.event,
         })
         .collect();
-    let recorded = tasks::record_events(&state.db, &user.id, reported).await?;
+    let recorded = match caller {
+        Caller::User(user) => tasks::record_events(&state.db, &user.id, reported).await?,
+        Caller::Run(caller) => tasks::record_events_of_run(&state.db, &caller, reported).await?,
+    };
     if recorded.stored > 0 {
         state.trackers.wake_status_sender();
         state.pull_requests.wake_commit_status_writer();
@@ -282,22 +285,25 @@ pub async fn record_events(
         (status = OK, description = "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page", body = Vec<StoredEvent>,
             headers(("Link" = String, description = "The next page, when there is one"))),
         (status = BAD_REQUEST, description = "Not a task id or a project id, a limit out of 1 to 100, or an after that is not a position", body = Problem, content_type = PROBLEM_JSON),
-        (status = FORBIDDEN, response = NotMember),
+        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the events of another task or project", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn list_task_events(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     OriginalUri(uri): OriginalUri,
     Path(task): Path<TaskId>,
     Query(query): Query<TaskProject>,
     Query(page): Query<PageQuery>,
 ) -> Result<Paged<StoredEvent>, HttpError> {
+    if let Caller::Run(run) = &caller {
+        run.require_task(&query.project, &task)?;
+    }
     let page = Page::try_from(page)?;
     let after = page.parse_after(str::parse::<i64>)?;
     let found = tasks::list_events(
         &state.db,
-        &user.id,
+        caller.user_id(),
         &query.project,
         &task,
         after,

@@ -169,3 +169,18 @@ async fn a_position_taken_twice_is_told_apart_from_other_unique_errors() {
     assert!(error.takes_a_taken_position(), "{error}");
     assert!(!error.violates_unique("organizations.name"), "{error}");
 }
+
+#[test]
+fn an_actor_reads_back_as_it_was_written() {
+    let run = crate::runs::RunName::parse("task-ten-301-1207-101500").unwrap();
+    let actors = [
+        Actor::Server,
+        Actor::User(crate::accounts::UserId::random()),
+        Actor::Run(run),
+    ];
+    for actor in actors {
+        assert_eq!(Actor::parse(&actor.to_string()), Ok(actor));
+    }
+    assert_eq!(Actor::parse("run:"), Err(ActorError));
+    assert_eq!(Actor::parse("nobody"), Err(ActorError));
+}

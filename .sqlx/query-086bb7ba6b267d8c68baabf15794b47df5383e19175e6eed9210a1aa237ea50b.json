@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into run_tokens (hash, run, project_id, task_id, user_id, created_at, created_by)\n         values (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "086bb7ba6b267d8c68baabf15794b47df5383e19175e6eed9210a1aa237ea50b"
+}

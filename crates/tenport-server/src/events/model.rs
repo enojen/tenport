@@ -6,13 +6,13 @@ use uuid::Uuid;
 
 use crate::accounts::{AccountsEvent, UserId};
 use crate::agents::AgentsEvent;
-use crate::id::IdError;
 use crate::projects::ProjectsEvent;
 use crate::reports::ReportsEvent;
-use crate::runs::RunsEvent;
+use crate::runs::{RunName, RunsEvent};
 use crate::tasks::TasksEvent;
 
 const SERVER_ACTOR: &str = "server";
+const RUN_ACTOR_PREFIX: &str = "run:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -38,14 +38,22 @@ impl fmt::Display for EventId {
 pub enum Actor {
     Server,
     User(UserId),
+    Run(RunName),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("an actor is server, a user id, or {RUN_ACTOR_PREFIX} and a run name")]
+pub struct ActorError;
+
 impl Actor {
-    pub fn parse(raw: &str) -> Result<Self, IdError> {
+    pub fn parse(raw: &str) -> Result<Self, ActorError> {
         if raw == SERVER_ACTOR {
             return Ok(Self::Server);
         }
-        UserId::parse(raw).map(Self::User)
+        if let Some(run) = raw.strip_prefix(RUN_ACTOR_PREFIX) {
+            return RunName::parse(run).map(Self::Run).map_err(|_| ActorError);
+        }
+        UserId::parse(raw).map(Self::User).map_err(|_| ActorError)
     }
 }
 
@@ -54,6 +62,7 @@ impl fmt::Display for Actor {
         match self {
             Self::Server => f.write_str(SERVER_ACTOR),
             Self::User(id) => id.fmt(f),
+            Self::Run(run) => write!(f, "{RUN_ACTOR_PREFIX}{run}"),
         }
     }
 }
