@@ -3,9 +3,13 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::accounts::Token;
+
 #[cfg(test)]
 mod tests;
 
+const MODE: &str = "TENPORT_MODE";
+const TRY_TOKEN: &str = "TENPORT_TRY_TOKEN";
 const LISTEN: &str = "TENPORT_LISTEN";
 const DATABASE: &str = "TENPORT_DATABASE";
 const RUN_TEMPLATE: &str = "TENPORT_RUN_TEMPLATE";
@@ -34,7 +38,14 @@ const DEFAULT_BUILDKIT_IDLE_SECONDS: u64 = 30 * 60;
 const DEFAULT_BOX_IMAGE: &str = "ghcr.io/enojen/tenbox-box:latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Production,
+    Try { token: Token },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    pub mode: Mode,
     pub listen: SocketAddr,
     pub database: PathBuf,
     pub run_template: PathBuf,
@@ -68,6 +79,10 @@ pub enum ConfigError {
     BadAddress { name: &'static str, value: String },
     #[error("{name} is not a number of seconds: {value}")]
     BadSeconds { name: &'static str, value: String },
+    #[error("{name} is not a mode, only try is: {value}")]
+    BadMode { name: &'static str, value: String },
+    #[error("TENPORT_TRY_TOKEN is not a token: {0}")]
+    BadToken(#[from] crate::accounts::TokenError),
 }
 
 impl Config {
@@ -77,6 +92,7 @@ impl Config {
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         Ok(Self {
+            mode: mode(lookup(MODE), lookup(TRY_TOKEN))?,
             listen: listen(lookup(LISTEN))?,
             database: database(lookup(DATABASE))?,
             run_template: PathBuf::from(or_default(lookup(RUN_TEMPLATE), DEFAULT_RUN_TEMPLATE)),
@@ -97,6 +113,24 @@ impl Config {
             github_webhook_secret_file: lookup(GITHUB_WEBHOOK_SECRET_FILE).map(PathBuf::from),
         })
     }
+}
+
+fn mode(value: Option<String>, try_token: Option<String>) -> Result<Mode, ConfigError> {
+    match value.as_deref() {
+        None => Ok(Mode::Production),
+        Some("try") => try_mode(try_token),
+        Some(_) => Err(ConfigError::BadMode {
+            name: MODE,
+            value: value.unwrap_or_default(),
+        }),
+    }
+}
+
+fn try_mode(try_token: Option<String>) -> Result<Mode, ConfigError> {
+    let token = try_token.ok_or(ConfigError::Missing { name: TRY_TOKEN })?;
+    Ok(Mode::Try {
+        token: Token::parse(&token)?,
+    })
 }
 
 fn listen(value: Option<String>) -> Result<SocketAddr, ConfigError> {
