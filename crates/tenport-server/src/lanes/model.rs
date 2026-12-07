@@ -1,0 +1,300 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+
+use crate::accounts::OrganizationId;
+use crate::name::{Name, parsed_text};
+use crate::projects::ProjectId;
+use crate::tasks::TaskId;
+
+const LANE_ID_MAX_LENGTH: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(try_from = "String", into = "String")]
+#[sqlx(transparent)]
+pub struct LaneId(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "a lane id has 1 to {LANE_ID_MAX_LENGTH} characters: lower-case letters, digits and -, starting with a letter or a digit"
+)]
+pub struct LaneIdError;
+
+impl LaneId {
+    pub fn parse(raw: &str) -> Result<Self, LaneIdError> {
+        let mut chars = raw.chars();
+        let starts_well = chars.next().is_some_and(is_lane_char);
+        let rest_is_safe = chars.all(|c| is_lane_char(c) || c == '-');
+        let short = raw.chars().count() <= LANE_ID_MAX_LENGTH;
+        if starts_well && rest_is_safe && short {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(LaneIdError)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn is_lane_char(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit()
+}
+
+parsed_text!(LaneId, LaneIdError);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(try_from = "String", into = "String")]
+#[sqlx(transparent)]
+pub struct LaneText(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the text cannot be empty")]
+pub struct LaneTextError;
+
+impl LaneText {
+    pub fn parse(raw: &str) -> Result<Self, LaneTextError> {
+        let text = raw.trim();
+        if text.is_empty() {
+            Err(LaneTextError)
+        } else {
+            Ok(Self(text.to_owned()))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+parsed_text!(LaneText, LaneTextError);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(try_from = "i64", into = "i64")]
+#[sqlx(transparent)]
+pub struct PhaseNumber(i64);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a phase number is 1 or more")]
+pub struct PhaseNumberError;
+
+impl PhaseNumber {
+    pub fn parse(raw: i64) -> Result<Self, PhaseNumberError> {
+        if raw >= 1 {
+            Ok(Self(raw))
+        } else {
+            Err(PhaseNumberError)
+        }
+    }
+
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
+impl TryFrom<i64> for PhaseNumber {
+    type Error = PhaseNumberError;
+
+    fn try_from(raw: i64) -> Result<Self, PhaseNumberError> {
+        Self::parse(raw)
+    }
+}
+
+impl From<PhaseNumber> for i64 {
+    fn from(phase: PhaseNumber) -> Self {
+        phase.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum PhaseState {
+    Planned,
+    Started,
+    Finished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneTaskState {
+    NotStarted,
+    Started,
+    Closed,
+}
+
+pub fn lane_subject(organization: &OrganizationId, lane: &LaneId) -> String {
+    format!("lane:{organization}/{lane}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type")]
+pub enum LanesEvent {
+    #[serde(rename = "lane.opened")]
+    LaneOpened(LaneOpened),
+    #[serde(rename = "lane.phase_planned")]
+    PhasePlanned(LanePhasePlanned),
+    #[serde(rename = "lane.phase_started")]
+    PhaseStarted(LanePhaseStarted),
+    #[serde(rename = "lane.phase_finished")]
+    PhaseFinished(LanePhaseFinished),
+    #[serde(rename = "lane.task_added")]
+    TaskAdded(LaneTaskAdded),
+    #[serde(rename = "lane.decision_made")]
+    DecisionMade(LaneDecisionMade),
+    #[serde(rename = "lane.note_added")]
+    NoteAdded(LaneNoteAdded),
+    #[serde(rename = "lane.handoff_written")]
+    HandoffWritten(LaneHandoffWritten),
+}
+
+impl LanesEvent {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::LaneOpened(_) => "lane.opened",
+            Self::PhasePlanned(_) => "lane.phase_planned",
+            Self::PhaseStarted(_) => "lane.phase_started",
+            Self::PhaseFinished(_) => "lane.phase_finished",
+            Self::TaskAdded(_) => "lane.task_added",
+            Self::DecisionMade(_) => "lane.decision_made",
+            Self::NoteAdded(_) => "lane.note_added",
+            Self::HandoffWritten(_) => "lane.handoff_written",
+        }
+    }
+
+    pub fn subject(&self) -> String {
+        lane_subject(self.organization(), self.lane())
+    }
+
+    pub fn organization(&self) -> &OrganizationId {
+        match self {
+            Self::LaneOpened(LaneOpened { organization, .. })
+            | Self::PhasePlanned(LanePhasePlanned { organization, .. })
+            | Self::PhaseStarted(LanePhaseStarted { organization, .. })
+            | Self::PhaseFinished(LanePhaseFinished { organization, .. })
+            | Self::TaskAdded(LaneTaskAdded { organization, .. })
+            | Self::DecisionMade(LaneDecisionMade { organization, .. })
+            | Self::NoteAdded(LaneNoteAdded { organization, .. })
+            | Self::HandoffWritten(LaneHandoffWritten { organization, .. }) => organization,
+        }
+    }
+
+    pub fn lane(&self) -> &LaneId {
+        match self {
+            Self::LaneOpened(LaneOpened { lane, .. })
+            | Self::PhasePlanned(LanePhasePlanned { lane, .. })
+            | Self::PhaseStarted(LanePhaseStarted { lane, .. })
+            | Self::PhaseFinished(LanePhaseFinished { lane, .. })
+            | Self::TaskAdded(LaneTaskAdded { lane, .. })
+            | Self::DecisionMade(LaneDecisionMade { lane, .. })
+            | Self::NoteAdded(LaneNoteAdded { lane, .. })
+            | Self::HandoffWritten(LaneHandoffWritten { lane, .. }) => lane,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LaneOpened {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = String, example = "Tenbox gets thin: the tracker moves to Tenport")]
+    pub goal: LaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LanePhasePlanned {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = i64, example = 1)]
+    pub phase: PhaseNumber,
+    #[schema(value_type = String, example = "Delete the old flow")]
+    pub name: Name,
+    #[schema(value_type = String, example = "No command of the old flow is left")]
+    pub done_when: LaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LanePhaseStarted {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = i64, example = 1)]
+    pub phase: PhaseNumber,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LanePhaseFinished {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = i64, example = 1)]
+    pub phase: PhaseNumber,
+    #[schema(value_type = String, example = "PR #12 is merged and tenbox help lists no old command")]
+    pub evidence: LaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LaneTaskAdded {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = i64, example = 1)]
+    pub phase: PhaseNumber,
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+}
+
+macro_rules! lane_event_with_fields {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+            pub struct $name {
+                #[schema(value_type = String, example = "o-k3x9qa")]
+                pub organization: OrganizationId,
+                #[schema(value_type = String, example = "thin-tenbox")]
+                pub lane: LaneId,
+                #[serde(flatten)]
+                pub fields: Map<String, Value>,
+            }
+        )+
+    };
+}
+
+lane_event_with_fields!(LaneDecisionMade, LaneNoteAdded, LaneHandoffWritten);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lane {
+    pub organization: OrganizationId,
+    pub id: LaneId,
+    pub goal: LaneText,
+    pub opened_at: OffsetDateTime,
+    pub phases: Vec<Phase>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Phase {
+    pub phase: PhaseNumber,
+    pub name: Name,
+    pub done_when: LaneText,
+    pub state: PhaseState,
+    pub evidence: Option<LaneText>,
+    pub tasks: Vec<LaneTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneTask {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub state: LaneTaskState,
+}

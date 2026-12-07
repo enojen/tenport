@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select state as \"state: PhaseState\" from lane_phases\n           where organization_id = ? and lane_id = ? and phase = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "state: PhaseState",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_phases",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7f64af029bf593c3f6ff18804b2aa99718c1d9557ca759b6b1e375969971eb06"
+}

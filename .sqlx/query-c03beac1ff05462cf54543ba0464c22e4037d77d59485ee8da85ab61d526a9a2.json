@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update lane_phases set state = 'finished', finished_at = ?, evidence = ?\n         where organization_id = ? and lane_id = ? and phase = ? and state = 'started'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "c03beac1ff05462cf54543ba0464c22e4037d77d59485ee8da85ab61d526a9a2"
+}

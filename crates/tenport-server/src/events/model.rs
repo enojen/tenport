@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::accounts::{AccountsEvent, UserId};
 use crate::agents::AgentsEvent;
+use crate::lanes::LanesEvent;
 use crate::projects::ProjectsEvent;
 use crate::reports::ReportsEvent;
 use crate::runs::{RunName, RunsEvent};
@@ -76,6 +77,7 @@ pub enum Event {
     Tasks(TasksEvent),
     Runs(RunsEvent),
     Reports(ReportsEvent),
+    Lanes(LanesEvent),
 }
 
 impl Event {
@@ -87,6 +89,7 @@ impl Event {
             Self::Tasks(event) => event.kind(),
             Self::Runs(event) => event.kind(),
             Self::Reports(event) => event.kind(),
+            Self::Lanes(event) => event.kind(),
         }
     }
 
@@ -98,6 +101,7 @@ impl Event {
             Self::Tasks(event) => event.subject(),
             Self::Runs(event) => event.subject(),
             Self::Reports(event) => event.subject(),
+            Self::Lanes(event) => event.subject(),
         }
     }
 }

@@ -49,42 +49,23 @@ commands.
    the list id.
 6. Tenport saves the project. The CLI writes the project id to the `id` field of `tenbox.yaml`.
 
-Init does not start a lane or a planner.
+Init does not open a lane.
 
-### The steps of a task (proposed)
+### The steps of a task (replaced)
 
-The project gives the list of steps; the babysitter picks the steps of each task from it.
-
-1. `tenbox.yaml` lists the steps. Each step has a name and one sentence that says when it is
-   used. Some steps are required:
-
-   ```yaml
-   steps:
-     - { name: plan, required: true }
-     - { name: build, required: true }
-     - { name: debug, when: "a bug: show it with a repro first" }
-     - { name: eval, when: "the change touches an agent prompt or a skill" }
-     - { name: pr, required: true }
-     - { name: merge, required: true }
-   ```
-
-2. After the plan, the babysitter picks the steps the task needs, in order, for example
-   `plan, debug, build, pr, merge` for a bug. The pick is part of the plan.
-3. The user sees the steps when they approve the plan. There is no second approval.
-4. The panel shows the steps of the task, not every step of the project.
-5. Tenport refuses a pick that leaves out a required step or names a step that is not in the
-   list. The panel only shows what it gets.
-6. During the task, the babysitter can add a step, such as `debug` when a bug shows up in the
-   build. It sends an event with the reason, and the panel shows the change.
+Replaced on 2026-12-07: there is no babysitter that picks the steps of a task. Tenbox runs the
+steps of every task in one chain (`worker`, `check`, `try`, `pr-worker`), and `tenbox next`
+picks the next step from the events of the task.
 
 ## 3. Agents
 
 Three names, decided 2026-11-18. An **agent** is a coding agent that a user connects, with its
 account: a kind (`claude-code` today; `codex` or `opencode` can come later), the account's
 login or key, and a name, such as "personal" or "work". A **session** is one agent at work
-(section 4). A **role** is the work of a session: `planner` or `babysitter`. Only the roles
-are the user's own workflow; projects, tasks, runs, agents and sessions do not know it, so a
-second workflow would change the roles only.
+(section 4). A **role** is the work of a session: the agents of the Tenbox plugin, `worker`,
+`reviewer` and `try`. Only the roles are the user's own workflow; projects, tasks, runs, agents
+and sessions do not know it, so a second workflow would change the roles only. The lane session
+of section 4 is the session the user talks to; it has no role of its own.
 
 | Capability | Status |
 |---|---|
@@ -111,57 +92,28 @@ What the Claude Code docs say (checked 2026-11-16):
 
 ## 4. Lanes and sessions
 
+A lane is one long piece of work: its goal, its phases in order, and its decisions, notes and
+handoffs. A phase is one part of a lane, with a name, a "done when" text and a state
+(`planned`, `started`, `finished`); it can have no task, or many tasks. A task is one PR, as
+before, and it can belong to one phase of one lane. A lane belongs to an organization and can
+hold tasks of any of its projects. Tenbox keeps no lane data: the lane session, the Claude Code
+session the user talks to about a lane, reads the lane from Tenport.
+
 | Capability | Status |
 |---|---|
-| Each project has one planner session (Fable, `claude-fable-5-2`) | Decided |
-| The planner opens the lanes. The panel has no "New lane" button | Decided |
-| Each lane has one babysitter session (Opus, `claude-opus-5-5`) | Decided |
-| When a babysitter writes its "work done" report, Tenport wakes the planner | Decided |
-| A session runs on the user's computer or on the server. The state is always in Tenport | Decided |
-| Tenport always starts a server session. It writes "who started it" and "which project" into the pod. Claude Code does not know whose it is; Tenport tells it | Decided |
-| A session on the computer calls Tenport with the user's login token, and sends its own session id with each command. Tenport checks that the session is the user's, and the log says "the user, through this session" | Decided, 2026-11-16 |
-| A session registers itself from inside: Claude Code, OpenCode or another coding agent runs `tenbox planner start` or `tenbox babysitter start`. Tenport writes `session.started` and gives a session id; the CLI keeps it in `.tenbox/session.json` in the session's folder, which git ignores. One session per folder: the planner in the project, each babysitter in its lane's worktree | Decided, 2026-11-16 |
-| A session in a pod calls Tenport with a token that Tenport gives for that run | Open: decided with the server sessions |
-| `tenbox planner start --server --agent personal` starts it on the server with the named agent | Proposed |
-| `tenbox lane new <name>` is run by the planner. The lane's babysitter starts on the server and uses the agent of the planner's session | Proposed |
-| The panel's Chat button opens the session, wherever it runs | Proposed |
-| A commit on the computer uses the user's git settings. A commit in a pod uses the App's name, with the person who started it as a `Co-authored-by` line | Proposed |
-| The `roles` part of `tenbox.yaml` gives the model and the skills of the planner and the babysitter | Proposed |
-| "Start planner" and "Stop" buttons in the panel, or only in the CLI. In the panel, they would be the first exception to "the panel only shows" | Open |
+| The lane events `lane.opened`, `lane.phase_planned`, `lane.phase_started`, `lane.phase_finished` and `lane.task_added` go to `POST /events`, in a request with no task event | Today |
+| A lane id is a short name the user gives, such as `thin-tenbox`, and is taken once in an organization | Today |
+| A phase takes the next number of its lane. It starts once, and finishes only when every task of the phase is closed | Today |
+| A task is in one lane at most, of a project in the organization of the lane, and joins a phase that is not finished | Today |
+| `lane.decision_made`, `lane.note_added` and `lane.handoff_written` keep the fields their sender gives, as the records of a task do | Today |
+| `GET /lanes/{lane}` gives the phases in order, each with its tasks and their state (`not_started`, `started`, `closed`); `GET /lanes/{lane}/events` gives the events, and Tenbox folds them | Today |
+| Only a member of the organization writes or reads a lane. A run token sends no lane event | Today |
+| The lane session starts with `tenbox lane start <lane>`, in an empty directory of the Tenbox home, and goes on after a handoff with the same command | Decided, 2026-12-07 |
+| A pause of a lane (`lane.paused`, and `tenbox next` starts nothing) | Later, when needed |
 
-### Messages between sessions (proposed)
-
-The planner and the babysitters talk through Tenport. There is no second service.
-
-1. A session runs `tenbox message <to> "<text>"`. Tenport writes `message.sent` and opens an
-   unread row for the receiver, as it does for a question.
-2. The receiver reads with `tenbox inbox`, and the row closes.
-3. Every message goes through Tenport, so the panel and the audit log show it.
-4. A session talks only to its own planner or to its own babysitters, so that two sessions do
-   not answer each other without end.
-
-A session that waits must wake up when a message comes. In Claude Code, `/loop` can run
-`tenbox inbox` again and again; `tenbox inbox --wait` works for any coding agent. Which one works
-best is tried when the sessions are built.
-
-### A lane that runs on its own (proposed)
-
-The babysitter takes its lane's tasks to the end without the user, but never to `main`.
-
-1. Each lane has its own branch, made from `main`. Each task opens its PR into the lane branch.
-2. The babysitter merges a task's PR into the lane branch itself, only after the proof loop
-   passes.
-3. The user reads one PR, the lane branch into `main`, and merges it.
-
-The proof loop of each task, in this order:
-
-1. A real repro first: a failing test or a real run that shows the bug or the missing work.
-2. A test that is red before the change and green after it.
-3. The checks of the project pass.
-4. A real run of the change.
-5. An independent review, by a reviewer that did not write the code.
-
-When a step fails again and again, the babysitter stops and asks the user (`question.asked`).
+Decided on 2026-12-07: the lane above takes the place of the planner and babysitter sessions,
+the lane branch, and the messages between sessions that this section proposed before. The
+user opens a lane; there is no planner. Each task opens its PR into `main`, as before.
 
 ## 5. Runs on the cluster
 
@@ -205,15 +157,16 @@ transaction it updates the tables that hold the state now, and the SSE stream te
   event needs no version field. Tenport refuses an unknown type, and the CLI then says to update
   tenbox (decided, 2026-11-16).
 
-A question, for example (the details wait until the work reaches it):
+A card, for example: a decision the worker asks the user.
 
-1. The babysitter asks with a CLI command, such as `tenbox message`. It sends `question.asked`.
-2. Tenport writes the event and adds an open row to the questions table. The panel shows it.
-3. The user answers on the panel. Tenport writes `question.answered` and closes the row.
-4. The babysitter gets the answer.
+1. The worker runs `tenbox ask`, which sends `card.opened` with the question and the options,
+   and waits.
+2. The user answers with `tenbox answer`, which sends `card.answered`. With no answer in time,
+   Tenbox sends `card.expired`, and the card stays open.
+3. The worker gets the answer from the events of the task.
 
-The panel then writes an answer, so this is an exception to "the panel only shows" (see the open
-question on the panel's buttons).
+When the panel answers a card, it writes an event, so this will be an exception to "the panel
+only shows" (see the open question on the panel's buttons).
 
 ## 7. The panel's API
 
@@ -223,13 +176,13 @@ Rules from the panel's RAM measurements (2026-11-15). Low browser RAM is the use
 |---|---|
 | The panel reads the state over SSE | Decided |
 | On connect and on each reconnect, Tenport sends the full state at once: a summary of all projects and the full task tree of the project in view | Decided |
-| The summary of a project has its name, its lane counts and the question counts of each session. Only the project in view gets its task tree | Decided |
+| The summary of a project has its name, its task counts and the open cards of its tasks. Only the project in view gets its task tree. A lane belongs to an organization, not to a project, so it has its own view | Decided; lanes and cards changed on 2026-12-07 |
 | Finished tasks and session notes go with a limit (the last N), so the state does not grow without end | Decided |
 | The stream always answers 200 with the SSE content type. Any other answer stops the browser's retries, and the panel stays offline | Decided |
 | `Cache-Control: no-cache`, and no buffering on any proxy in between | Decided |
 | Tenport refuses a move that puts a task under itself or under one of its children. The panel only shows what it gets | Decided |
 | One name for each task state. Today the state says `todo` and the screen says `waiting` | Open |
-| One source for "needs you": the open rows of the questions table, which only events change | Decided |
+| One source for "needs you": the open cards, which only events change | Decided; cards since 2026-12-07 |
 
 ## 8. What stays outside Tenport
 
@@ -410,9 +363,9 @@ The steps, in order:
    `GET /runs/{name}/log`; `stop` deletes each `Running` run of the task. The CLI has no
    Kubernetes or bucket code. Each request to Tenport is tried again, once a second for up to
    10 seconds, when Tenport does not answer or answers 502 or 503: the gap of a deploy.
-   - `machine ls <id>...` takes one or more task ids: a babysitter passes the tasks of its
-     lane. Lanes become rows in Tenport's database (decided, 2026-11-18); then `machine ls`
-     without an id lists the session's lane, and no session reads a lane from a markdown file.
+   - `machine ls <id>...` took one or more task ids. Lanes became rows in Tenport's database
+     (decided 2026-11-18, built 2026-12-07: section 4), so no session reads a lane from a
+     markdown file. The machine commands left Tenbox with its new flow.
    - `machine rm` is gone (decided, 2026-11-18). A person deletes, never an agent: the panel
      will call `DELETE /tasks/{task}`, and the bucket deletes an archive 30 days after its
      last upload.
@@ -440,7 +393,7 @@ The steps, in order:
 
 1. Is the two-phase plan for Claude right?
 2. In phase 2, does the API key belong to the organization or to the user?
-3. Do "Start planner" and "Stop" go in the panel, or only in the CLI?
+3. Do "Start" and "Stop" of a lane session go in the panel, or only in the CLI?
 4. Is login with GitHub only?
 5. Try Remote Control in a pod before the server work: does it start without a question?
 6. Which name does a task state use: `todo` or `waiting`?

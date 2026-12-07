@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into lane_phases (organization_id, lane_id, phase, name, done_when, state, planned_at)\n         select ?, ?, ?, ?, ?, 'planned', ?\n         where ? = (select coalesce(max(phase), 0) + 1 from lane_phases\n                    where organization_id = ? and lane_id = ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "34627905af7a4c1c9ce322beb3a699038e914d34a9781ff9dff70643ff35320a"
+}

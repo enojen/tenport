@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "select goal as \"goal: _\", opened_at as \"opened_at: OffsetDateTime\"\n           from lanes where organization_id = ? and id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "goal: _",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "goal"
+          }
+        }
+      },
+      {
+        "name": "opened_at: OffsetDateTime",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "opened_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1e4e297d60b106216e658752b835d78bd014a868e7dc1e6fc01521b37147d7ca"
+}

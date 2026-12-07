@@ -1,1 +1,193 @@
+use axum::extract::{OriginalUri, State};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
+use super::AppState;
+use super::auth::CurrentUser;
+use super::error::{HttpError, PROBLEM_JSON, Problem};
+use super::extract::{Json, Path, Query};
+use super::page::{Page, PageQuery, Paged};
+use crate::accounts::OrganizationId;
+use crate::events::{EventId, EventsError, Positioned};
+use crate::lanes::{
+    self, LaneId, LaneTaskState, LanesError, LanesEvent, PhaseState, ReportedLaneEvent,
+};
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(read_lane))
+        .routes(routes!(list_lane_events))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LaneOrganization {
+    #[param(value_type = String, example = "o-k3x9qa")]
+    organization: OrganizationId,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Lane {
+    #[schema(example = "o-k3x9qa")]
+    organization: String,
+    #[schema(example = "thin-tenbox")]
+    id: String,
+    goal: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    opened_at: OffsetDateTime,
+    phases: Vec<Phase>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Phase {
+    #[schema(example = 1)]
+    phase: i64,
+    name: String,
+    done_when: String,
+    state: PhaseState,
+    evidence: Option<String>,
+    tasks: Vec<LaneTask>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LaneTask {
+    project: String,
+    #[schema(example = "TEN-301")]
+    task: String,
+    state: LaneTaskState,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StoredLaneEvent {
+    #[schema(example = 3)]
+    position: i64,
+    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
+    id: EventId,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    at: OffsetDateTime,
+    #[serde(flatten)]
+    event: LanesEvent,
+}
+
+#[utoipa::path(
+    get,
+    path = "/lanes/{lane}",
+    security(("bearer" = [])),
+    params(("lane" = String, Path, description = "The lane id, such as thin-tenbox"), LaneOrganization),
+    responses(
+        (status = OK, description = "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed", body = Lane),
+        (status = BAD_REQUEST, description = "Not a lane id or an organization id", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn read_lane(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(lane): Path<LaneId>,
+    Query(query): Query<LaneOrganization>,
+) -> Result<Json<Lane>, HttpError> {
+    let found = lanes::find(&state.db, &user.id, &query.organization, &lane).await?;
+    Ok(Json(found.into()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/lanes/{lane}/events",
+    security(("bearer" = [])),
+    params(("lane" = String, Path, description = "The lane id, such as thin-tenbox"), LaneOrganization, PageQuery),
+    responses(
+        (status = OK, description = "The events of the lane in the order Tenport stored them: by position, 1, 2, 3 within the lane. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page", body = Vec<StoredLaneEvent>,
+            headers(("Link" = String, description = "The next page, when there is one"))),
+        (status = BAD_REQUEST, description = "Not a lane id or an organization id, a limit out of 1 to 100, or an after that is not a position", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn list_lane_events(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    OriginalUri(uri): OriginalUri,
+    Path(lane): Path<LaneId>,
+    Query(query): Query<LaneOrganization>,
+    Query(page): Query<PageQuery>,
+) -> Result<Paged<StoredLaneEvent>, HttpError> {
+    let page = Page::try_from(page)?;
+    let after = page.parse_after(str::parse::<i64>)?;
+    let found = lanes::list_events(
+        &state.db,
+        &user.id,
+        &query.organization,
+        &lane,
+        after,
+        page.rows_to_read(),
+    )
+    .await?;
+    let events = found.into_iter().map(StoredLaneEvent::from).collect();
+    Ok(Paged::new(events, &page, &uri, |event| {
+        event.position.to_string()
+    }))
+}
+
+impl From<lanes::Lane> for Lane {
+    fn from(lane: lanes::Lane) -> Self {
+        Self {
+            organization: lane.organization.into(),
+            id: lane.id.into(),
+            goal: lane.goal.into(),
+            opened_at: lane.opened_at,
+            phases: lane.phases.into_iter().map(Phase::from).collect(),
+        }
+    }
+}
+
+impl From<lanes::Phase> for Phase {
+    fn from(phase: lanes::Phase) -> Self {
+        Self {
+            phase: phase.phase.get(),
+            name: phase.name.into(),
+            done_when: phase.done_when.into(),
+            state: phase.state,
+            evidence: phase.evidence.map(String::from),
+            tasks: phase.tasks.into_iter().map(LaneTask::from).collect(),
+        }
+    }
+}
+
+impl From<lanes::LaneTask> for LaneTask {
+    fn from(task: lanes::LaneTask) -> Self {
+        Self {
+            project: task.project.into(),
+            task: task.task.into(),
+            state: task.state,
+        }
+    }
+}
+
+impl From<Positioned<ReportedLaneEvent>> for StoredLaneEvent {
+    fn from(positioned: Positioned<ReportedLaneEvent>) -> Self {
+        Self {
+            position: positioned.position,
+            id: positioned.value.id,
+            at: positioned.value.at,
+            event: positioned.value.event,
+        }
+    }
+}
+
+impl From<LanesError> for HttpError {
+    fn from(error: LanesError) -> Self {
+        match error {
+            LanesError::NotMember { .. } => Self::Forbidden(error.to_string()),
+            LanesError::NotFound { .. } => Self::NotFound(error.to_string()),
+            LanesError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
+                Self::Conflict(error.to_string())
+            }
+            other => Self::internal(other),
+        }
+    }
+}

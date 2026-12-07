@@ -13,6 +13,7 @@ use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use crate::events::{EventId, EventsError, Positioned};
 use crate::github::GithubError;
+use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
@@ -20,6 +21,9 @@ use crate::tasks::{self, Reported, RunsOn, TaskId, TasksError, TasksEvent};
 use crate::tracker::{
     CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
 };
+
+const MIXED_EVENTS: &str = "send task events and lane events in separate requests";
+const LANE_EVENTS_OF_RUN: &str = "a run token sends only the events of its task";
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -220,7 +224,14 @@ pub struct ReportedEvent {
     #[schema(value_type = String, format = DateTime)]
     at: OffsetDateTime,
     #[serde(flatten)]
-    event: TasksEvent,
+    event: ReportedBody,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum ReportedBody {
+    Task(TasksEvent),
+    Lane(LanesEvent),
 }
 
 #[derive(Serialize, ToSchema)]
@@ -248,9 +259,9 @@ pub struct Recorded {
     security(("bearer" = [])),
     request_body = Vec<ReportedEvent>,
     responses(
-        (status = OK, description = "The new events are stored; an id Tenport has is skipped", body = Recorded),
-        (status = BAD_REQUEST, description = "The body is not a list of valid events", body = Problem, content_type = PROBLEM_JSON),
-        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token sends an event of another task or project", body = Problem, content_type = PROBLEM_JSON),
+        (status = OK, description = "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both", body = Recorded),
+        (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "An id came before with other content, or an event does not fit the state; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
@@ -259,17 +270,13 @@ pub async fn record_events(
     caller: Caller,
     Json(body): Json<Vec<ReportedEvent>>,
 ) -> Result<Json<Recorded>, HttpError> {
-    let reported = body
-        .into_iter()
-        .map(|event| Reported {
-            id: event.id,
-            at: event.at,
-            event: event.event,
-        })
-        .collect();
+    let (task_events, lane_events) = split_events(body);
+    if !lane_events.is_empty() {
+        return record_lane_events(&state, &caller, task_events, lane_events).await;
+    }
     let recorded = match caller {
-        Caller::User(user) => tasks::record_events(&state.db, &user.id, reported).await?,
-        Caller::Run(caller) => tasks::record_events_of_run(&state.db, &caller, reported).await?,
+        Caller::User(user) => tasks::record_events(&state.db, &user.id, task_events).await?,
+        Caller::Run(caller) => tasks::record_events_of_run(&state.db, &caller, task_events).await?,
     };
     if recorded.stored > 0 {
         state.trackers.wake_status_sender();
@@ -279,6 +286,45 @@ pub async fn record_events(
         stored: recorded.stored,
         skipped: recorded.skipped,
     }))
+}
+
+async fn record_lane_events(
+    state: &AppState,
+    caller: &Caller,
+    task_events: Vec<Reported>,
+    lane_events: Vec<ReportedLaneEvent>,
+) -> Result<Json<Recorded>, HttpError> {
+    if !task_events.is_empty() {
+        return Err(HttpError::BadRequest(MIXED_EVENTS.to_owned()));
+    }
+    let Caller::User(user) = caller else {
+        return Err(HttpError::Forbidden(LANE_EVENTS_OF_RUN.to_owned()));
+    };
+    let recorded = lanes::record_events(&state.db, &user.id, lane_events).await?;
+    Ok(Json(Recorded {
+        stored: recorded.stored,
+        skipped: recorded.skipped,
+    }))
+}
+
+fn split_events(body: Vec<ReportedEvent>) -> (Vec<Reported>, Vec<ReportedLaneEvent>) {
+    let mut task_events = Vec::new();
+    let mut lane_events = Vec::new();
+    for reported in body {
+        match reported.event {
+            ReportedBody::Task(event) => task_events.push(Reported {
+                id: reported.id,
+                at: reported.at,
+                event,
+            }),
+            ReportedBody::Lane(event) => lane_events.push(ReportedLaneEvent {
+                id: reported.id,
+                at: reported.at,
+                event,
+            }),
+        }
+    }
+    (task_events, lane_events)
 }
 
 #[utoipa::path(

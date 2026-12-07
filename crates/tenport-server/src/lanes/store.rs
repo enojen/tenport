@@ -1,0 +1,241 @@
+use sqlx::{SqliteConnection, SqliteExecutor};
+use time::OffsetDateTime;
+
+use super::model::{
+    LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned, LanePhaseStarted, LaneTaskAdded,
+    LaneText, PhaseNumber, PhaseState,
+};
+use crate::accounts::OrganizationId;
+use crate::events::Stamp;
+use crate::name::Name;
+use crate::projects::ProjectId;
+use crate::tasks::TaskId;
+
+pub struct LaneRow {
+    pub goal: LaneText,
+    pub opened_at: OffsetDateTime,
+}
+
+pub struct PhaseRow {
+    pub phase: PhaseNumber,
+    pub name: Name,
+    pub done_when: LaneText,
+    pub state: PhaseState,
+    pub evidence: Option<LaneText>,
+}
+
+pub struct LaneTaskRow {
+    pub phase: PhaseNumber,
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub started: bool,
+    pub closed: bool,
+}
+
+pub async fn insert_lane(
+    conn: &mut SqliteConnection,
+    opened: &LaneOpened,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "insert into lanes (organization_id, id, goal, opened_at, opened_by) values (?, ?, ?, ?, ?)
+         on conflict (organization_id, id) do nothing",
+        opened.organization,
+        opened.lane,
+        opened.goal,
+        stamp.at,
+        stamp.actor,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn find_lane(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<Option<LaneRow>, sqlx::Error> {
+    sqlx::query_as!(
+        LaneRow,
+        r#"select goal as "goal: _", opened_at as "opened_at: OffsetDateTime"
+           from lanes where organization_id = ? and id = ?"#,
+        organization,
+        lane,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+pub async fn insert_phase(
+    conn: &mut SqliteConnection,
+    planned: &LanePhasePlanned,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "insert into lane_phases (organization_id, lane_id, phase, name, done_when, state, planned_at)
+         select ?, ?, ?, ?, ?, 'planned', ?
+         where ? = (select coalesce(max(phase), 0) + 1 from lane_phases
+                    where organization_id = ? and lane_id = ?)",
+        planned.organization,
+        planned.lane,
+        planned.phase,
+        planned.name,
+        planned.done_when,
+        stamp.at,
+        planned.phase,
+        planned.organization,
+        planned.lane,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn find_phase_state(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+    phase: PhaseNumber,
+) -> Result<Option<PhaseState>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select state as "state: PhaseState" from lane_phases
+           where organization_id = ? and lane_id = ? and phase = ?"#,
+        organization,
+        lane,
+        phase,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+pub async fn update_phase_started(
+    conn: &mut SqliteConnection,
+    started: &LanePhaseStarted,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "update lane_phases set state = 'started', started_at = ?
+         where organization_id = ? and lane_id = ? and phase = ? and state = 'planned'",
+        stamp.at,
+        started.organization,
+        started.lane,
+        started.phase,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn count_unclosed_tasks_of_phase(
+    executor: impl SqliteExecutor<'_>,
+    finished: &LanePhaseFinished,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        "select count(*) from lane_tasks
+         left join tasks on tasks.project_id = lane_tasks.project_id
+                        and tasks.id = lane_tasks.task_id
+         where lane_tasks.organization_id = ? and lane_tasks.lane_id = ? and lane_tasks.phase = ?
+           and tasks.closed_at is null",
+        finished.organization,
+        finished.lane,
+        finished.phase,
+    )
+    .fetch_one(executor)
+    .await
+}
+
+pub async fn update_phase_finished(
+    conn: &mut SqliteConnection,
+    finished: &LanePhaseFinished,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "update lane_phases set state = 'finished', finished_at = ?, evidence = ?
+         where organization_id = ? and lane_id = ? and phase = ? and state = 'started'",
+        stamp.at,
+        finished.evidence,
+        finished.organization,
+        finished.lane,
+        finished.phase,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn find_organization_of_project(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+) -> Result<Option<OrganizationId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select organization_id as "organization_id: OrganizationId" from projects where id = ?"#,
+        project,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+pub async fn insert_lane_task(
+    conn: &mut SqliteConnection,
+    added: &LaneTaskAdded,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "insert into lane_tasks (project_id, task_id, organization_id, lane_id, phase, added_at, added_by)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict (project_id, task_id) do nothing",
+        added.project,
+        added.task,
+        added.organization,
+        added.lane,
+        added.phase,
+        stamp.at,
+        stamp.actor,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn list_phases_of_lane(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<Vec<PhaseRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PhaseRow,
+        r#"select phase as "phase: PhaseNumber", name as "name: _", done_when as "done_when: _",
+                  state as "state: PhaseState", evidence as "evidence: _"
+           from lane_phases where organization_id = ? and lane_id = ?
+           order by phase"#,
+        organization,
+        lane,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn list_tasks_of_lane(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<Vec<LaneTaskRow>, sqlx::Error> {
+    sqlx::query_as!(
+        LaneTaskRow,
+        r#"select lane_tasks.phase as "phase: PhaseNumber",
+                  lane_tasks.project_id as "project: ProjectId",
+                  lane_tasks.task_id as "task: TaskId",
+                  tasks.id is not null as "started!: bool",
+                  tasks.closed_at is not null as "closed!: bool"
+           from lane_tasks
+           left join tasks on tasks.project_id = lane_tasks.project_id
+                          and tasks.id = lane_tasks.task_id
+           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?
+           order by lane_tasks.phase, lane_tasks.added_at, lane_tasks.task_id"#,
+        organization,
+        lane,
+    )
+    .fetch_all(executor)
+    .await
+}

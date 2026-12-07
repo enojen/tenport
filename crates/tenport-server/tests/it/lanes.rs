@@ -1,0 +1,350 @@
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use tenport_server::accounts::{Role, Token};
+use uuid::Uuid;
+
+use crate::server::TestServer;
+
+const LANE: &str = "thin-tenbox";
+const AT: &str = "2026-12-08T10:00:00Z";
+
+struct Org {
+    token: Token,
+    organization: String,
+    project: String,
+}
+
+async fn org(server: &TestServer, name: &str, github: &str) -> Org {
+    let token = server.add_user(name, github, Role::Admin).await;
+    let client = reqwest::Client::new();
+    let me: Value = client
+        .get(server.url("/me"))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let organization = me["organizations"][0]["id"].as_str().unwrap().to_owned();
+    let project: Value = client
+        .post(server.url("/projects"))
+        .bearer_auth(token.expose())
+        .json(&json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    Org {
+        token,
+        organization,
+        project: project["id"].as_str().unwrap().to_owned(),
+    }
+}
+
+fn event(kind: &str, fields: Value) -> Value {
+    let mut event = json!({ "id": Uuid::now_v7().to_string(), "at": AT, "type": kind });
+    let object = event.as_object_mut().unwrap();
+    object.extend(fields.as_object().unwrap().clone());
+    event
+}
+
+fn lane_event(org: &Org, kind: &str, fields: Value) -> Value {
+    let mut fields = fields;
+    let object = fields.as_object_mut().unwrap();
+    object.insert("organization".to_owned(), json!(org.organization));
+    object.insert("lane".to_owned(), json!(LANE));
+    event(kind, fields)
+}
+
+fn opened(org: &Org) -> Value {
+    lane_event(org, "lane.opened", json!({ "goal": "Tenbox gets thin" }))
+}
+
+fn planned(org: &Org, phase: i64) -> Value {
+    lane_event(
+        org,
+        "lane.phase_planned",
+        json!({ "phase": phase, "name": format!("Phase {phase}"), "done_when": "The tests pass" }),
+    )
+}
+
+fn task_added(org: &Org, phase: i64, task: &str) -> Value {
+    lane_event(
+        org,
+        "lane.task_added",
+        json!({ "phase": phase, "project": org.project, "task": task }),
+    )
+}
+
+fn task_event(org: &Org, kind: &str, task: &str) -> Value {
+    event(kind, json!({ "project": org.project, "task": task }))
+}
+
+async fn post(server: &TestServer, token: &Token, events: Vec<Value>) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(server.url("/events"))
+        .bearer_auth(token.expose())
+        .json(&events)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn post_ok(server: &TestServer, org: &Org, events: Vec<Value>) {
+    let response = post(server, &org.token, events).await;
+    let status = response.status();
+    assert_eq!(status, StatusCode::OK, "{}", response.text().await.unwrap());
+}
+
+async fn get(
+    server: &TestServer,
+    token: &Token,
+    organization: &str,
+    path: &str,
+) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(server.url(&format!("/lanes/{LANE}{path}?organization={organization}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn read_lane(server: &TestServer, org: &Org) -> Value {
+    let response = get(server, &org.token, &org.organization, "").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_lane_shows_its_phases_in_order_with_the_state_of_each_task() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let phase_started = lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        &server,
+        &org,
+        vec![
+            opened(&org),
+            planned(&org, 1),
+            planned(&org, 2),
+            phase_started,
+        ],
+    )
+    .await;
+    let tasks = vec![
+        task_added(&org, 1, "TEN-1"),
+        task_added(&org, 1, "TEN-2"),
+        task_added(&org, 2, "TEN-3"),
+    ];
+    post_ok(&server, &org, tasks).await;
+    let started = vec![
+        task_event(&org, "task.started", "TEN-1"),
+        task_event(&org, "task.started", "TEN-2"),
+    ];
+    post_ok(&server, &org, started).await;
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-2")],
+    )
+    .await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["id"], LANE);
+    assert_eq!(lane["goal"], "Tenbox gets thin");
+    let phases = lane["phases"].as_array().unwrap();
+    assert_eq!(phases.len(), 2);
+    assert_eq!(phases[0]["phase"], 1);
+    assert_eq!(phases[0]["state"], "started");
+    assert_eq!(phases[1]["state"], "planned");
+    assert_eq!(
+        phases[0]["tasks"],
+        json!([
+            { "project": org.project, "task": "TEN-1", "state": "started" },
+            { "project": org.project, "task": "TEN-2", "state": "closed" },
+        ])
+    );
+    assert_eq!(
+        phases[1]["tasks"],
+        json!([{ "project": org.project, "task": "TEN-3", "state": "not_started" }])
+    );
+}
+
+#[tokio::test]
+async fn a_phase_takes_the_next_number_only() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    for phase in [1, 3] {
+        let response = post(&server, &org.token, vec![planned(&org, phase)]).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "phase {phase}");
+    }
+}
+
+#[tokio::test]
+async fn a_phase_finishes_only_when_its_tasks_are_closed() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let phase_started = lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        &server,
+        &org,
+        vec![opened(&org), planned(&org, 1), phase_started],
+    )
+    .await;
+    post_ok(&server, &org, vec![task_added(&org, 1, "TEN-1")]).await;
+    let finished = || {
+        lane_event(
+            &org,
+            "lane.phase_finished",
+            json!({ "phase": 1, "evidence": "PR #12 is merged" }),
+        )
+    };
+    let not_started = post(&server, &org.token, vec![finished()]).await;
+    assert_eq!(not_started.status(), StatusCode::CONFLICT);
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.started", "TEN-1")],
+    )
+    .await;
+    let open = post(&server, &org.token, vec![finished()]).await;
+    assert_eq!(open.status(), StatusCode::CONFLICT);
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-1")],
+    )
+    .await;
+    post_ok(&server, &org, vec![finished()]).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["phases"][0]["state"], "finished");
+    assert_eq!(lane["phases"][0]["evidence"], "PR #12 is merged");
+    let late = post(&server, &org.token, vec![task_added(&org, 1, "TEN-2")]).await;
+    assert_eq!(late.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_phase_starts_once() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let started = || lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        &server,
+        &org,
+        vec![opened(&org), planned(&org, 1), started()],
+    )
+    .await;
+    let again = post(&server, &org.token, vec![started()]).await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_lane_id_is_taken_once_in_an_organization() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let other = org_in(&server).await;
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    let again = post(&server, &org.token, vec![opened(&org)]).await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+    post_ok(&server, &other, vec![opened(&other)]).await;
+}
+
+async fn org_in(server: &TestServer) -> Org {
+    org(server, "Other", "ali").await
+}
+
+#[tokio::test]
+async fn a_task_is_in_one_lane_and_of_the_organization_of_the_lane() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let other = org_in(&server).await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    post_ok(&server, &org, vec![task_added(&org, 1, "TEN-1")]).await;
+    let twice = post(&server, &org.token, vec![task_added(&org, 1, "TEN-1")]).await;
+    assert_eq!(twice.status(), StatusCode::CONFLICT);
+    let mut foreign = task_added(&org, 1, "TEN-2");
+    foreign["project"] = json!(other.project);
+    let response = post(&server, &org.token, vec![foreign]).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let no_phase = post(&server, &org.token, vec![task_added(&org, 2, "TEN-3")]).await;
+    assert_eq!(no_phase.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_event_of_a_lane_that_does_not_exist_is_a_conflict() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let response = post(&server, &org.token, vec![planned(&org, 1)]).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let missing = get(&server, &org.token, &org.organization, "").await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_stranger_neither_writes_nor_reads_a_lane() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let stranger = org_in(&server).await;
+    let written = post(&server, &stranger.token, vec![opened(&org)]).await;
+    assert_eq!(written.status(), StatusCode::FORBIDDEN);
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    for path in ["", "/events"] {
+        let read = get(&server, &stranger.token, &org.organization, path).await;
+        assert_eq!(read.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn task_events_and_lane_events_go_in_separate_requests() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let mixed = vec![opened(&org), task_event(&org, "task.started", "TEN-1")];
+    let response = post(&server, &org.token, mixed).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_records_of_a_lane_keep_their_fields_in_order() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let records = vec![
+        opened(&org),
+        lane_event(
+            &org,
+            "lane.decision_made",
+            json!({ "decision": "Phases are not steps" }),
+        ),
+        lane_event(
+            &org,
+            "lane.note_added",
+            json!({ "text": "Tenport goes first" }),
+        ),
+        lane_event(
+            &org,
+            "lane.handoff_written",
+            json!({ "summary": "Phase 1 is done", "next": "Phase 2", "traps": [], "open_questions": [] }),
+        ),
+    ];
+    post_ok(&server, &org, records).await;
+    let response = get(&server, &org.token, &org.organization, "/events").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let events: Vec<Value> = response.json().await.unwrap();
+    let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "lane.opened",
+            "lane.decision_made",
+            "lane.note_added",
+            "lane.handoff_written"
+        ]
+    );
+    assert_eq!(events[0]["position"], 1);
+    assert_eq!(events[1]["decision"], "Phases are not steps");
+    assert_eq!(events[3]["summary"], "Phase 1 is done");
+    assert_eq!(events[3]["next"], "Phase 2");
+}
