@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into tasks (project_id, id, created_at, created_by, closed_at, closed_by)\n         values (?, ?, ?, ?, ?, ?)\n         on conflict (project_id, id) do update set closed_at = excluded.closed_at,\n             closed_by = excluded.closed_by\n         where tasks.closed_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "42edec01525e160ca4dbe30c89702e1c3c83cb9c4a9205527ac3775224e585ca"
+}

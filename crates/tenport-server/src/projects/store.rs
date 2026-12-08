@@ -10,6 +10,20 @@ use crate::name::Name;
 use crate::tasks::TaskId;
 use crate::tracker::{ListId, TrackerKind, TrackerSettings, TrackerStatuses};
 
+pub async fn list_ids_with_github_tracker_of_repo(
+    executor: impl SqliteExecutor<'_>,
+    repo: &Repo,
+) -> Result<Vec<ProjectId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select projects.id as "id: ProjectId" from projects
+           join project_trackers on project_trackers.project_id = projects.id
+           where projects.repo = ? collate nocase and project_trackers.kind = 'github'"#,
+        repo,
+    )
+    .fetch_all(executor)
+    .await
+}
+
 pub async fn insert_project(
     conn: &mut SqliteConnection,
     added: &ProjectAdded,

@@ -3540,7 +3540,7 @@
             }
           },
           {
-            "description": "The event: pull_request, check_run, check_suite, status and push change the pull requests Tenport opened; ping and other events are answered and ignored",
+            "description": "The event: pull_request, check_run, check_suite, status and push change the pull requests Tenport opened; issues closes the task of the issue; ping and other events are answered and ignored",
             "in": "header",
             "name": "X-GitHub-Event",
             "required": true,
@@ -3571,7 +3571,7 @@
         },
         "responses": {
           "204": {
-            "description": "The webhook is taken. Tenport reads the pull request, its CI and its mergeable from GitHub and writes, as the server, the pr.* events of what changed: pull_request (closed, synchronize, converted_to_draft, ready_for_review), check_run and check_suite (completed), status (not pending), and push to the base branch of open pull requests. A pull request that Tenport did not open, an action or event that Tenport does not use, and ping are answered with nothing written"
+            "description": "The webhook is taken. Tenport reads the pull request, its CI and its mergeable from GitHub and writes, as the server, the pr.* events of what changed: pull_request (closed, synchronize, converted_to_draft, ready_for_review), check_run and check_suite (completed), status (not pending), and push to the base branch of open pull requests. For issues (closed) in the repo of a project with a github tracker, it writes task.closed for the task of the issue, also when the task never started; a task that is closed already gets nothing. A pull request that Tenport did not open, an action or event that Tenport does not use, and ping are answered with nothing written"
           },
           "400": {
             "content": {
