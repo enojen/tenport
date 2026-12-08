@@ -86,12 +86,13 @@ impl From<TrackerComment> for Comment {
 #[utoipa::path(
     get,
     path = "/tasks/{task}",
+    description = "A run token reads only the task of its run, as the user who started the run",
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id in the tracker of the project: the native id of a ClickUp task, or the number of a GitHub issue"), TaskProject),
     responses(
         (status = OK, description = "The task as the tracker has it, comments oldest first. ClickUp gives its 25 newest top-level comments, GitHub all of them", body = Task),
         (status = BAD_REQUEST, description = "Not a task id or a project id, or not a number for a github tracker", body = Problem, content_type = PROBLEM_JSON),
-        (status = FORBIDDEN, response = NotMember),
+        (status = FORBIDDEN, description = "The user is not a member of the project's organization, or a run token reads another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The tracker has no such task", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "The project has no tracker, its ClickUp tracker has no tracker_api_key, or the GitHub App is not installed on its repository", body = Problem, content_type = PROBLEM_JSON),
         (status = BAD_GATEWAY, description = "The tracker did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
@@ -100,13 +101,16 @@ impl From<TrackerComment> for Comment {
 )]
 pub async fn read_task(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     Path(task): Path<TaskId>,
     Query(query): Query<TaskProject>,
 ) -> Result<Json<Task>, HttpError> {
+    if let Caller::Run(run) = &caller {
+        run.require_task(&query.project, &task)?;
+    }
     let found = state
         .trackers
-        .read_task(&state.db, &user.id, &query.project, &task)
+        .read_task(&state.db, caller.user_id(), &query.project, &task)
         .await?;
     let runs_on = tasks::find_task(&state.db, &query.project, &task)
         .await?
