@@ -54,14 +54,14 @@ impl Sidecar {
         database: &Database,
         sql: String,
     ) -> Result<Vec<Map<String, Value>>, String> {
-        let at = OffsetDateTime::now_utc();
+        let started_at = OffsetDateTime::now_utc();
         let started = Instant::now();
         let result = database.query(&sql).await.map_err(|e| e.to_string());
         self.records.push(Record::Query(QueryRecord {
             sql,
             rows: result.as_ref().ok().cloned(),
             error: result.as_ref().err().cloned(),
-            at,
+            started_at,
             duration_ms: milliseconds_since(started),
         }));
         result

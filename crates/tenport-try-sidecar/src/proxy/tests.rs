@@ -66,7 +66,7 @@ async fn passes_the_call_on_and_records_it() {
     assert_eq!(record["status"], 201);
     assert_eq!(record["answer"], json!({"got": {"name": "a"}}));
     assert!(record["duration_ms"].is_u64());
-    assert!(record["at"].is_string());
+    assert!(record["started_at"].is_string());
 }
 
 #[tokio::test]

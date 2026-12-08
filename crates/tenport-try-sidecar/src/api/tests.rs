@@ -44,6 +44,7 @@ async fn records_a_query_with_its_rows() {
     assert_eq!(record["rows"], json!([{"name": "a"}]));
     assert!(record.get("error").is_none());
     assert!(record["duration_ms"].is_u64());
+    assert!(record["started_at"].is_string());
 }
 
 #[tokio::test]

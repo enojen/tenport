@@ -19,7 +19,7 @@ pub struct CallRecord {
     pub status: u16,
     pub answer: Value,
     #[serde(with = "time::serde::rfc3339")]
-    pub at: OffsetDateTime,
+    pub started_at: OffsetDateTime,
     pub duration_ms: u64,
 }
 
@@ -31,7 +31,7 @@ pub struct QueryRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
-    pub at: OffsetDateTime,
+    pub started_at: OffsetDateTime,
     pub duration_ms: u64,
 }
 
