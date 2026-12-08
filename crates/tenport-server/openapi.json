@@ -1060,6 +1060,14 @@
       },
       "NewProject": {
         "properties": {
+          "description": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -1720,6 +1728,12 @@
       },
       "Project": {
         "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },

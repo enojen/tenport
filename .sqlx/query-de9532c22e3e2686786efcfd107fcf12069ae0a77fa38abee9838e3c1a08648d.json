@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select projects.id as \"id: _\", projects.organization_id as \"organization: _\", projects.name as \"name: _\",\n                  projects.repo as \"repo: _\", memberships.role as \"role: _\"\n           from projects join memberships on memberships.organization_id = projects.organization_id\n           where projects.id = ? and memberships.user_id = ?",
+  "query": "select projects.id as \"id: _\", projects.organization_id as \"organization: _\", projects.name as \"name: _\",\n                  projects.repo as \"repo: _\", projects.description as \"description: _\"\n           from projects join memberships on memberships.organization_id = projects.organization_id\n           where memberships.user_id = ?\n             and (? is null\n                  or (projects.name, projects.id) > (select name, id from projects where id = ?))\n           order by projects.name, projects.id\n           limit ?",
   "describe": {
     "columns": [
       {
@@ -48,27 +48,27 @@
         }
       },
       {
-        "name": "role: _",
+        "name": "description: _",
         "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "memberships",
-            "name": "role"
+            "table": "projects",
+            "name": "description"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 4
     },
     "nullable": [
       false,
       false,
       false,
       false,
-      false
+      true
     ]
   },
-  "hash": "d0f6e7a2e5d34eb909e6ead7099fd0d2516fe02c8e962556a2796f502b5e8ee6"
+  "hash": "de9532c22e3e2686786efcfd107fcf12069ae0a77fa38abee9838e3c1a08648d"
 }

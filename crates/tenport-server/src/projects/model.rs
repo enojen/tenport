@@ -65,6 +65,7 @@ pub struct Project {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    pub description: Option<Name>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +112,8 @@ pub struct ProjectAdded {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Name>,
 }
 
 impl From<ProjectAdded> for Project {
@@ -120,6 +123,7 @@ impl From<ProjectAdded> for Project {
             organization: added.organization,
             name: added.name,
             repo: added.repo,
+            description: added.description,
         }
     }
 }
