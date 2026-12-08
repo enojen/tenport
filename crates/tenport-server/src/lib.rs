@@ -5,6 +5,7 @@ pub mod command;
 pub mod config;
 mod costs;
 pub mod db;
+pub mod description;
 pub mod events;
 pub mod fakes;
 #[cfg(test)]
@@ -17,7 +18,6 @@ pub mod https_client;
 mod id;
 pub mod lanes;
 pub mod logs;
-pub mod description;
 pub mod name;
 pub mod projects;
 pub mod pull_requests;

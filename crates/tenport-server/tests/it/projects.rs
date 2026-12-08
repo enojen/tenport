@@ -159,7 +159,11 @@ async fn a_description_that_is_empty_or_too_long_is_a_bad_request() {
             }),
         )
         .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{description:?}");
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "{description:?}"
+        );
     }
     assert_eq!(get_projects(&server, &token).await, json!([]));
 }
