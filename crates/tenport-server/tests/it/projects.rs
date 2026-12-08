@@ -100,3 +100,58 @@ async fn projects_without_a_token_are_unauthorized() {
     let response = reqwest::get(server.url("/projects")).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+async fn add_project_with(server: &TestServer, token: &Token, extra: Value) -> reqwest::Response {
+    let organization = organization_of(server, token).await;
+    let mut body =
+        json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport" });
+    body.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    post_project(server, token, body).await
+}
+
+#[tokio::test]
+async fn a_project_added_with_a_description_reads_it_back() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let response = add_project_with(&server, &token, json!({ "description": "The backend" })).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let project: Value = response.json().await.unwrap();
+    assert_eq!(project["description"], "The backend");
+    assert_eq!(
+        get_projects(&server, &token).await[0]["description"],
+        "The backend"
+    );
+}
+
+#[tokio::test]
+async fn a_project_added_without_a_description_reads_null() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let response = add_project_with(&server, &token, json!({})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let projects = get_projects(&server, &token).await;
+    assert!(projects[0]["description"].is_null());
+    assert!(projects[0].as_object().unwrap().contains_key("description"));
+}
+
+#[tokio::test]
+async fn an_empty_description_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let response = add_project_with(&server, &token, json!({ "description": "" })).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_description_of_200_characters_is_added_and_one_of_201_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let longest =
+        add_project_with(&server, &token, json!({ "description": "d".repeat(200) })).await;
+    assert_eq!(longest.status(), StatusCode::CREATED);
+    let too_long =
+        add_project_with(&server, &token, json!({ "description": "d".repeat(201) })).await;
+    assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
+}

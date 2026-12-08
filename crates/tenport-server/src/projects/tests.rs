@@ -7,6 +7,7 @@ fn new_project(organization: &OrganizationId, name: &str) -> NewProject {
         organization: organization.clone(),
         name: Name::parse(name).unwrap(),
         repo: Repo::parse("enojen/tenport").unwrap(),
+        description: None,
     }
 }
 
@@ -154,4 +155,20 @@ async fn a_tracker_change_is_an_event_with_its_fields_at_the_top() {
         serde_json::from_value::<ProjectsEvent>(body).unwrap(),
         event
     );
+}
+
+#[test]
+fn an_event_without_a_description_is_a_project_with_no_description() {
+    let body = serde_json::json!({
+        "type": "project.added",
+        "id": "7ihtah",
+        "organization": "o-5bt4rj",
+        "name": "Tenport",
+        "repo": "enojen/tenport"
+    });
+    let ProjectsEvent::ProjectAdded(added) = serde_json::from_value(body).unwrap() else {
+        panic!("not a project.added event");
+    };
+    assert_eq!(added.description, None);
+    assert_eq!(Project::from(added).description, None);
 }
