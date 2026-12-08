@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::OrganizationId;
 use crate::cluster::SecretName;
+use crate::description::Description;
 use crate::hidden::hidden_debug;
 use crate::id::short_id;
 use crate::name::{Name, parsed_text};
@@ -65,6 +66,7 @@ pub struct Project {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    pub description: Option<Description>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +113,8 @@ pub struct ProjectAdded {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Description>,
 }
 
 impl From<ProjectAdded> for Project {
@@ -120,6 +124,7 @@ impl From<ProjectAdded> for Project {
             organization: added.organization,
             name: added.name,
             repo: added.repo,
+            description: added.description,
         }
     }
 }

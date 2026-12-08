@@ -5,6 +5,7 @@ use super::model::{
     TrackerChanged,
 };
 use crate::accounts::{OrganizationId, Role, UserId};
+use crate::description::Description;
 use crate::events::Stamp;
 use crate::name::Name;
 use crate::tasks::TaskId;
@@ -30,12 +31,13 @@ pub async fn insert_project(
     stamp: &Stamp<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "insert into projects (id, organization_id, name, repo, created_at, created_by)
-         values (?, ?, ?, ?, ?, ?)",
+        "insert into projects (id, organization_id, name, repo, description, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?, ?)",
         added.id,
         added.organization,
         added.name,
         added.repo,
+        added.description,
         stamp.at,
         stamp.actor,
     )
@@ -53,7 +55,7 @@ pub async fn list_projects_of_user(
     sqlx::query_as!(
         Project,
         r#"select projects.id as "id: _", projects.organization_id as "organization: _", projects.name as "name: _",
-                  projects.repo as "repo: _"
+                  projects.repo as "repo: _", projects.description as "description: _"
            from projects join memberships on memberships.organization_id = projects.organization_id
            where memberships.user_id = ?
              and (? is null
@@ -75,7 +77,8 @@ pub async fn find_project(
 ) -> Result<Option<Project>, sqlx::Error> {
     sqlx::query_as!(
         Project,
-        r#"select id as "id: _", organization_id as "organization: _", name as "name: _", repo as "repo: _"
+        r#"select id as "id: _", organization_id as "organization: _", name as "name: _", repo as "repo: _",
+                  description as "description: _"
            from projects where id = ?"#,
         project,
     )
@@ -88,6 +91,7 @@ struct ProjectRoleRow {
     organization: OrganizationId,
     name: Name,
     repo: Repo,
+    description: Option<Description>,
     role: Role,
 }
 
@@ -99,7 +103,7 @@ pub async fn find_project_and_role_of_user(
     let row = sqlx::query_as!(
         ProjectRoleRow,
         r#"select projects.id as "id: _", projects.organization_id as "organization: _", projects.name as "name: _",
-                  projects.repo as "repo: _", memberships.role as "role: _"
+                  projects.repo as "repo: _", projects.description as "description: _", memberships.role as "role: _"
            from projects join memberships on memberships.organization_id = projects.organization_id
            where projects.id = ? and memberships.user_id = ?"#,
         project,
@@ -113,6 +117,7 @@ pub async fn find_project_and_role_of_user(
             organization: row.organization,
             name: row.name,
             repo: row.repo,
+            description: row.description,
         };
         (project, row.role)
     }))

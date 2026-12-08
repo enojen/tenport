@@ -180,6 +180,7 @@ fn project_named(name: &str) -> Project {
         organization: OrganizationId::parse("o-5bt4rj").unwrap(),
         name: Name::parse(name).unwrap(),
         repo: Repo::parse("enojen/tenport").unwrap(),
+        description: None,
     }
 }
 

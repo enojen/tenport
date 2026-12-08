@@ -38,6 +38,7 @@ pub async fn project_of(db: &Db, owner: &AddedUser) -> ProjectId {
         organization: owner.organization.clone(),
         name: Name::parse("Tenport").unwrap(),
         repo: Repo::parse("enojen/tenport").unwrap(),
+        description: None,
     };
     projects::add(db, &owner.user, new).await.unwrap().id
 }
