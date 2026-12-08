@@ -4458,6 +4458,7 @@
         ]
       },
       "post": {
+        "description": "A run token opens or updates only the pull request of the task of its run, as the user who started the run",
         "operationId": "open_pull_request",
         "requestBody": {
           "content": {
@@ -4505,7 +4506,14 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/NotMember"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project's organization, or a run token opens the pull request of another task or project"
           },
           "409": {
             "content": {
@@ -5634,6 +5642,7 @@
         ]
       },
       "get": {
+        "description": "A run token reads only the task of its run, as the user who started the run",
         "operationId": "read_task",
         "parameters": [
           {
@@ -5679,7 +5688,14 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/NotMember"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project's organization, or a run token reads another task or project"
           },
           "404": {
             "content": {

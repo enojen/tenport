@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::AppState;
-use super::auth::CurrentUser;
+use super::auth::{Caller, CurrentUser};
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
@@ -78,13 +78,14 @@ pub struct PullRequestProject {
 #[utoipa::path(
     post,
     path = "/pull-requests",
+    description = "A run token opens or updates only the pull request of the task of its run, as the user who started the run",
     security(("bearer" = [])),
     request_body(content = NewPullRequest, description = "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.ci_finished with `none` at once; else the CI stays `pending` until it finishes. Tenport never merges"),
     responses(
         (status = CREATED, description = "A new pull request is open; Tenport wrote pr.opened", body = PullRequest),
         (status = OK, description = "The open pull request of the branch has the new title and body", body = PullRequest),
         (status = BAD_REQUEST, description = "Not a project id or a task id", body = Problem, content_type = PROBLEM_JSON),
-        (status = FORBIDDEN, response = NotMember),
+        (status = FORBIDDEN, description = "The user is not a member of the project's organization, or a run token opens the pull request of another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "The task has no branch and base, the branch is not on GitHub, the task has no check.finished of the fast tier, that check is not at the branch head (stale checks), or the GitHub App is not installed on the repository", body = Problem, content_type = PROBLEM_JSON),
         (status = BAD_GATEWAY, description = "GitHub did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
         (status = SERVICE_UNAVAILABLE, description = "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After: the seconds GitHub asks to wait)", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "With code github-rate-limited: seconds to wait before asking again"))),
@@ -92,9 +93,12 @@ pub struct PullRequestProject {
 )]
 pub async fn open_pull_request(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     Json(body): Json<NewPullRequest>,
 ) -> Result<(StatusCode, Json<PullRequest>), HttpError> {
+    if let Caller::Run(run) = &caller {
+        run.require_task(&body.project, &body.task)?;
+    }
     let wanted = WantedPullRequest {
         project: body.project,
         task: body.task,
@@ -103,7 +107,7 @@ pub async fn open_pull_request(
     };
     let written = state
         .pull_requests
-        .open_or_update(&state.db, &user.id, &wanted)
+        .open_or_update(&state.db, caller.user_id(), &wanted)
         .await?;
     Ok(match written {
         OpenedOrUpdated::Opened(opened) => (StatusCode::CREATED, Json(opened.into())),
