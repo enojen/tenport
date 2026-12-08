@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::{FakeCluster, JobName, JobPhase, SecretName};
 
+use crate::pull_requests::{post_pull_request, task_with_checks, wanted};
 use crate::runs::{build, post_run, project_of};
 use crate::server::TestServer;
+use crate::tracker::with_clickup_tracker;
 
 const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const SECOND_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
@@ -297,4 +299,119 @@ async fn a_run_token_of_a_run_whose_job_is_gone_is_refused() {
     let sent = send(&server, &started.run_token, "POST", "/events", &events).await;
 
     assert_eq!(sent.status(), StatusCode::UNAUTHORIZED);
+}
+
+const CLICKUP_TASK: &str = "86c1abcde";
+
+async fn start_run_on_clickup_task(server: &TestServer) -> Started {
+    let token = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let project = with_clickup_tracker(server, &token).await;
+    server.clickup.add_task(
+        CLICKUP_TASK,
+        json!({
+            "id": CLICKUP_TASK,
+            "name": "Add the field",
+            "url": "https://app.clickup.com/t/86c1abcde",
+            "status": { "status": "to do" },
+            "list": { "id": "901234567" }
+        }),
+        vec![],
+    );
+    let mut body = build(&project);
+    body["task"] = json!(CLICKUP_TASK);
+    body["command"] = json!(["tenbox", "build", CLICKUP_TASK]);
+    let run: Value = post_run(server, &token, &body).await.json().await.unwrap();
+    let run = run["name"].as_str().unwrap().to_owned();
+    let run_token = run_token_of(server, &run);
+    Started {
+        project,
+        run,
+        run_token,
+    }
+}
+
+#[tokio::test]
+async fn a_run_token_reads_its_own_task_and_is_refused_for_another_task_or_project() {
+    let server = TestServer::start().await;
+    let started = start_run_on_clickup_task(&server).await;
+    let own = format!("/tasks/{CLICKUP_TASK}?project={}", started.project);
+
+    let read = send(&server, &started.run_token, "GET", &own, &json!(null)).await;
+
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(
+        read.json::<Value>().await.unwrap()["title"],
+        "Add the field"
+    );
+    for path in [
+        format!("/tasks/86c1other?project={}", started.project),
+        format!("/tasks/{CLICKUP_TASK}?project=zzzzzz"),
+    ] {
+        let refused = send(&server, &started.run_token, "GET", &path, &json!(null)).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_token_of_a_finished_run_does_not_read_its_task() {
+    let server = TestServer::start().await;
+    let started = start_run_on_clickup_task(&server).await;
+    server
+        .cluster
+        .set_phase(&JobName::new(&started.run), JobPhase::Succeeded);
+    let own = format!("/tasks/{CLICKUP_TASK}?project={}", started.project);
+
+    let read = send(&server, &started.run_token, "GET", &own, &json!(null)).await;
+
+    assert_eq!(read.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_run_token_opens_the_pull_request_of_its_own_task_and_is_refused_for_another() {
+    let server = TestServer::start().await;
+    let user = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let project = task_with_checks(&server, &user, Some("Add the field")).await;
+    let run: Value = post_run(&server, &user, &build(&project))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let run_token = Token::parse(&run_token_of(&server, run["name"].as_str().unwrap())).unwrap();
+    let mut other_task = wanted(&project, "Adds the field.", false);
+    other_task["task"] = json!("TEN-302");
+
+    let refused = post_pull_request(&server, &run_token, other_task).await;
+    let own = wanted(&project, "Adds the field.", false);
+    let opened = post_pull_request(&server, &run_token, own).await;
+
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(opened.status(), StatusCode::CREATED);
+    assert_eq!(opened.json::<Value>().await.unwrap()["task"], "TEN-301");
+}
+
+#[tokio::test]
+async fn a_run_token_of_a_finished_run_does_not_open_a_pull_request() {
+    let server = TestServer::start().await;
+    let user = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let project = task_with_checks(&server, &user, None).await;
+    let run: Value = post_run(&server, &user, &build(&project))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let name = run["name"].as_str().unwrap();
+    let run_token = Token::parse(&run_token_of(&server, name)).unwrap();
+    server
+        .cluster
+        .set_phase(&JobName::new(name), JobPhase::Succeeded);
+
+    let opened = post_pull_request(&server, &run_token, wanted(&project, "Adds it.", false)).await;
+
+    assert_eq!(opened.status(), StatusCode::UNAUTHORIZED);
 }

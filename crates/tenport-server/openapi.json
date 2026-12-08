@@ -2788,6 +2788,90 @@
           {
             "allOf": [
               {
+                "$ref": "#/components/schemas/TryCallMade"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "try.call_made"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TryDbQueried"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "try.db_queried"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TryLogsRead"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "try.logs_read"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TryScenarioFinished"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "try.scenario_finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
                 "$ref": "#/components/schemas/RuntimeFailed"
               },
               {
@@ -3198,7 +3282,103 @@
         ],
         "type": "string"
       },
+      "TryCallMade": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "TryDbQueried": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
       "TryFinished": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "TryLogsRead": {
+        "additionalProperties": {},
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "TryScenarioFinished": {
         "additionalProperties": {},
         "properties": {
           "project": {
@@ -4458,6 +4638,7 @@
         ]
       },
       "post": {
+        "description": "A run token opens or updates only the pull request of the task of its run, as the user who started the run",
         "operationId": "open_pull_request",
         "requestBody": {
           "content": {
@@ -4505,7 +4686,14 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/NotMember"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project's organization, or a run token opens the pull request of another task or project"
           },
           "409": {
             "content": {
@@ -5634,6 +5822,7 @@
         ]
       },
       "get": {
+        "description": "A run token reads only the task of its run, as the user who started the run",
         "operationId": "read_task",
         "parameters": [
           {
@@ -5679,7 +5868,14 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/NotMember"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project's organization, or a run token reads another task or project"
           },
           "404": {
             "content": {
