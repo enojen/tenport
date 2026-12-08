@@ -45,6 +45,7 @@ pub fn router(proxy: Arc<Proxy>) -> Router {
 async fn forward(State(proxy): State<Arc<Proxy>>, request: Request) -> Response {
     let started_at = OffsetDateTime::now_utc();
     let started = Instant::now();
+    let scenario = proxy.records.scenario();
     let (parts, body) = request.into_parts();
     let body = match to_bytes(body, usize::MAX).await {
         Ok(body) => body,
@@ -65,6 +66,7 @@ async fn forward(State(proxy): State<Arc<Proxy>>, request: Request) -> Response 
         answer: json_or_text(&answer.body),
         started_at,
         duration_ms: milliseconds_since(started),
+        scenario,
     }));
     respond(answer)
 }

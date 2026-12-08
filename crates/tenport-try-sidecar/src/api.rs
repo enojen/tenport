@@ -24,15 +24,29 @@ struct Query {
     sql: String,
 }
 
+#[derive(Deserialize)]
+struct Scenario {
+    scenario: u32,
+}
+
 pub fn router(sidecar: Arc<Sidecar>) -> Router {
     Router::new()
         .route("/records", get(list_records))
         .route("/db", post(query_database))
+        .route("/scenario", post(start_scenario))
         .with_state(sidecar)
 }
 
 async fn list_records(State(sidecar): State<Arc<Sidecar>>) -> Response {
     Json(json!({ "records": sidecar.records.list() })).into_response()
+}
+
+async fn start_scenario(
+    State(sidecar): State<Arc<Sidecar>>,
+    Json(body): Json<Scenario>,
+) -> StatusCode {
+    sidecar.records.start_scenario(body.scenario);
+    StatusCode::NO_CONTENT
 }
 
 async fn query_database(State(sidecar): State<Arc<Sidecar>>, Json(query): Json<Query>) -> Response {
@@ -56,6 +70,7 @@ impl Sidecar {
     ) -> Result<Vec<Map<String, Value>>, String> {
         let started_at = OffsetDateTime::now_utc();
         let started = Instant::now();
+        let scenario = self.records.scenario();
         let result = database.query(&sql).await.map_err(|e| e.to_string());
         self.records.push(Record::Query(QueryRecord {
             sql,
@@ -63,6 +78,7 @@ impl Sidecar {
             error: result.as_ref().err().cloned(),
             started_at,
             duration_ms: milliseconds_since(started),
+            scenario,
         }));
         result
     }

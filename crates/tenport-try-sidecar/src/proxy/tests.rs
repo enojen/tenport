@@ -82,3 +82,21 @@ async fn records_a_project_that_does_not_answer() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(json!(records.list()[0])["status"], 502);
 }
+
+#[tokio::test]
+async fn a_call_belongs_to_the_scenario_started_before_it() {
+    let records = Arc::new(Records::default());
+    let proxy = serve(router(Arc::new(Proxy::new(
+        project().await,
+        Arc::clone(&records),
+    ))))
+    .await;
+
+    call(&proxy, "POST", "/projects", "{}").await;
+    records.start_scenario(3);
+    call(&proxy, "POST", "/projects", "{}").await;
+
+    let list = json!(records.list());
+    assert_eq!(list[0]["scenario"], json!(null));
+    assert_eq!(list[1]["scenario"], 3);
+}
