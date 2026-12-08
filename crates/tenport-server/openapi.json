@@ -3698,7 +3698,7 @@
                 }
               }
             },
-            "description": "An id came before with other content, or an event does not fit the state; nothing is stored"
+            "description": "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused); nothing is stored"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

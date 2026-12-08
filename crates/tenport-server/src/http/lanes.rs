@@ -184,8 +184,11 @@ impl From<LanesError> for HttpError {
         match error {
             LanesError::NotMember { .. } => Self::Forbidden(error.to_string()),
             LanesError::NotFound { .. } => Self::NotFound(error.to_string()),
-            LanesError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
-                Self::Conflict(error.to_string())
+            LanesError::Events(EventsError::Conflict { .. }) => {
+                Self::EventConflict(error.to_string())
+            }
+            LanesError::Events(EventsError::Refused { .. }) => {
+                Self::EventRefused(error.to_string())
             }
             other => Self::internal(other),
         }

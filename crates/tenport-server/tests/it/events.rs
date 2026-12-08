@@ -88,7 +88,20 @@ async fn the_same_id_with_other_content_is_a_conflict() {
     let response = post_events(&server, &token, json!([changed])).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let problem: Value = response.json().await.unwrap();
-    assert_eq!(problem["code"], "conflict");
+    assert_eq!(problem["code"], "event-conflict");
+}
+
+#[tokio::test]
+async fn an_event_that_does_not_fit_the_state_of_the_task_is_refused() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    post_events(&server, &token, json!([task_started(FIRST_ID, &project)])).await;
+    let second_id = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
+    let response = post_events(&server, &token, json!([task_started(second_id, &project)])).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], "event-refused");
 }
 
 #[tokio::test]
