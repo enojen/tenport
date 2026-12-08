@@ -100,3 +100,58 @@ async fn projects_without_a_token_are_unauthorized() {
     let response = reqwest::get(server.url("/projects")).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_project_added_with_a_description_reads_it_back() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    let response = post_project(
+        &server,
+        &token,
+        json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport",
+                "description": "The backend of Tenyard" }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let project: Value = response.json().await.unwrap();
+    assert_eq!(project["description"], "The backend of Tenyard");
+    let listed = get_projects(&server, &token).await;
+    assert_eq!(listed[0]["description"], "The backend of Tenyard");
+}
+
+#[tokio::test]
+async fn a_project_added_without_a_description_reads_null() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    let response = post_project(
+        &server,
+        &token,
+        json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport" }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let project: Value = response.json().await.unwrap();
+    assert_eq!(project.get("description"), Some(&Value::Null));
+    let listed = get_projects(&server, &token).await;
+    assert_eq!(listed[0].get("description"), Some(&Value::Null));
+}
+
+#[tokio::test]
+async fn an_empty_or_a_too_long_description_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    for description in ["", "   ", &"a".repeat(201)] {
+        let response = post_project(
+            &server,
+            &token,
+            json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport",
+                    "description": description }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(get_projects(&server, &token).await, json!([]));
+}
