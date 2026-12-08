@@ -55,6 +55,7 @@ pub struct NewRun {
     #[serde(default)]
     #[schema(value_type = Vec<String>, example = json!(["postgres"]))]
     services: Vec<ServiceName>,
+    /// The git identity of a worker agent run (needed). A check run takes it too (optional), for the git identity of its `tenbox next`.
     author: Option<Author>,
     #[schema(value_type = Option<String>, example = "a-k3x9qa")]
     agent: Option<AgentId>,
@@ -70,6 +71,15 @@ pub struct Author {
     name: Name,
     #[schema(value_type = String, example = "1+enojen@users.noreply.github.com")]
     email: Email,
+}
+
+impl From<Author> for runs::Author {
+    fn from(author: Author) -> Self {
+        Self {
+            name: author.name,
+            email: author.email,
+        }
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -339,10 +349,7 @@ fn worker_agent_run(body: NewRun) -> Result<runs::NewWorkerAgent, HttpError> {
         env: body.env,
         setup: body.setup,
         services: body.services,
-        author: runs::Author {
-            name: author.name,
-            email: author.email,
-        },
+        author: author.into(),
         agent: body.agent,
     })
 }
@@ -361,6 +368,7 @@ fn check_run(body: NewRun) -> Result<runs::NewCheckRun, HttpError> {
         class: body.class.unwrap_or_else(ClassName::of_check_run),
         sha: required(body.sha, "sha")?,
         build_image: body.build_image,
+        author: body.author.map(runs::Author::from),
     })
 }
 
@@ -371,7 +379,6 @@ fn fields_a_check_run_does_not_take(body: &NewRun) -> Vec<&'static str> {
         ("env", !body.env.is_empty()),
         ("setup", !body.setup.is_empty()),
         ("services", !body.services.is_empty()),
-        ("author", body.author.is_some()),
         ("agent", body.agent.is_some()),
     ];
     given

@@ -433,6 +433,16 @@ pub fn check_run_fields(
         sha: new.sha.as_str().to_owned(),
         checks: manifest.full_checks_text(),
         build_image: if new.build_image { "yes" } else { "no" }.to_owned(),
+        git_name: new
+            .author
+            .as_ref()
+            .map(|author| author.name.as_str().to_owned())
+            .unwrap_or_default(),
+        git_email: new
+            .author
+            .as_ref()
+            .map(|author| author.email.to_string())
+            .unwrap_or_default(),
         ..common_fields(project, &new.task, &new.class, image, now)
     }
 }
