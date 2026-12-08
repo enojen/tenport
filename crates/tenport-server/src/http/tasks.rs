@@ -266,7 +266,7 @@ pub struct Recorded {
         (status = OK, description = "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both", body = Recorded),
         (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "An id came before with other content, or an event does not fit the state; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused); nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn record_events(
@@ -393,8 +393,11 @@ impl From<TasksError> for HttpError {
             | TasksError::ServerEventNotAllowed { .. }
             | TasksError::CommitStatusEventNotAllowed { .. }
             | TasksError::OutputTooLong { .. } => Self::BadRequest(error.to_string()),
-            TasksError::Events(EventsError::Conflict { .. } | EventsError::Refused { .. }) => {
-                Self::Conflict(error.to_string())
+            TasksError::Events(EventsError::Conflict { .. }) => {
+                Self::EventConflict(error.to_string())
+            }
+            TasksError::Events(EventsError::Refused { .. }) => {
+                Self::EventRefused(error.to_string())
             }
             other => Self::internal(other),
         }

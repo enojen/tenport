@@ -48,6 +48,10 @@ pub enum HttpError {
     #[error("{0}")]
     Conflict(String),
     #[error("{0}")]
+    EventConflict(String),
+    #[error("{0}")]
+    EventRefused(String),
+    #[error("{0}")]
     NoAgent(String),
     #[error("{0}")]
     MachineBusy(String),
@@ -83,6 +87,8 @@ impl HttpError {
             Self::Unauthorized | Self::BadWebhookSignature(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_)
+            | Self::EventConflict(_)
+            | Self::EventRefused(_)
             | Self::MachineBusy(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
@@ -116,6 +122,8 @@ impl HttpError {
             Self::Unauthorized | Self::BadWebhookSignature(_) => "unauthorized",
             Self::Forbidden(_) => "forbidden",
             Self::Conflict(_) => "conflict",
+            Self::EventConflict(_) => "event-conflict",
+            Self::EventRefused(_) => "event-refused",
             Self::MachineBusy(_) => "machine-busy",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
