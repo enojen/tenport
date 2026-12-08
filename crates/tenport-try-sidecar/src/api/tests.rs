@@ -111,3 +111,38 @@ async fn post_scenario_starts_a_scenario() {
     assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
     assert_eq!(sidecar.records.scenario(), Some(4));
 }
+
+async fn get_scenario(sidecar: Arc<Sidecar>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = super::router(sidecar);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(
+        &mut stream,
+        b"GET /scenario HTTP/1.1\r\nhost: sidecar\r\nconnection: close\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut answer = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut answer)
+        .await
+        .unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn get_scenario_gives_the_started_scenario() {
+    let sidecar = Arc::new(Sidecar {
+        records: Arc::new(Records::default()),
+        database: None,
+    });
+
+    assert!(
+        get_scenario(Arc::clone(&sidecar))
+            .await
+            .ends_with(r#"{"scenario":null}"#)
+    );
+    sidecar.records.start_scenario(5);
+    assert!(get_scenario(sidecar).await.ends_with(r#"{"scenario":5}"#));
+}
