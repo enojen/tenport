@@ -73,6 +73,14 @@ pub enum TasksEvent {
     GatePassed(GatePassed),
     #[serde(rename = "try.finished")]
     TryFinished(TryFinished),
+    #[serde(rename = "try.call_made")]
+    TryCallMade(TryCallMade),
+    #[serde(rename = "try.db_queried")]
+    TryDbQueried(TryDbQueried),
+    #[serde(rename = "try.logs_read")]
+    TryLogsRead(TryLogsRead),
+    #[serde(rename = "try.scenario_finished")]
+    TryScenarioFinished(TryScenarioFinished),
     #[serde(rename = "runtime.failed")]
     RuntimeFailed(RuntimeFailed),
     #[serde(rename = "pr.opened")]
@@ -120,6 +128,10 @@ impl TasksEvent {
             Self::TryWritten(_) => "try.written",
             Self::GatePassed(_) => "gate.passed",
             Self::TryFinished(_) => "try.finished",
+            Self::TryCallMade(_) => "try.call_made",
+            Self::TryDbQueried(_) => "try.db_queried",
+            Self::TryLogsRead(_) => "try.logs_read",
+            Self::TryScenarioFinished(_) => "try.scenario_finished",
             Self::RuntimeFailed(_) => "runtime.failed",
             Self::PrOpened(_) => "pr.opened",
             Self::PrReadyForReview(_) => "pr.ready_for_review",
@@ -157,6 +169,10 @@ impl TasksEvent {
             | Self::TryWritten(TryWritten { project, .. })
             | Self::GatePassed(GatePassed { project, .. })
             | Self::TryFinished(TryFinished { project, .. })
+            | Self::TryCallMade(TryCallMade { project, .. })
+            | Self::TryDbQueried(TryDbQueried { project, .. })
+            | Self::TryLogsRead(TryLogsRead { project, .. })
+            | Self::TryScenarioFinished(TryScenarioFinished { project, .. })
             | Self::RuntimeFailed(RuntimeFailed { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
             | Self::PrReadyForReview(PrReadyForReview { project, .. })
@@ -190,6 +206,10 @@ impl TasksEvent {
             | Self::TryWritten(TryWritten { task, .. })
             | Self::GatePassed(GatePassed { task, .. })
             | Self::TryFinished(TryFinished { task, .. })
+            | Self::TryCallMade(TryCallMade { task, .. })
+            | Self::TryDbQueried(TryDbQueried { task, .. })
+            | Self::TryLogsRead(TryLogsRead { task, .. })
+            | Self::TryScenarioFinished(TryScenarioFinished { task, .. })
             | Self::RuntimeFailed(RuntimeFailed { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
             | Self::PrReadyForReview(PrReadyForReview { task, .. })
@@ -287,6 +307,10 @@ task_event_with_fields!(
     TryWritten,
     GatePassed,
     TryFinished,
+    TryCallMade,
+    TryDbQueried,
+    TryLogsRead,
+    TryScenarioFinished,
     RuntimeFailed,
     CardOpened,
     CardAnswered,
