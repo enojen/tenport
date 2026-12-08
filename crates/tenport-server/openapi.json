@@ -222,6 +222,14 @@
               "null"
             ]
           },
+          "output": {
+            "description": "The end of the output of the checks that failed: the last 200 lines of each failed check, at most 32 KB in all, written by the check run. Absent when every check passes. A value longer than 64 KB (65536 bytes) is refused with 400.",
+            "example": "error: test failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "project": {
             "type": "string"
           },

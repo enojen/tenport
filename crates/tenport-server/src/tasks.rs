@@ -27,6 +27,7 @@ pub use model::{
 };
 
 const CHECK_FINISHED: &str = "check.finished";
+const CHECK_OUTPUT_LIMIT_BYTES: usize = 65536;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TasksError {
@@ -40,6 +41,8 @@ pub enum TasksError {
     ServerEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it writes the commit status on GitHub")]
     CommitStatusEventNotAllowed { kind: &'static str },
+    #[error("{kind}: output is longer than {limit} bytes")]
+    OutputTooLong { kind: &'static str, limit: usize },
     #[error(transparent)]
     Projects(#[from] ProjectsError),
     #[error(transparent)]
@@ -347,8 +350,23 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         | TasksEvent::PrSynchronized(_)
         | TasksEvent::PrConvertedToDraft(_)
         | TasksEvent::PrMergeableChanged(_) => Err(TasksError::ServerEventNotAllowed { kind }),
+        TasksEvent::CheckFinished(check) => require_output_within_limit(kind, check),
         _ => Ok(()),
     }
+}
+
+fn require_output_within_limit(
+    kind: &'static str,
+    check: &CheckFinished,
+) -> Result<(), TasksError> {
+    let length = check.output.as_deref().map_or(0, str::len);
+    if length > CHECK_OUTPUT_LIMIT_BYTES {
+        return Err(TasksError::OutputTooLong {
+            kind,
+            limit: CHECK_OUTPUT_LIMIT_BYTES,
+        });
+    }
+    Ok(())
 }
 
 async fn require_member_of_all(

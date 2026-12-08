@@ -322,6 +322,57 @@ async fn a_check_finished_without_tier_ok_or_summary_is_stored() {
 }
 
 #[tokio::test]
+async fn a_check_finished_keeps_its_output() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut event = check_finished(FIRST_ID, &project);
+    event["output"] = json!("error: test failed\nassertion left == right");
+    let response = post_events(&server, &token, json!([event])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let events = events_of_ten_1(&server, &token, &project).await;
+
+    assert_eq!(
+        events[0]["output"],
+        "error: test failed\nassertion left == right"
+    );
+}
+
+#[tokio::test]
+async fn a_check_finished_without_output_comes_back_without_it() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let response = post_events(&server, &token, json!([check_finished(FIRST_ID, &project)])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let events = events_of_ten_1(&server, &token, &project).await;
+
+    assert!(events[0].get("output").is_none(), "{}", events[0]);
+}
+
+#[tokio::test]
+async fn a_check_finished_with_an_output_over_64_kb_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut at_the_limit = check_finished(FIRST_ID, &project);
+    at_the_limit["output"] = json!("a".repeat(65536));
+    let mut over_the_limit = check_finished("019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41", &project);
+    over_the_limit["output"] = json!("a".repeat(65537));
+
+    let accepted = post_events(&server, &token, json!([at_the_limit])).await;
+    let refused = post_events(&server, &token, json!([over_the_limit])).await;
+
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let body = refused.text().await.unwrap();
+    assert!(body.contains("check.finished"), "{body}");
+    assert!(body.contains("65536"), "{body}");
+}
+
+#[tokio::test]
 async fn a_check_finished_with_a_wrong_tier_or_ok_is_a_bad_request() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;

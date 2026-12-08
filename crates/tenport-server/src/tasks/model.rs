@@ -333,6 +333,10 @@ pub struct CheckFinished {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(example = "all 3 check(s) pass")]
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "error: test failed")]
+    #[doc = "The end of the output of the checks that failed: the last 200 lines of each failed check, at most 32 KB in all, written by the check run. Absent when every check passes. A value longer than 64 KB (65536 bytes) is refused with 400."]
+    pub output: Option<String>,
     #[serde(flatten)]
     pub fields: Map<String, Value>,
 }
