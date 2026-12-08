@@ -71,6 +71,29 @@ pub async fn update_task_closed(
     Ok(done.rows_affected() == 1)
 }
 
+pub async fn insert_or_close_task(
+    conn: &mut SqliteConnection,
+    closed: &TaskClosed,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "insert into tasks (project_id, id, created_at, created_by, closed_at, closed_by)
+         values (?, ?, ?, ?, ?, ?)
+         on conflict (project_id, id) do update set closed_at = excluded.closed_at,
+             closed_by = excluded.closed_by
+         where tasks.closed_at is null",
+        closed.project,
+        closed.task,
+        stamp.at,
+        stamp.actor,
+        stamp.at,
+        stamp.actor,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 pub async fn delete_task(
     conn: &mut SqliteConnection,
     deleted: &TaskDeleted,

@@ -12,7 +12,7 @@ use crate::reports::ReportsEvent;
 use crate::runs::{RunName, RunsEvent};
 use crate::tasks::TasksEvent;
 
-const SERVER_ACTOR: &str = "server";
+pub(super) const SERVER_ACTOR: &str = "server";
 const RUN_ACTOR_PREFIX: &str = "run:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

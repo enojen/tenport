@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use uuid::Uuid;
 
+use crate::github_webhooks::{events_of_type, post_webhook};
 use crate::server::TestServer;
 
 const LANE: &str = "thin-tenbox";
@@ -347,4 +348,121 @@ async fn the_records_of_a_lane_keep_their_fields_in_order() {
     assert_eq!(events[1]["decision"], "Phases are not steps");
     assert_eq!(events[3]["summary"], "Phase 1 is done");
     assert_eq!(events[3]["next"], "Phase 2");
+}
+
+fn issue_closed(number: u64) -> Value {
+    json!({
+        "action": "closed",
+        "issue": { "number": number, "title": "Cancel a booking", "html_url": format!("https://github.com/enojen/tenport/issues/{number}") },
+        "repository": { "full_name": "enojen/tenport" }
+    })
+}
+
+async fn set_tracker(server: &TestServer, org: &Org, tracker: Value) {
+    let response = reqwest::Client::new()
+        .put(server.url(&format!("/projects/{}/tracker", org.project)))
+        .bearer_auth(org.token.expose())
+        .json(&tracker)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn lane_with_task_in_started_phase(server: &TestServer, org: &Org, task: &str) {
+    set_tracker(
+        server,
+        org,
+        json!({ "kind": "github", "statuses": { "done": "closed" } }),
+    )
+    .await;
+    let phase_started = lane_event(org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        server,
+        org,
+        vec![opened(org), planned(org, 1), phase_started],
+    )
+    .await;
+    post_ok(server, org, vec![task_added(org, 1, task)]).await;
+}
+
+fn phase_finished(org: &Org) -> Value {
+    lane_event(
+        org,
+        "lane.phase_finished",
+        json!({ "phase": 1, "evidence": "issue #7 is closed" }),
+    )
+}
+
+#[tokio::test]
+async fn a_closed_issue_closes_its_task_that_was_never_started() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_with_task_in_started_phase(&server, &org, "7").await;
+
+    post_webhook(&server, "issues", &issue_closed(7)).await;
+
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["phases"][0]["tasks"][0]["state"], "closed");
+    post_ok(&server, &org, vec![phase_finished(&org)]).await;
+}
+
+#[tokio::test]
+async fn a_closed_issue_closes_its_started_task() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_with_task_in_started_phase(&server, &org, "7").await;
+    post_ok(&server, &org, vec![task_event(&org, "task.started", "7")]).await;
+
+    post_webhook(&server, "issues", &issue_closed(7)).await;
+
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["phases"][0]["tasks"][0]["state"], "closed");
+    let closed = events_of_type(&server, "task.closed").await;
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0]["task"], "7");
+}
+
+#[tokio::test]
+async fn a_closed_issue_of_a_closed_task_writes_nothing() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_with_task_in_started_phase(&server, &org, "7").await;
+    post_ok(&server, &org, vec![task_event(&org, "task.started", "7")]).await;
+    post_ok(&server, &org, vec![task_event(&org, "task.closed", "7")]).await;
+
+    post_webhook(&server, "issues", &issue_closed(7)).await;
+
+    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_closed_issue_of_a_repo_with_no_project_writes_nothing() {
+    let server = TestServer::start().await;
+    let payload = json!({
+        "action": "closed",
+        "issue": { "number": 7, "title": "t", "html_url": "https://github.com/enojen/other/issues/7" },
+        "repository": { "full_name": "enojen/other" }
+    });
+
+    post_webhook(&server, "issues", &payload).await;
+
+    assert!(events_of_type(&server, "task.closed").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_closed_issue_of_a_project_with_a_clickup_tracker_writes_nothing() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let clickup = json!({
+        "kind": "clickup",
+        "statuses": { "queued": "to do", "in_progress": "in progress", "done": "complete" },
+        "list": "901234567",
+        "parent": null
+    });
+    set_tracker(&server, &org, clickup).await;
+
+    post_webhook(&server, "issues", &issue_closed(7)).await;
+
+    assert!(events_of_type(&server, "task.closed").await.is_empty());
 }

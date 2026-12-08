@@ -104,6 +104,7 @@ session the user talks to about a lane, reads the lane from Tenport.
 | The lane events `lane.opened`, `lane.phase_planned`, `lane.phase_started`, `lane.phase_finished` and `lane.task_added` go to `POST /events`, in a request with no task event | Today |
 | A lane id is a short name the user gives, such as `thin-tenbox`, and is taken once in an organization | Today |
 | A phase takes the next number of its lane. It starts once, and finishes only when every task of the phase is closed | Today |
+| A task closes with `task.closed`. Tenbox sends it with `tenbox close`, and Tenport writes it as the server when the GitHub issue of the task is closed (the `issues` webhook, for a project with a `github` tracker), also for a task that never started: someone else may have done the work | Today |
 | A task is in one lane at most, of a project in the organization of the lane, and joins a phase that is not finished | Today |
 | `lane.decision_made`, `lane.note_added` and `lane.handoff_written` keep the fields their sender gives, as the records of a task do | Today |
 | `GET /lanes/{lane}` gives the phases in order, each with its tasks and their state (`not_started`, `started`, `closed`); `GET /lanes/{lane}/events` gives the events, and Tenbox folds them | Today |

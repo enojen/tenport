@@ -9,15 +9,16 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::db::Db;
-use crate::projects::Repo;
+use crate::projects::{self, ProjectsError, Repo};
 use crate::pull_requests::{self, PullRequest, PullRequestNumber, PullRequests, PullRequestsError};
 use crate::runs::Branch;
-use crate::tasks::CommitSha;
+use crate::tasks::{self, CommitSha, TaskClosed, TaskId, TasksError};
 
 const SIGNATURE_PREFIX: &str = "sha256=";
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const COMPLETED: &str = "completed";
 const PENDING: &str = "pending";
+const CLOSED: &str = "closed";
 const PULL_REQUEST_ACTIONS: [&str; 4] = [
     "closed",
     "synchronize",
@@ -40,6 +41,10 @@ pub enum GithubWebhooksError {
     },
     #[error(transparent)]
     PullRequests(#[from] PullRequestsError),
+    #[error(transparent)]
+    Projects(#[from] ProjectsError),
+    #[error(transparent)]
+    Tasks(#[from] TasksError),
 }
 
 #[derive(Deserialize)]
@@ -52,6 +57,22 @@ struct PullRequestChanged {
     action: String,
     number: PullRequestNumber,
     repository: Repository,
+}
+
+#[derive(Deserialize)]
+struct IssueAction {
+    action: String,
+}
+
+#[derive(Deserialize)]
+struct IssueClosed {
+    issue: Issue,
+    repository: Repository,
+}
+
+#[derive(Deserialize)]
+struct Issue {
+    number: u64,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +152,7 @@ pub async fn receive(
         "check_suite" => on_check_suite(db, pull_requests, parse(event, body)?).await,
         "status" => on_status(db, pull_requests, parse(event, body)?).await,
         "push" => on_push(db, pull_requests, parse(event, body)?).await,
+        "issues" => on_issue(db, event, body).await,
         _ => Ok(()),
     }
 }
@@ -157,6 +179,23 @@ async fn on_pull_request(
         results.push(pull_requests.refresh(db, pr).await);
     }
     first_error(results)
+}
+
+async fn on_issue(db: &Db, event: &str, body: &[u8]) -> Result<(), GithubWebhooksError> {
+    let changed: IssueAction = parse(event, body)?;
+    if changed.action != CLOSED {
+        return Ok(());
+    }
+    let closed: IssueClosed = parse(event, body)?;
+    let Ok(task) = TaskId::parse(&closed.issue.number.to_string()) else {
+        return Ok(());
+    };
+    let repo = closed.repository.full_name;
+    for project in projects::list_with_github_tracker_of_repo(db, &repo).await? {
+        let task = task.clone();
+        tasks::close_of_issue(db, TaskClosed { project, task }).await?;
+    }
+    Ok(())
 }
 
 async fn on_check_run(

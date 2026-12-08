@@ -24,12 +24,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
     path = "/github/webhook",
     params(
         ("X-Hub-Signature-256" = String, Header, description = "`sha256=` and the hex HMAC-SHA256 of the body with the webhook secret of the GitHub App"),
-        ("X-GitHub-Event" = String, Header, description = "The event: pull_request, check_run, check_suite, status and push change the pull requests Tenport opened; ping and other events are answered and ignored"),
+        ("X-GitHub-Event" = String, Header, description = "The event: pull_request, check_run, check_suite, status and push change the pull requests Tenport opened; issues closes the task of the issue; ping and other events are answered and ignored"),
         ("X-GitHub-Delivery" = String, Header, description = "The id of the delivery, written to the log"),
     ),
     request_body(content = Object, description = "The webhook payload of GitHub, as GitHub sends it"),
     responses(
-        (status = NO_CONTENT, description = "The webhook is taken. Tenport reads the pull request, its CI and its mergeable from GitHub and writes, as the server, the pr.* events of what changed: pull_request (closed, synchronize, converted_to_draft, ready_for_review), check_run and check_suite (completed), status (not pending), and push to the base branch of open pull requests. A pull request that Tenport did not open, an action or event that Tenport does not use, and ping are answered with nothing written"),
+        (status = NO_CONTENT, description = "The webhook is taken. Tenport reads the pull request, its CI and its mergeable from GitHub and writes, as the server, the pr.* events of what changed: pull_request (closed, synchronize, converted_to_draft, ready_for_review), check_run and check_suite (completed), status (not pending), and push to the base branch of open pull requests. For issues (closed) in the repo of a project with a github tracker, it writes task.closed for the task of the issue, also when the task never started; a task that is closed already gets nothing. A pull request that Tenport did not open, an action or event that Tenport does not use, and ping are answered with nothing written"),
         (status = BAD_REQUEST, description = "The body is not the JSON of the event", body = Problem, content_type = PROBLEM_JSON),
         (status = UNAUTHORIZED, description = "No X-Hub-Signature-256, or one that does not match the body", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "Tenport has no webhook secret, so it takes no webhook", body = Problem, content_type = PROBLEM_JSON),

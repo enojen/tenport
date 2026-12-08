@@ -219,6 +219,13 @@ pub(crate) async fn apply(
     Ok(())
 }
 
+pub async fn list_with_github_tracker_of_repo(
+    db: &Db,
+    repo: &Repo,
+) -> Result<Vec<ProjectId>, ProjectsError> {
+    Ok(store::list_ids_with_github_tracker_of_repo(db, repo).await?)
+}
+
 pub async fn find(db: &Db, project: &ProjectId) -> Result<Option<Project>, ProjectsError> {
     Ok(store::find_project(db, project).await?)
 }

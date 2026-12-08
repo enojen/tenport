@@ -37,6 +37,12 @@ pub struct Stamp<'a> {
     pub actor: &'a str,
 }
 
+impl Stamp<'_> {
+    pub fn is_server(&self) -> bool {
+        self.actor == model::SERVER_ACTOR
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ApplyError {
     #[error("{0}")]

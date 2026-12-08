@@ -226,7 +226,7 @@ pub(crate) async fn apply(
         }
         TasksEvent::TaskClosed(closed) => {
             refuse_unless(
-                store::update_task_closed(conn, closed, stamp).await?,
+                close_task(conn, closed, stamp).await?,
                 "the task is not open",
             )?;
             queue_status_change(
@@ -300,6 +300,26 @@ async fn queue_status_change(
         store::insert_tracker_status_change(conn, project, task, status, stamp).await?;
     }
     Ok(())
+}
+
+async fn close_task(
+    conn: &mut SqliteConnection,
+    closed: &TaskClosed,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    if stamp.is_server() {
+        store::insert_or_close_task(conn, closed, stamp).await
+    } else {
+        store::update_task_closed(conn, closed, stamp).await
+    }
+}
+
+pub async fn close_of_issue(db: &Db, closed: TaskClosed) -> Result<(), TasksError> {
+    let event = Event::Tasks(TasksEvent::TaskClosed(closed));
+    match events::append(db, Actor::Server, event).await {
+        Err(EventsError::Refused { .. }) => Ok(()),
+        appended => appended.map(drop).map_err(TasksError::from),
+    }
 }
 
 pub async fn list_tracker_status_changes(db: &Db) -> Result<Vec<TrackerStatusChange>, TasksError> {
