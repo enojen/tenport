@@ -59,6 +59,7 @@ async fn passes_the_call_on_and_records_it() {
     let list = records.list();
     assert_eq!(list.len(), 1);
     let record = json!(list[0]);
+    assert_eq!(record["kind"], "call");
     assert_eq!(record["method"], "POST");
     assert_eq!(record["path"], "/projects?x=1");
     assert_eq!(record["body"], json!({"name": "a"}));
@@ -79,5 +80,5 @@ async fn records_a_project_that_does_not_answer() {
     let (status, _) = call(&proxy, "GET", "/me", "").await;
 
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(records.list()[0].status, 502);
+    assert_eq!(json!(records.list()[0])["status"], 502);
 }

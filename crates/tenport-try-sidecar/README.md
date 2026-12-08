@@ -20,9 +20,10 @@ One static Rust binary on `scratch`.
 
 ## The sidecar's own paths
 
-- `GET /records`: `{ records }`, each call through the proxy, in order: `method`, `path`, `body`,
-  `status`, `answer` (JSON, or text when it is not JSON), `at` and `duration_ms`. Tenbox takes
-  them at `tenbox try done`.
+- `GET /records`: `{ records }`, in order. Each record has a `kind`. A `call` is a call through
+  the proxy: `method`, `path`, `body`, `status`, `answer` (JSON, or text when it is not JSON).
+  A `query` is a `POST /db`: `sql`, and `rows` or `error`. Both have `at` and `duration_ms`.
+  Tenbox takes them and sends them as events of the task.
 - `POST /db` `{ sql }`: `{ rows }`. The query runs on a new copy of the database (with its `-wal`
   and `-shm` files), so a write changes only the copy. A wrong query is a 400 `{ error }`; a
   project with no `--database` is a 404.

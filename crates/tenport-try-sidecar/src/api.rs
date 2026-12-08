@@ -5,11 +5,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use std::time::Instant;
+
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
 
 use crate::database::Database;
-use crate::records::Records;
+use crate::records::{QueryRecord, Record, Records, milliseconds_since};
 
 pub struct Sidecar {
     pub records: Arc<Records>,
@@ -39,12 +42,35 @@ async fn query_database(State(sidecar): State<Arc<Sidecar>>, Json(query): Json<Q
             "this project has no database".to_string(),
         );
     };
-    match database.query(&query.sql).await {
+    match sidecar.query_and_record(database, query.sql).await {
         Ok(rows) => Json(json!({ "rows": rows })).into_response(),
-        Err(why) => refuse(StatusCode::BAD_REQUEST, why.to_string()),
+        Err(why) => refuse(StatusCode::BAD_REQUEST, why),
+    }
+}
+
+impl Sidecar {
+    async fn query_and_record(
+        &self,
+        database: &Database,
+        sql: String,
+    ) -> Result<Vec<Map<String, Value>>, String> {
+        let at = OffsetDateTime::now_utc();
+        let started = Instant::now();
+        let result = database.query(&sql).await.map_err(|e| e.to_string());
+        self.records.push(Record::Query(QueryRecord {
+            sql,
+            rows: result.as_ref().ok().cloned(),
+            error: result.as_ref().err().cloned(),
+            at,
+            duration_ms: milliseconds_since(started),
+        }));
+        result
     }
 }
 
 fn refuse(status: StatusCode, error: String) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
+
+#[cfg(test)]
+mod tests;

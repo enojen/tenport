@@ -14,7 +14,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use time::OffsetDateTime;
 
-use crate::records::{Record, Records, json_or_text};
+use crate::records::{CallRecord, Record, Records, json_or_text, milliseconds_since};
 
 pub struct Proxy {
     project: String,
@@ -57,15 +57,15 @@ async fn forward(State(proxy): State<Arc<Proxy>>, request: Request) -> Response 
         .to_string();
     let method = parts.method.to_string();
     let answer = send(&proxy, parts, body.clone(), &path).await;
-    proxy.records.push(Record {
+    proxy.records.push(Record::Call(CallRecord {
         method,
         path,
         body: json_or_text(&body),
         status: answer.status.as_u16(),
         answer: json_or_text(&answer.body),
         at,
-        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-    });
+        duration_ms: milliseconds_since(started),
+    }));
     respond(answer)
 }
 
