@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into projects (id, organization_id, name, repo, description, created_at, created_by)\n         values (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "f623eddaef6506ac6d24431ef575f0f9175b3f85e870babadca96eb4032f1852"
+}
