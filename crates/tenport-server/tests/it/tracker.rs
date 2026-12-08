@@ -358,6 +358,17 @@ async fn results_after_sending(server: &TestServer, expected: usize) -> Vec<Valu
     panic!("no tracker status change was recorded");
 }
 
+async fn wait_for_two_more_failures(server: &TestServer) {
+    let target = server.clickup.failures_served() + 2;
+    for _ in 0..100 {
+        if server.clickup.failures_served() >= target {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the sender did not try the closed status change twice");
+}
+
 fn clickup_task_in_list() -> Value {
     json!({
         "id": "86c1abcde",
@@ -485,6 +496,7 @@ async fn only_the_last_status_is_sent() {
         "86c1abcde",
     )
     .await;
+    wait_for_two_more_failures(&server).await;
     server.clickup.fail_next(0);
     let results = results_after_sending(&server, 1).await;
     assert_eq!(results.len(), 1);
