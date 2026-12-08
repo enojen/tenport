@@ -17,6 +17,7 @@ pub mod https_client;
 mod id;
 pub mod lanes;
 pub mod logs;
+pub mod description;
 pub mod name;
 pub mod projects;
 pub mod pull_requests;
