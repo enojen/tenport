@@ -47,6 +47,12 @@ opt-level = 3
 lto = "thin"
 strip = true
 
+[profile.try]
+inherits = "dev"
+
+[profile.try.package."*"]
+opt-level = 3
+
 [profile.procs]
 inherits = "release"
 panic = "abort"
