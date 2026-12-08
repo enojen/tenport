@@ -83,6 +83,7 @@ A pull request that is merged:
 - The side effects: `GET /try/requests` gives each request Tenport sent to GitHub, ClickUp and
   the bucket.
 - The database: `/data/tenport.db`, SQLite. Every change is an event in the table `events`,
-  and the tables of each topic show the result.
-- The logs: JSON lines on stderr. A run of the server in try mode writes no `WARN` or `ERROR`
-  line by itself.
+  and the tables of each topic show the result. `EXPLAIN QUERY PLAN <query>` shows whether a
+  query uses an index: `SEARCH ... USING INDEX` does, `SCAN <table>` reads the whole table.
+- The logs: JSON lines on stderr, each with its `level` and its text in `fields.message`. A run
+  of the server in try mode writes no `WARN` or `ERROR` line by itself.
