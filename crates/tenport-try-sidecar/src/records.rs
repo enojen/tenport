@@ -21,6 +21,7 @@ pub struct CallRecord {
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: OffsetDateTime,
     pub duration_ms: u64,
+    pub scenario: Option<u32>,
 }
 
 #[derive(Clone, Serialize)]
@@ -33,6 +34,7 @@ pub struct QueryRecord {
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: OffsetDateTime,
     pub duration_ms: u64,
+    pub scenario: Option<u32>,
 }
 
 pub fn milliseconds_since(started: std::time::Instant) -> u64 {
@@ -40,18 +42,32 @@ pub fn milliseconds_since(started: std::time::Instant) -> u64 {
 }
 
 #[derive(Default)]
-pub struct Records(Mutex<Vec<Record>>);
+pub struct Records {
+    records: Mutex<Vec<Record>>,
+    scenario: Mutex<Option<u32>>,
+}
 
 impl Records {
     pub fn push(&self, record: Record) {
-        self.0
+        self.records
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(record);
     }
 
     pub fn list(&self) -> Vec<Record> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.records
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn start_scenario(&self, scenario: u32) {
+        *self.scenario.lock().unwrap_or_else(|e| e.into_inner()) = Some(scenario);
+    }
+
+    pub fn scenario(&self) -> Option<u32> {
+        *self.scenario.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
