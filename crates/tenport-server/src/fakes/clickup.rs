@@ -19,6 +19,7 @@ struct Seen {
     lists: BTreeMap<String, Value>,
     status_changes: Vec<(String, String)>,
     failures_left: usize,
+    failures_served: usize,
     created: Vec<(String, Value)>,
 }
 
@@ -68,6 +69,10 @@ impl FakeClickUp {
         lock(&self.seen).failures_left = requests;
     }
 
+    pub fn failures_served(&self) -> usize {
+        lock(&self.seen).failures_served
+    }
+
     pub fn status_changes(&self) -> Vec<(String, String)> {
         lock(&self.seen).status_changes.clone()
     }
@@ -92,6 +97,7 @@ fn take_failure(seen: &Mutex<Seen>) -> Result<(), StatusCode> {
         return Ok(());
     }
     seen.failures_left -= 1;
+    seen.failures_served += 1;
     Err(StatusCode::SERVICE_UNAVAILABLE)
 }
 
