@@ -38,9 +38,9 @@ pub struct Name(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
-    #[error("a name cannot be empty")]
+    #[error("the text cannot be empty")]
     Empty,
-    #[error("a name has at most {MAX_LENGTH} characters")]
+    #[error("the text has at most {MAX_LENGTH} characters")]
     TooLong,
 }
 

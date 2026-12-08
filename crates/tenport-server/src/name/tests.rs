@@ -20,3 +20,12 @@ fn refuses_a_name_that_is_too_long() {
 fn json_with_an_empty_name_does_not_read() {
     assert!(serde_json::from_str::<Name>("\" \"").is_err());
 }
+
+#[test]
+fn the_error_texts_do_not_say_name() {
+    assert_eq!(NameError::Empty.to_string(), "the text cannot be empty");
+    assert_eq!(
+        NameError::TooLong.to_string(),
+        "the text has at most 200 characters"
+    );
+}
