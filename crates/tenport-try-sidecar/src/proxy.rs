@@ -6,7 +6,7 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, Full};
 use hyper_util::client::legacy::Client;
@@ -15,6 +15,8 @@ use hyper_util::rt::TokioExecutor;
 use time::OffsetDateTime;
 
 use crate::records::{CallRecord, Record, Records, json_or_text, milliseconds_since};
+
+const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 pub struct Proxy {
     project: String,
@@ -46,7 +48,8 @@ async fn forward(State(proxy): State<Arc<Proxy>>, request: Request) -> Response 
     let started_at = OffsetDateTime::now_utc();
     let started = Instant::now();
     let scenario = proxy.records.scenario();
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
+    let request_id = request_id_of(&mut parts.headers);
     let body = match to_bytes(body, usize::MAX).await {
         Ok(body) => body,
         Err(why) => return (StatusCode::BAD_REQUEST, why.to_string()).into_response(),
@@ -67,8 +70,20 @@ async fn forward(State(proxy): State<Arc<Proxy>>, request: Request) -> Response 
         started_at,
         duration_ms: milliseconds_since(started),
         scenario,
+        request_id,
     }));
     respond(answer)
+}
+
+fn request_id_of(headers: &mut HeaderMap) -> String {
+    if let Some(id) = headers.get(REQUEST_ID).and_then(|id| id.to_str().ok()) {
+        return id.to_owned();
+    }
+    let id = uuid::Uuid::now_v7().to_string();
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        headers.insert(REQUEST_ID, value);
+    }
+    id
 }
 
 async fn send(proxy: &Proxy, parts: Parts, body: Bytes, path: &str) -> Answer {
