@@ -27,6 +27,7 @@ One static Rust binary on `scratch`.
   Tenbox takes them and sends them as events of the task.
 - `POST /scenario` `{ scenario }`: 204. The records that start after it belong to this scenario,
   until the next `POST /scenario`.
+- `GET /scenario`: `{ scenario }`, the started scenario, null before the first.
 - `POST /db` `{ sql }`: `{ rows }`. The query runs on a new copy of the database (with its `-wal`
   and `-shm` files), so a write changes only the copy. A wrong query is a 400 `{ error }`; a
   project with no `--database` is a 404.

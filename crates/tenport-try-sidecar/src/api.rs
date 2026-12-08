@@ -33,7 +33,7 @@ pub fn router(sidecar: Arc<Sidecar>) -> Router {
     Router::new()
         .route("/records", get(list_records))
         .route("/db", post(query_database))
-        .route("/scenario", post(start_scenario))
+        .route("/scenario", post(start_scenario).get(show_scenario))
         .with_state(sidecar)
 }
 
@@ -47,6 +47,10 @@ async fn start_scenario(
 ) -> StatusCode {
     sidecar.records.start_scenario(body.scenario);
     StatusCode::NO_CONTENT
+}
+
+async fn show_scenario(State(sidecar): State<Arc<Sidecar>>) -> Response {
+    Json(json!({ "scenario": sidecar.records.scenario() })).into_response()
 }
 
 async fn query_database(State(sidecar): State<Arc<Sidecar>>, Json(query): Json<Query>) -> Response {
