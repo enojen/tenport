@@ -86,4 +86,6 @@ A pull request that is merged:
   and the tables of each topic show the result. `EXPLAIN QUERY PLAN <query>` shows whether a
   query uses an index: `SEARCH ... USING INDEX` does, `SCAN <table>` reads the whole table.
 - The logs: JSON lines on stderr, each with its `level` and its text in `fields.message`. A run
-  of the server in try mode writes no `WARN` or `ERROR` line by itself.
+  of the server in try mode writes no `WARN` or `ERROR` line by itself. A line written during a
+  call has `span.request_id`: the sidecar gives each call the header `x-request-id`, and its
+  record has the same `request_id`.

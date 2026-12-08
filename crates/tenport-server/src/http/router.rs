@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{Method, Uri};
+use axum::http::{Method, Request, Uri};
 use axum::middleware;
 use axum::routing::get;
 use tower_http::trace::TraceLayer;
@@ -42,8 +42,25 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             limit_requests,
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .with_state(state)
+}
+
+fn request_span<B>(request: &Request<B>) -> tracing::Span {
+    let span = tracing::info_span!(
+        "request",
+        method = %request.method(),
+        uri = %request.uri(),
+        request_id = tracing::field::Empty,
+    );
+    if let Some(id) = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|id| id.to_str().ok())
+    {
+        span.record("request_id", id);
+    }
+    span
 }
 
 async fn no_method(method: Method, uri: Uri) -> HttpError {
@@ -59,3 +76,6 @@ async fn no_route(method: Method, uri: Uri) -> HttpError {
         path: uri.path().to_owned(),
     }
 }
+
+#[cfg(test)]
+mod tests;

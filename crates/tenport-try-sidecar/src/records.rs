@@ -22,6 +22,7 @@ pub struct CallRecord {
     pub started_at: OffsetDateTime,
     pub duration_ms: u64,
     pub scenario: Option<u32>,
+    pub request_id: String,
 }
 
 #[derive(Clone, Serialize)]

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::http::{Request, StatusCode};
-use axum::routing::post;
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::routing::{get, post};
 use http_body_util::{BodyExt, Full};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
@@ -99,4 +99,67 @@ async fn a_call_belongs_to_the_scenario_started_before_it() {
     let list = json!(records.list());
     assert_eq!(list[0]["scenario"], json!(null));
     assert_eq!(list[1]["scenario"], 3);
+}
+
+async fn project_that_echoes_the_request_id() -> String {
+    serve(Router::new().route(
+        "/me",
+        get(|headers: HeaderMap| async move {
+            headers
+                .get("x-request-id")
+                .map_or(String::new(), |id| id.to_str().unwrap().to_string())
+        }),
+    ))
+    .await
+}
+
+async fn call_with_header(address: &str, header: (&str, &str)) -> Bytes {
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let request = Request::builder()
+        .uri(format!("http://{address}/me"))
+        .header(header.0, header.1)
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let response = client.request(request).await.unwrap();
+    response.into_body().collect().await.unwrap().to_bytes()
+}
+
+#[tokio::test]
+async fn gives_each_call_a_request_id_that_the_project_and_the_record_share() {
+    let records = Arc::new(Records::default());
+    let proxy = serve(router(Arc::new(Proxy::new(
+        project_that_echoes_the_request_id().await,
+        Arc::clone(&records),
+    ))))
+    .await;
+
+    let (_, first) = call(&proxy, "GET", "/me", "").await;
+    let (_, second) = call(&proxy, "GET", "/me", "").await;
+
+    let list = json!(records.list());
+    assert!(!first.is_empty());
+    assert_eq!(
+        list[0]["request_id"],
+        String::from_utf8_lossy(&first).as_ref()
+    );
+    assert_eq!(
+        list[1]["request_id"],
+        String::from_utf8_lossy(&second).as_ref()
+    );
+    assert_ne!(first, second);
+}
+
+#[tokio::test]
+async fn keeps_the_request_id_of_the_caller() {
+    let records = Arc::new(Records::default());
+    let proxy = serve(router(Arc::new(Proxy::new(
+        project_that_echoes_the_request_id().await,
+        Arc::clone(&records),
+    ))))
+    .await;
+
+    let seen = call_with_header(&proxy, ("x-request-id", "from-the-caller")).await;
+
+    assert_eq!(&seen[..], b"from-the-caller");
+    assert_eq!(json!(records.list())[0]["request_id"], "from-the-caller");
 }
