@@ -10,13 +10,24 @@ With `TENPORT_MODE=try` the server:
 
 - sends the runs to a fake cluster, not to Kubernetes: a run is made, but no job runs; the
   run template is the one of the HTTP tests (`crates/tenport-server/tests/run-template`);
+- sends its calls to GitHub, ClickUp and the task archive bucket to fakes inside the server,
+  not to the real services, and keeps each request for `GET /try/requests`;
 - adds the try user at the start, an admin of the organization `Try`, with the token of
   `TENPORT_TRY_TOKEN`;
 - answers the Try paths below; without try mode they answer 404.
 
-Every other setting points to a fake file in the image (`/etc/tenport/try/`). The GitHub App key
-is a new key that GitHub does not know, so every call to GitHub fails: the flows of pull requests,
-commit statuses and the tracker cannot be tried yet.
+Every other setting points to a fake file in the image (`/etc/tenport/try/`).
+
+## The fakes
+
+- The fake GitHub has one state for every repo, and the GitHub App is installed on every repo.
+  It knows a branch only after `PUT /try/github/branches/{branch}`. The url of a pull request is
+  always `https://github.com/enojen/tenport/pull/<number>`; take the number from the answer of
+  `POST /pull-requests`.
+- The fake ClickUp starts empty: it has no task and no list, so a flow that reads a ClickUp task
+  cannot be tried yet.
+- The fake bucket answers the deletes of task archives. Tenport only signs the other URLs.
+- Each fake starts empty when the server starts.
 
 ## The keys a scenario can use
 
@@ -46,14 +57,31 @@ tick, as it does every minute on Kubernetes.
 | --- | --- |
 | `POST /try/jobs/{name}` | Ends the job of the run `{name}`: `{"phase": "Succeeded"}`, or `{"phase": "Failed", "reason": "DeadlineExceeded"}`. Answers 204 |
 | `POST /try/tick` | Runs the background work once: records the finished runs, writes the commit statuses, sends the tracker status changes, scales buildkitd down when idle. Answers `{"finished_runs": 1, "buildkit_scaled_down": false}` |
+| `GET /try/requests` | The requests Tenport sent to the fakes, oldest first: `service` (`github`, `clickup` or `bucket`), `method`, `path`, `body`, the `status` the fake answered, and `at`. `?service=github` gives the requests to one fake |
+| `PUT /try/github/branches/{branch}` | Pushes the branch to the fake GitHub: `{"sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"}`. A slash in the name is written `%2F`: `feat%2F99`. Answers 204 |
+| `POST /try/github/pulls/{number}/merge` | Merges the pull request on the fake GitHub with a merge commit: `{"merge_commit_sha": "7d1f0c2b3a4e5f60718293a4b5c6d7e8f9a0b1c2"}`. Answers 204. Tenport sees the merge on the next `pull_request` webhook |
 
 For example, a run that fails: `POST /runs`, then `POST /try/jobs/<name>` with `Failed`, then
 `POST /try/tick` gives `finished_runs: 1`, `GET /runs/<name>` gives phase `Failed`, and the table
 `events` has a `run.finished` row.
 
+A pull request that is merged:
+
+1. `POST /events` with `task.started` (with `branch` and `base`) and a `check.finished` of the
+   `fast` and of the `full` tier at the sha.
+2. `PUT /try/github/branches/<branch>` with that sha.
+3. `POST /pull-requests` answers 201 with the `number`; the table `events` has `pr.opened`, and
+   `GET /try/requests?service=github` has `POST /repos/<repo>/pulls` with status 201.
+4. `POST /try/github/pulls/<number>/merge`, then the `pull_request` webhook
+   `{"action": "closed", "number": <number>, "pull_request": {"number": <number>}, "repository": {"full_name": "<repo>"}}`,
+   signed with the webhook secret, answers 204, and the table `events` has `pr.merged` with
+   `head_in_base: true`.
+
 ## What the try agent can see
 
 - The answer of each call, and the API at `/openapi.json`.
+- The side effects: `GET /try/requests` gives each request Tenport sent to GitHub, ClickUp and
+  the bucket.
 - The database: `/data/tenport.db`, SQLite. Every change is an event in the table `events`,
   and the tables of each topic show the result.
 - The logs: JSON lines on stderr. A run of the server in try mode writes no `WARN` or `ERROR`

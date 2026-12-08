@@ -25,6 +25,7 @@ use ring::hmac;
 
 use crate::cluster::{Cluster, FakeCluster};
 use crate::db::Db;
+use crate::fakes::{FakeGithub, FakeRequests};
 use crate::pull_requests::PullRequests;
 use crate::run_credentials::{InjectorToken, RunCredentials};
 use crate::runs::Runs;
@@ -47,4 +48,6 @@ pub struct AppState {
     pub limiter: Arc<Limiter>,
     pub github_webhook_secret: Option<hmac::Key>,
     pub fake_cluster: Option<Arc<FakeCluster>>,
+    pub fake_github: Option<FakeGithub>,
+    pub fake_requests: Option<FakeRequests>,
 }

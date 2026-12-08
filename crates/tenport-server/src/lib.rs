@@ -6,6 +6,7 @@ pub mod config;
 mod costs;
 pub mod db;
 pub mod events;
+pub mod fakes;
 #[cfg(test)]
 mod fixtures;
 pub mod github;

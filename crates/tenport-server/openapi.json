@@ -129,6 +129,18 @@
         ],
         "type": "object"
       },
+      "BranchPush": {
+        "properties": {
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha"
+        ],
+        "type": "object"
+      },
       "CardAnswered": {
         "additionalProperties": {},
         "properties": {
@@ -401,6 +413,53 @@
         "enum": [
           "Succeeded",
           "Failed"
+        ],
+        "type": "string"
+      },
+      "FakeRequest": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "body": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "method": {
+            "example": "POST",
+            "type": "string"
+          },
+          "path": {
+            "example": "/repos/enojen/tenport/pulls",
+            "type": "string"
+          },
+          "service": {
+            "$ref": "#/components/schemas/FakeService"
+          },
+          "status": {
+            "example": 201,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "method",
+          "path",
+          "status",
+          "at"
+        ],
+        "type": "object"
+      },
+      "FakeService": {
+        "enum": [
+          "github",
+          "clickup",
+          "bucket"
         ],
         "type": "string"
       },
@@ -1792,6 +1851,18 @@
           "draft",
           "state",
           "merged"
+        ],
+        "type": "object"
+      },
+      "PullRequestMerge": {
+        "properties": {
+          "merge_commit_sha": {
+            "example": "9f02f4b5d6c7e8f9a0b1c2d3e4f5a6b7c8d9e0f1",
+            "type": "string"
+          }
+        },
+        "required": [
+          "merge_commit_sha"
         ],
         "type": "object"
       },
@@ -5772,6 +5843,120 @@
         ]
       }
     },
+    "/try/github/branches/{branch}": {
+      "put": {
+        "operationId": "push_branch",
+        "parameters": [
+          {
+            "description": "The name of the branch; a slash in it is written %2F, such as feat%2F99",
+            "in": "path",
+            "name": "branch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchPush"
+              }
+            }
+          },
+          "description": "The sha the branch points to after the push. The fake GitHub has one state for every repo",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The fake GitHub has the branch at the sha, and an open pull request of the branch has it as its head"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not in try mode"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/try/github/pulls/{number}/merge": {
+      "post": {
+        "operationId": "merge_pull_request",
+        "parameters": [
+          {
+            "description": "The number of a pull request that Tenport opened on the fake GitHub",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullRequestMerge"
+              }
+            }
+          },
+          "description": "The sha of the merge commit. The fake GitHub has one state for every repo",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The fake GitHub shows the pull request as merged and closed, by a merge commit: its head is in its base. Tenport sees it when it reads the pull request again, such as on a pull_request webhook"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not in try mode, or the fake GitHub has no such pull request"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/try/jobs/{name}": {
       "post": {
         "operationId": "end_job",
@@ -5823,6 +6008,70 @@
               }
             },
             "description": "The server is not in try mode, or the fake cluster has no such job"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/try/requests": {
+      "get": {
+        "operationId": "list_fake_requests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FakeService"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FakeRequest"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The requests that Tenport sent to the fake GitHub, the fake ClickUp and the fake bucket, oldest first, with the status each fake answered. `service` gives only the requests to that fake. `body` is the JSON body, a string when the body is not JSON, or null when there is no body"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A service other than github, clickup or bucket"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not in try mode"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

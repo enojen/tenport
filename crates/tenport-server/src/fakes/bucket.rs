@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
-use tokio::net::TcpListener;
+
+use super::{FakeRequests, FakeService, listen, lock, serve};
 
 pub const BUCKET_NAME: &str = "tenbox-test";
 
@@ -15,21 +17,22 @@ pub struct FakeBucket {
 }
 
 impl FakeBucket {
-    pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/{BUCKET_NAME}", listener.local_addr().unwrap());
+    pub async fn start(requests: &FakeRequests) -> io::Result<Self> {
+        let (listener, address) = listen().await?;
+        let url = format!("http://{address}/{BUCKET_NAME}");
         let objects = Arc::new(Mutex::new(BTreeSet::new()));
         let app = Router::new().fallback(answer).with_state(objects.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url, objects }
+        let app = requests.record(app, FakeService::Bucket);
+        tokio::spawn(serve(listener, app, FakeService::Bucket));
+        Ok(Self { url, objects })
     }
 
     pub fn put(&self, key: &str) {
-        self.objects.lock().unwrap().insert(key.to_owned());
+        lock(&self.objects).insert(key.to_owned());
     }
 
     pub fn has(&self, key: &str) -> bool {
-        self.objects.lock().unwrap().contains(key)
+        lock(&self.objects).contains(key)
     }
 }
 
@@ -42,7 +45,7 @@ async fn answer(
     let Some(key) = uri.path().strip_prefix(&prefix) else {
         return StatusCode::NOT_FOUND;
     };
-    let mut objects = objects.lock().unwrap();
+    let mut objects = lock(&objects);
     match method {
         Method::HEAD if objects.contains(key) => StatusCode::OK,
         Method::HEAD => StatusCode::NOT_FOUND,
