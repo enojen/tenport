@@ -661,3 +661,125 @@ async fn a_user_of_another_organization_may_not_read_the_state_of_a_task() {
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+async fn pass_gate(server: &TestServer, token: &Token, project: &str, body: Value) -> Response {
+    reqwest::Client::new()
+        .post(server.url(&format!("/tasks/TEN-301/gate?project={project}")))
+        .bearer_auth(token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+fn ready_for_the_gate(project: &str) -> Value {
+    json!([
+        task_event_with(
+            &event_id(1),
+            "proof.recorded",
+            project,
+            json!({ "behaviour": "b1", "file": "a.rs", "test": "t", "failure": "f" })
+        ),
+        task_event_with(
+            &event_id(2),
+            "check.finished",
+            project,
+            json!({ "sha": HEAD, "tier": "fast", "ok": true, "summary": "s" })
+        ),
+        task_event_with(
+            &event_id(3),
+            "review.finished",
+            project,
+            json!({ "items": [], "new_words": [], "findings": [] })
+        ),
+        task_event_with(
+            &event_id(4),
+            "try.written",
+            project,
+            json!({ "scenarios": ["list the items"] })
+        ),
+    ])
+}
+
+#[tokio::test]
+async fn a_gate_with_every_record_writes_gate_passed_and_answers_the_next_step_and_the_warnings() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let posted = post_events(&server, &token, ready_for_the_gate(&project)).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+
+    let body = json!({ "head": HEAD, "clean": true, "full_checks": true });
+    let response = pass_gate(&server, &token, &project, body).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let passed: Value = response.json().await.unwrap();
+    assert_eq!(passed["warnings"], json!(["intent", "note"]));
+    assert_eq!(passed["step"], json!("check"));
+    assert_eq!(passed["sha"], json!(HEAD));
+    assert_eq!(passed["state"]["gates"], json!([HEAD]));
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let folded: Value = fold_task(&server, &token, &query)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(folded["state"]["gates"], json!([HEAD]));
+}
+
+#[tokio::test]
+async fn a_gate_with_a_gap_is_refused_with_the_missing_gaps_and_the_unproved_behaviours() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let intent =
+        json!({ "goal": "g", "behaviours": ["b1", "a cancel sends no mail"], "new_files": [] });
+    let body = json!([task_event_with(
+        &event_id(9),
+        "intent.written",
+        &project,
+        intent
+    )]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
+
+    let body = json!({ "head": HEAD, "clean": false, "full_checks": true });
+    let response = pass_gate(&server, &token, &project, body).await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], json!("gate-refused"));
+    assert_eq!(
+        problem["missing"],
+        json!(["proof", "clean-worktree", "fast-check", "review", "try"])
+    );
+    assert_eq!(problem["unproved"], json!(["b1", "a cancel sends no mail"]));
+    assert_eq!(
+        problem["detail"],
+        json!(
+            "the gate refuses TEN-301: missing proof (\"b1\", \"a cancel sends no mail\"), clean-worktree, fast-check, review, try"
+        )
+    );
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let folded: Value = fold_task(&server, &token, &query)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(folded["state"]["gates"], json!([]));
+}
+
+#[tokio::test]
+async fn a_user_of_another_organization_may_not_pass_the_gate_of_a_task() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let stranger = server.add_user("Other", "veli", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+
+    let body = json!({ "head": HEAD, "clean": true, "full_checks": true });
+    let response = pass_gate(&server, &stranger, &project, body).await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

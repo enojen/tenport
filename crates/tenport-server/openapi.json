@@ -617,6 +617,31 @@
         ],
         "type": "object"
       },
+      "GateRefusal": {
+        "properties": {
+          "missing": {
+            "description": "Only with code gate-refused: the gaps of the gate that are not warnings, in the order of the work",
+            "items": {
+              "$ref": "#/components/schemas/GateGap"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "unproved": {
+            "description": "Only with code gate-refused: the behaviours of the intent without a proof.recorded",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "ok": {
@@ -1228,6 +1253,26 @@
         ],
         "type": "object"
       },
+      "NewGate": {
+        "properties": {
+          "clean": {
+            "type": "boolean"
+          },
+          "full_checks": {
+            "type": "boolean"
+          },
+          "head": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": "string"
+          }
+        },
+        "required": [
+          "head",
+          "clean",
+          "full_checks"
+        ],
+        "type": "object"
+      },
       "NewLogin": {
         "properties": {
           "value": {
@@ -1644,6 +1689,27 @@
         ],
         "type": "object"
       },
+      "PassedGate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FoldedTask"
+          },
+          {
+            "properties": {
+              "warnings": {
+                "items": {
+                  "$ref": "#/components/schemas/GateGap"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "warnings"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Phase": {
         "properties": {
           "done_when": {
@@ -1922,33 +1988,40 @@
         "type": "object"
       },
       "Problem": {
-        "properties": {
-          "code": {
-            "type": "string"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GateRefusal"
           },
-          "detail": {
-            "type": "string"
-          },
-          "status": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string"
+          {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "status": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "title",
+              "status",
+              "detail",
+              "code"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "type",
-          "title",
-          "status",
-          "detail",
-          "code"
-        ],
-        "type": "object"
+        ]
       },
       "Project": {
         "properties": {
@@ -6681,6 +6754,98 @@
               }
             },
             "description": "The user is not a member of the project, or a run token reads the events of another task or project"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/tasks/{task}/gate": {
+      "post": {
+        "description": "The gate of the task at `head`, the HEAD of the task worktree, which the caller has pushed. Tenport folds the events of the task, as GET /tasks/{task}/state does, and checks the gaps of the gate. `intent` and `note` are warnings only",
+        "operationId": "pass_gate",
+        "parameters": [
+          {
+            "description": "The task id, such as TEN-301",
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGate"
+              }
+            }
+          },
+          "description": "`head` is the HEAD of the task worktree, `clean` whether it has no uncommitted change, `full_checks` whether the manifest has full checks",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassedGate"
+                }
+              }
+            },
+            "description": "No gap but warnings: Tenport writes gate.passed with the sha `head` and answers the warnings and the fields of GET /tasks/{task}/state, with the new gate.passed in the fold"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a task id, a project id or a commit sha"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project, or a run token passes the gate of another task or project"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A gap that is not a warning is open (code gate-refused): `missing` lists the gaps, `unproved` the behaviours of the intent without a proof.recorded; nothing is written"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

@@ -415,3 +415,38 @@ async fn a_run_token_of_a_finished_run_does_not_open_a_pull_request() {
 
     assert_eq!(opened.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_run_token_passes_the_gate_of_its_task_as_the_run_and_not_of_another_task() {
+    let server = TestServer::start().await;
+    let (_, started) = start_run(&server).await;
+    let head = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let records = json!([
+        { "id": FIRST_ID, "at": "2026-11-18T10:00:00Z", "type": "check.finished",
+          "project": started.project, "task": "TEN-301",
+          "sha": head, "tier": "fast", "ok": true, "summary": "s" },
+        { "id": SECOND_ID, "at": "2026-11-18T10:00:01Z", "type": "review.finished",
+          "project": started.project, "task": "TEN-301",
+          "items": [], "new_words": [], "findings": [] },
+        { "id": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f42", "at": "2026-11-18T10:00:02Z",
+          "type": "try.written", "project": started.project, "task": "TEN-301",
+          "none": true, "reason": "a CLI" },
+    ]);
+    let sent = send(&server, &started.run_token, "POST", "/events", &records).await;
+    assert_eq!(sent.status(), StatusCode::OK);
+    let gate = json!({ "head": head, "clean": true, "full_checks": false });
+
+    let other = format!("/tasks/TEN-302/gate?project={}", started.project);
+    let refused = send(&server, &started.run_token, "POST", &other, &gate).await;
+    let own = format!("/tasks/TEN-301/gate?project={}", started.project);
+    let passed = send(&server, &started.run_token, "POST", &own, &gate).await;
+
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(passed.status(), StatusCode::OK);
+    assert_eq!(passed.json::<Value>().await.unwrap()["step"], "pr-worker");
+    let actor: String = sqlx::query_scalar("select actor from events where type = 'gate.passed'")
+        .fetch_one(&server.db)
+        .await
+        .unwrap();
+    assert_eq!(actor, format!("run:{}", started.run));
+}

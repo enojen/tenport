@@ -11,15 +11,15 @@ use super::auth::{Caller, CurrentUser};
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
-use crate::events::{EventId, EventsError, Positioned};
+use crate::events::{Actor, EventId, EventsError, Positioned};
 use crate::github::GithubError;
 use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
 use crate::tasks::{
-    self, CommitSha, GateGap, LastCheck, NextStep, OpenCard, Reported, RunsOn, TaskId, TaskState,
-    TasksError, TasksEvent, TryFailure, WorktreeHead,
+    self, CommitSha, GateGap, GateSender, LastCheck, NextStep, OpenCard, Reported, RunsOn, TaskId,
+    TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
 };
 use crate::tracker::{
     CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
@@ -35,6 +35,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(record_events))
         .routes(routes!(list_task_events))
         .routes(routes!(fold_task))
+        .routes(routes!(pass_gate))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -399,19 +400,15 @@ pub struct FoldedTask {
 }
 
 impl FoldedTask {
-    fn of(state: TaskState, query: TaskWorktree) -> Self {
-        let worktree = WorktreeHead {
-            head: query.head,
-            clean: query.clean,
-        };
-        let step = state.next_step(query.full_checks);
+    fn of(state: TaskState, worktree: &WorktreeHead, full_checks: bool) -> Self {
+        let step = state.next_step(full_checks);
         Self {
             step,
             sha: state.step_sha(step).cloned(),
-            gaps: state.gate_gaps(&worktree),
+            gaps: state.gate_gaps(worktree),
             card: state.open_card(),
-            failed_full_check: state.failed_full_check(&worktree).cloned(),
-            try_failure: state.try_failure(&worktree),
+            failed_full_check: state.failed_full_check(worktree).cloned(),
+            try_failure: state.try_failure(worktree),
             state,
         }
     }
@@ -439,7 +436,69 @@ pub async fn fold_task(
         run.require_task(&query.project, &task)?;
     }
     let folded = tasks::fold_task(&state.db, caller.user_id(), &query.project, &task).await?;
-    Ok(Json(FoldedTask::of(folded, query)))
+    let worktree = WorktreeHead {
+        head: query.head,
+        clean: query.clean,
+    };
+    Ok(Json(FoldedTask::of(folded, &worktree, query.full_checks)))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewGate {
+    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    head: CommitSha,
+    clean: bool,
+    full_checks: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PassedGate {
+    warnings: Vec<GateGap>,
+    #[serde(flatten)]
+    task: FoldedTask,
+}
+
+#[utoipa::path(
+    post,
+    path = "/tasks/{task}/gate",
+    description = "The gate of the task at `head`, the HEAD of the task worktree, which the caller has pushed. Tenport folds the events of the task, as GET /tasks/{task}/state does, and checks the gaps of the gate. `intent` and `note` are warnings only",
+    security(("bearer" = [])),
+    params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject),
+    request_body(content = NewGate, description = "`head` is the HEAD of the task worktree, `clean` whether it has no uncommitted change, `full_checks` whether the manifest has full checks"),
+    responses(
+        (status = OK, description = "No gap but warnings: Tenport writes gate.passed with the sha `head` and answers the warnings and the fields of GET /tasks/{task}/state, with the new gate.passed in the fold", body = PassedGate),
+        (status = BAD_REQUEST, description = "Not a task id, a project id or a commit sha", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token passes the gate of another task or project", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "A gap that is not a warning is open (code gate-refused): `missing` lists the gaps, `unproved` the behaviours of the intent without a proof.recorded; nothing is written", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn pass_gate(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(task): Path<TaskId>,
+    Query(query): Query<TaskProject>,
+    Json(body): Json<NewGate>,
+) -> Result<Json<PassedGate>, HttpError> {
+    let actor = match &caller {
+        Caller::User(user) => Actor::User(user.id.clone()),
+        Caller::Run(run) => {
+            run.require_task(&query.project, &task)?;
+            Actor::Run(run.run.clone())
+        }
+    };
+    let sender = GateSender {
+        user: caller.user_id(),
+        actor,
+    };
+    let worktree = WorktreeHead {
+        head: body.head,
+        clean: body.clean,
+    };
+    let passed = tasks::pass_gate(&state.db, sender, &query.project, &task, &worktree).await?;
+    Ok(Json(PassedGate {
+        warnings: passed.warnings,
+        task: FoldedTask::of(passed.state, &worktree, body.full_checks),
+    }))
 }
 
 impl From<Positioned<Reported>> for StoredEvent {
@@ -464,6 +523,15 @@ impl From<TasksError> for HttpError {
             | TasksError::ServerEventNotAllowed { .. }
             | TasksError::CommitStatusEventNotAllowed { .. }
             | TasksError::OutputTooLong { .. } => Self::BadRequest(error.to_string()),
+            TasksError::GateRefused {
+                ref missing,
+                ref unproved,
+                ..
+            } => Self::GateRefused {
+                detail: error.to_string(),
+                missing: missing.clone(),
+                unproved: unproved.clone(),
+            },
             TasksError::Events(EventsError::Conflict { .. }) => {
                 Self::EventConflict(error.to_string())
             }

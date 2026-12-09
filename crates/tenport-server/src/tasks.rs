@@ -20,6 +20,7 @@ use crate::pull_requests;
 use crate::runs::{RunCaller, Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
+use model::GatePassed;
 pub use model::{
     CheckFinished, CheckTier, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
     PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
@@ -48,6 +49,12 @@ pub enum TasksError {
     ServerEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it writes the commit status on GitHub")]
     CommitStatusEventNotAllowed { kind: &'static str },
+    #[error("the gate refuses {task}: missing {}", named_gaps(missing, unproved))]
+    GateRefused {
+        task: TaskId,
+        missing: Vec<GateGap>,
+        unproved: Vec<String>,
+    },
     #[error("{kind}: output is longer than {limit} bytes")]
     OutputTooLong { kind: &'static str, limit: usize },
     #[error(transparent)]
@@ -178,6 +185,65 @@ pub async fn fold_task(
     Ok(state::fold(
         events.iter().map(|positioned| &positioned.value),
     ))
+}
+
+pub async fn pass_gate(
+    db: &Db,
+    sender: GateSender<'_>,
+    project: &ProjectId,
+    task: &TaskId,
+    worktree: &WorktreeHead,
+) -> Result<PassedGate, TasksError> {
+    let state = fold_task(db, sender.user, project, task).await?;
+    let gaps = state.gate_gaps(worktree);
+    let (warnings, missing): (Vec<GateGap>, Vec<GateGap>) =
+        gaps.into_iter().partition(|gap| gap.is_warning());
+    if !missing.is_empty() {
+        return Err(TasksError::GateRefused {
+            task: task.clone(),
+            missing,
+            unproved: state.unproved_behaviours(),
+        });
+    }
+    let passed = GatePassed {
+        project: project.clone(),
+        task: task.clone(),
+        sha: Some(worktree.head.clone()),
+        fields: serde_json::Map::new(),
+    };
+    let event = Event::Tasks(TasksEvent::GatePassed(passed));
+    events::append(db, sender.actor, event).await?;
+    let state = fold_task(db, sender.user, project, task).await?;
+    Ok(PassedGate { warnings, state })
+}
+
+pub struct GateSender<'a> {
+    pub user: &'a UserId,
+    pub actor: Actor,
+}
+
+pub struct PassedGate {
+    pub warnings: Vec<GateGap>,
+    pub state: TaskState,
+}
+
+fn named_gaps(missing: &[GateGap], unproved: &[String]) -> String {
+    let named: Vec<String> = missing
+        .iter()
+        .map(|gap| named_gap(*gap, unproved))
+        .collect();
+    named.join(", ")
+}
+
+fn named_gap(gap: GateGap, unproved: &[String]) -> String {
+    if gap != GateGap::Proof || unproved.is_empty() {
+        return gap.name().to_owned();
+    }
+    let quoted: Vec<String> = unproved
+        .iter()
+        .map(|behaviour| format!("{behaviour:?}"))
+        .collect();
+    format!("proof ({})", quoted.join(", "))
 }
 
 fn positioned_reported(positioned: Positioned<Entry>) -> Option<Positioned<Reported>> {
