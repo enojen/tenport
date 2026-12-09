@@ -88,4 +88,8 @@ A pull request that is merged:
 - The logs: JSON lines on stderr, each with its `level` and its text in `fields.message`. A run
   of the server in try mode writes no `WARN` or `ERROR` line by itself. A line written during a
   call has `span.request_id`: the sidecar gives each call the header `x-request-id`, and its
-  record has the same `request_id`.
+  record has the same `request_id`. The Try sets `RUST_LOG=info,sqlx::query=debug`, so each SQL
+  query is a `DEBUG` line of the target `sqlx::query` with `fields.summary` (the start of the
+  query), `fields.db.statement` (the whole query when the summary is cut, else empty),
+  `rows_returned` and `elapsed_secs`; a query of a call has the `span.request_id` of the call. A
+  query over 1 second is a `WARN` line `slow statement: ...`.

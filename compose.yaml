@@ -5,6 +5,7 @@ services:
       - "18080:8080"
     environment:
       TENPORT_MODE: try
+      RUST_LOG: info,sqlx::query=debug
       TENPORT_TRY_TOKEN: tbx_0000000000000000000000000000000000000000000000000000000000000001
       TENPORT_DATABASE: /data/tenport.db
       TENPORT_RUN_CREDENTIAL_KEY_FILE: /etc/tenport/try/run-credential-key
