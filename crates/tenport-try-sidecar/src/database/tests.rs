@@ -76,3 +76,131 @@ fn refuses_an_engine_it_does_not_know() {
     let error = Database::parse("postgres://localhost/a").err().unwrap();
     assert!(matches!(error, DatabaseError::UnknownEngine(_)));
 }
+
+#[tokio::test]
+async fn plan_shows_how_a_query_reads_its_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let _open = project_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+
+    let rows = database
+        .plan("select * from projects where name = ?")
+        .await
+        .unwrap();
+
+    assert_eq!(rows[0]["detail"], "SCAN projects");
+}
+
+async fn teams_database(path: &std::path::Path) -> SqliteConnection {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::query(
+        "create table teams (id integer primary key, name text);
+         insert into teams values (1, 'a'), (2, 'b'), (3, 'c');
+         create table notes (text text);
+         insert into notes values ('kept'), ('gone');
+         create table quiet (id integer primary key);
+         insert into quiet values (1);",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    connection
+}
+
+async fn run(connection: &mut SqliteConnection, sql: &'static str) {
+    sqlx::query(sql).execute(connection).await.unwrap();
+}
+
+#[tokio::test]
+async fn changes_pair_the_rows_of_a_table_by_its_primary_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let mut open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let snapshot = database.snapshot().unwrap();
+
+    run(
+        &mut open,
+        "insert into teams values (4, 'd'); update teams set name = 'B' where id = 2;
+         delete from teams where id = 3;",
+    )
+    .await;
+    let changes = snapshot.changes(&database).await.unwrap();
+
+    assert_eq!(
+        json!(changes),
+        json!([{
+            "table": "teams",
+            "added": [{"id": 4, "name": "d"}],
+            "removed": [{"id": 3, "name": "c"}],
+            "changed": [{"before": {"id": 2, "name": "b"}, "after": {"id": 2, "name": "B"}}]
+        }])
+    );
+}
+
+#[tokio::test]
+async fn changes_of_a_table_without_primary_key_are_added_and_removed_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let mut open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let snapshot = database.snapshot().unwrap();
+
+    run(
+        &mut open,
+        "update notes set text = 'new' where text = 'gone'",
+    )
+    .await;
+    let changes = snapshot.changes(&database).await.unwrap();
+
+    assert_eq!(
+        json!(changes),
+        json!([{
+            "table": "notes",
+            "added": [{"text": "new"}],
+            "removed": [{"text": "gone"}],
+            "changed": []
+        }])
+    );
+}
+
+#[tokio::test]
+async fn changes_give_every_row_of_a_new_table_as_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let mut open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let snapshot = database.snapshot().unwrap();
+
+    run(
+        &mut open,
+        "create table later (id integer primary key); insert into later values (7)",
+    )
+    .await;
+    let changes = snapshot.changes(&database).await.unwrap();
+
+    assert_eq!(
+        json!(changes),
+        json!([{"table": "later", "added": [{"id": 7}], "removed": [], "changed": []}])
+    );
+}
+
+#[tokio::test]
+async fn no_change_gives_no_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let _open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let snapshot = database.snapshot().unwrap();
+
+    let changes = snapshot.changes(&database).await.unwrap();
+
+    assert_eq!(json!(changes), json!([]));
+}

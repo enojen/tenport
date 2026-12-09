@@ -1,7 +1,9 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use serde_json::{Map, Number, Value};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteRow, SqliteValueRef};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow, SqliteValueRef};
 use sqlx::{AssertSqlSafe, Column, ConnectOptions, Decode, Row, TypeInfo, ValueRef};
 
 #[derive(Debug, thiserror::Error)]
@@ -30,13 +32,179 @@ impl Database {
 
     pub async fn query(&self, sql: &str) -> Result<Vec<Map<String, Value>>, DatabaseError> {
         let copy = tempfile::tempdir()?;
-        let file = copy_with_wal(&self.path, copy.path())?;
-        let mut connection = SqliteConnectOptions::new().filename(file).connect().await?;
-        let rows = sqlx::query(AssertSqlSafe(sql))
-            .fetch_all(&mut connection)
-            .await?;
-        Ok(rows.iter().map(row_json).collect())
+        let mut connection = connect_copy(&self.path, copy.path()).await?;
+        fetch_rows(&mut connection, sql).await
     }
+
+    pub async fn plan(&self, sql: &str) -> Result<Vec<Map<String, Value>>, DatabaseError> {
+        self.query(&format!("EXPLAIN QUERY PLAN {sql}")).await
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot, DatabaseError> {
+        let dir = tempfile::tempdir()?;
+        let file = copy_with_wal(&self.path, dir.path())?;
+        Ok(Snapshot { _dir: dir, file })
+    }
+}
+
+pub struct Snapshot {
+    _dir: tempfile::TempDir,
+    file: PathBuf,
+}
+
+#[derive(Serialize)]
+pub struct TableChanges {
+    table: String,
+    added: Vec<Map<String, Value>>,
+    removed: Vec<Map<String, Value>>,
+    changed: Vec<ChangedRow>,
+}
+
+#[derive(Serialize)]
+pub struct ChangedRow {
+    before: Map<String, Value>,
+    after: Map<String, Value>,
+}
+
+impl Snapshot {
+    pub async fn changes(&self, database: &Database) -> Result<Vec<TableChanges>, DatabaseError> {
+        let copy = tempfile::tempdir()?;
+        let mut connection = connect_copy(&database.path, copy.path()).await?;
+        sqlx::query("attach database ? as before")
+            .bind(self.file.to_string_lossy().into_owned())
+            .execute(&mut connection)
+            .await?;
+        let earlier = table_names(&mut connection, "before").await?;
+        let mut changes = Vec::new();
+        for table in table_names(&mut connection, "main").await? {
+            let in_before = earlier.contains(&table);
+            let table_changes = changes_of_table(&mut connection, table, in_before).await?;
+            if !table_changes.is_empty() {
+                changes.push(table_changes);
+            }
+        }
+        Ok(changes)
+    }
+}
+
+impl TableChanges {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
+}
+
+async fn connect_copy(database: &Path, dir: &Path) -> Result<SqliteConnection, DatabaseError> {
+    let file = copy_with_wal(database, dir)?;
+    Ok(SqliteConnectOptions::new().filename(file).connect().await?)
+}
+
+async fn fetch_rows(
+    connection: &mut SqliteConnection,
+    sql: &str,
+) -> Result<Vec<Map<String, Value>>, DatabaseError> {
+    let rows = sqlx::query(AssertSqlSafe(sql))
+        .fetch_all(connection)
+        .await?;
+    Ok(rows.iter().map(row_json).collect())
+}
+
+async fn table_names(
+    connection: &mut SqliteConnection,
+    schema: &str,
+) -> Result<Vec<String>, DatabaseError> {
+    let sql = format!(
+        "select name from {schema}.sqlite_master where type = 'table' and name not like 'sqlite_%' order by name"
+    );
+    Ok(sqlx::query_scalar(AssertSqlSafe(sql))
+        .fetch_all(connection)
+        .await?)
+}
+
+async fn changes_of_table(
+    connection: &mut SqliteConnection,
+    table: String,
+    in_before: bool,
+) -> Result<TableChanges, DatabaseError> {
+    let name = quoted(&table);
+    let except = |from: &str, other: &str| {
+        format!("select * from {from}.{name} except select * from {other}.{name}")
+    };
+    let (added, removed) = if in_before {
+        let added = fetch_rows(connection, &except("main", "before")).await?;
+        (
+            added,
+            fetch_rows(connection, &except("before", "main")).await?,
+        )
+    } else {
+        let added = fetch_rows(connection, &format!("select * from main.{name}")).await?;
+        (added, Vec::new())
+    };
+    let key = key_columns(connection, &table).await?;
+    Ok(paired_rows(table, &key, added, removed))
+}
+
+async fn key_columns(
+    connection: &mut SqliteConnection,
+    table: &str,
+) -> Result<Vec<String>, DatabaseError> {
+    Ok(sqlx::query_scalar(
+        "select name from pragma_table_info(?1, 'main') where pk > 0 order by pk",
+    )
+    .bind(table)
+    .fetch_all(connection)
+    .await?)
+}
+
+fn paired_rows(
+    table: String,
+    key: &[String],
+    added: Vec<Map<String, Value>>,
+    removed: Vec<Map<String, Value>>,
+) -> TableChanges {
+    if key.is_empty() {
+        return TableChanges {
+            table,
+            added,
+            removed,
+            changed: Vec::new(),
+        };
+    }
+    let added_keys: HashSet<String> = added.iter().map(|row| key_of(row, key)).collect();
+    let removed_keys: HashSet<String> = removed.iter().map(|row| key_of(row, key)).collect();
+    let (after, added): (Vec<_>, Vec<_>) = added
+        .into_iter()
+        .partition(|row| removed_keys.contains(&key_of(row, key)));
+    let (before, removed): (Vec<_>, Vec<_>) = removed
+        .into_iter()
+        .partition(|row| added_keys.contains(&key_of(row, key)));
+    let mut before_by_key: HashMap<String, Map<String, Value>> = before
+        .into_iter()
+        .map(|row| (key_of(&row, key), row))
+        .collect();
+    let changed = after
+        .into_iter()
+        .filter_map(|row| {
+            let before = before_by_key.remove(&key_of(&row, key))?;
+            Some(ChangedRow { before, after: row })
+        })
+        .collect();
+    TableChanges {
+        table,
+        added,
+        removed,
+        changed,
+    }
+}
+
+fn key_of(row: &Map<String, Value>, key: &[String]) -> String {
+    let values = key
+        .iter()
+        .map(|column| row.get(column).cloned().unwrap_or(Value::Null));
+    Value::Array(values.collect()).to_string()
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 fn copy_with_wal(database: &Path, dir: &Path) -> Result<PathBuf, std::io::Error> {

@@ -26,11 +26,18 @@ One static Rust binary on `scratch`.
   and `scenario`: the scenario started when the call or the query started, null before the first.
   Tenbox takes them and sends them as events of the task.
 - `POST /scenario` `{ scenario }`: 204. The records that start after it belong to this scenario,
-  until the next `POST /scenario`.
+  until the next `POST /scenario`. With `--database`, it also keeps a copy of the database, for
+  `GET /changes`.
 - `GET /scenario`: `{ scenario }`, the started scenario, null before the first.
 - `POST /db` `{ sql }`: `{ rows }`. The query runs on a new copy of the database (with its `-wal`
   and `-shm` files), so a write changes only the copy. A wrong query is a 400 `{ error }`; a
   project with no `--database` is a 404.
+- `POST /plan` `{ sql }`: `{ rows }`, the rows of `EXPLAIN QUERY PLAN <sql>` on a copy of the
+  database. It writes no record. A query may keep its unbound `?`.
+- `GET /changes`: `{ tables }`, the rows that changed since the last `POST /scenario`. Each table
+  that changed has `table`, `added`, `removed` and `changed` (`before` and `after`). The rows are
+  paired by the primary key; a table without one has only `added` and `removed`. Before a scenario
+  starts it is a 409 `{ error }`; a project with no `--database` is a 404.
 
 ## Code
 
@@ -41,4 +48,4 @@ One static Rust binary on `scratch`.
 | `src/proxy.rs` | passes each call on to the project and records it |
 | `src/records.rs` | the records of the calls |
 | `src/api.rs` | the sidecar's own paths |
-| `src/database.rs` | copies the database and runs a query on the copy |
+| `src/database.rs` | copies the database, runs a query or a plan on the copy, compares a copy with the database now |
