@@ -32,7 +32,10 @@ fn a_closed_task_is_closed_even_with_no_start() {
     let row = |started, closed| store::LaneTaskRow {
         phase: PhaseNumber::parse(1).unwrap(),
         project: crate::projects::ProjectId::parse("k3x9qa").unwrap(),
+        project_name: crate::name::Name::parse("Tenport").unwrap(),
         task: crate::tasks::TaskId::parse("TEN-301").unwrap(),
+        title: None,
+        url: None,
         started,
         closed,
     };

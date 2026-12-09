@@ -116,7 +116,10 @@ fn phase_with_tasks(row: store::PhaseRow, tasks: &[store::LaneTaskRow]) -> Phase
 fn lane_task(row: &store::LaneTaskRow) -> LaneTask {
     LaneTask {
         project: row.project.clone(),
+        project_name: row.project_name.clone(),
         task: row.task.clone(),
+        title: row.title.clone(),
+        url: row.url.clone(),
         state: lane_task_state(row),
     }
 }

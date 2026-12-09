@@ -56,8 +56,11 @@ pub struct Phase {
 #[derive(Serialize, ToSchema)]
 pub struct LaneTask {
     project: String,
+    project_name: String,
     #[schema(example = "TEN-301")]
     task: String,
+    title: Option<String>,
+    url: Option<String>,
     state: LaneTaskState,
 }
 
@@ -162,7 +165,10 @@ impl From<lanes::LaneTask> for LaneTask {
     fn from(task: lanes::LaneTask) -> Self {
         Self {
             project: task.project.into(),
+            project_name: task.project_name.into(),
             task: task.task.into(),
+            title: task.title.map(String::from),
+            url: task.url.map(String::from),
             state: task.state,
         }
     }
