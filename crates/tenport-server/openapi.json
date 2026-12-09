@@ -918,16 +918,32 @@
           "project": {
             "type": "string"
           },
+          "project_name": {
+            "type": "string"
+          },
           "state": {
             "$ref": "#/components/schemas/LaneTaskState"
           },
           "task": {
             "example": "TEN-301",
             "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "project",
+          "project_name",
           "task",
           "state"
         ],

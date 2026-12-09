@@ -7,6 +7,7 @@ use crate::accounts::OrganizationId;
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
+use crate::tracker::TrackerUrl;
 
 const LANE_ID_MAX_LENGTH: usize = 40;
 
@@ -295,6 +296,9 @@ pub struct Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneTask {
     pub project: ProjectId,
+    pub project_name: Name,
     pub task: TaskId,
+    pub title: Option<Name>,
+    pub url: Option<TrackerUrl>,
     pub state: LaneTaskState,
 }

@@ -10,6 +10,7 @@ use crate::events::Stamp;
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
+use crate::tracker::TrackerUrl;
 
 pub struct LaneRow {
     pub goal: LaneText,
@@ -28,6 +29,9 @@ pub struct LaneTaskRow {
     pub phase: PhaseNumber,
     pub project: ProjectId,
     pub task: TaskId,
+    pub project_name: Name,
+    pub title: Option<Name>,
+    pub url: Option<TrackerUrl>,
     pub started: bool,
     pub closed: bool,
 }
@@ -225,10 +229,14 @@ pub async fn list_tasks_of_lane(
         LaneTaskRow,
         r#"select lane_tasks.phase as "phase: PhaseNumber",
                   lane_tasks.project_id as "project: ProjectId",
+                  projects.name as "project_name: Name",
                   lane_tasks.task_id as "task: TaskId",
+                  tasks.title as "title: Name",
+                  tasks.url as "url: TrackerUrl",
                   tasks.id is not null as "started!: bool",
                   tasks.closed_at is not null as "closed!: bool"
            from lane_tasks
+           join projects on projects.id = lane_tasks.project_id
            left join tasks on tasks.project_id = lane_tasks.project_id
                           and tasks.id = lane_tasks.task_id
            where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?

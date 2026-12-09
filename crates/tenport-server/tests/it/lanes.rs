@@ -142,10 +142,10 @@ async fn a_lane_shows_its_phases_in_order_with_the_state_of_each_task() {
         task_added(&org, 2, "TEN-3"),
     ];
     post_ok(&server, &org, tasks).await;
-    let started = vec![
-        task_event(&org, "task.started", "TEN-1"),
-        task_event(&org, "task.started", "TEN-2"),
-    ];
+    let mut with_title = task_event(&org, "task.started", "TEN-1");
+    with_title["title"] = json!("Make the lane readable");
+    with_title["url"] = json!("https://github.com/enojen/tenport/issues/1");
+    let started = vec![with_title, task_event(&org, "task.started", "TEN-2")];
     post_ok(&server, &org, started).await;
     post_ok(
         &server,
@@ -164,13 +164,13 @@ async fn a_lane_shows_its_phases_in_order_with_the_state_of_each_task() {
     assert_eq!(
         phases[0]["tasks"],
         json!([
-            { "project": org.project, "task": "TEN-1", "state": "started" },
-            { "project": org.project, "task": "TEN-2", "state": "closed" },
+            { "project": org.project, "project_name": "Tenport", "task": "TEN-1", "title": "Make the lane readable", "url": "https://github.com/enojen/tenport/issues/1", "state": "started" },
+            { "project": org.project, "project_name": "Tenport", "task": "TEN-2", "title": null, "url": null, "state": "closed" },
         ])
     );
     assert_eq!(
         phases[1]["tasks"],
-        json!([{ "project": org.project, "task": "TEN-3", "state": "not_started" }])
+        json!([{ "project": org.project, "project_name": "Tenport", "task": "TEN-3", "title": null, "url": null, "state": "not_started" }])
     );
 }
 
