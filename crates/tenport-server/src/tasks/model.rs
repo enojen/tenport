@@ -537,6 +537,7 @@ pub struct StartedTask {
     pub branch: Option<Branch>,
     pub base: Option<Branch>,
     pub runs_on: RunsOn,
+    pub in_progress: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

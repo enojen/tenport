@@ -44,7 +44,7 @@ pub async fn find_task(
     sqlx::query_as!(
         StartedTask,
         r#"select title as "title: _", branch as "branch: _", base as "base: _",
-                  runs_on as "runs_on: _"
+                  runs_on as "runs_on: _", closed_at is null as "in_progress!: bool"
            from tasks where project_id = ? and id = ?"#,
         project,
         task,

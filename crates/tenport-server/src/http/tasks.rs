@@ -18,8 +18,8 @@ use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
 use crate::tasks::{
-    self, CommitSha, GateGap, GateSender, LastCheck, NextStep, OpenCard, Reported, RunsOn, TaskId,
-    TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
+    self, CommitSha, GateGap, GateSender, LastCheck, NextStep, OpenCard, Reported, RunsOn,
+    StartedTask, TaskId, TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
 };
 use crate::tracker::{
     CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
@@ -53,6 +53,11 @@ pub struct Task {
     description: Option<String>,
     url: String,
     runs_on: RunsOn,
+    #[doc = "The base of the task in Tenport, from its last task.started that gave one; null when the task never started"]
+    #[schema(example = "main")]
+    base: Option<String>,
+    #[doc = "True when the task has a task.started and no task.closed after it"]
+    in_progress: bool,
     comments: Vec<Comment>,
 }
 
@@ -66,13 +71,20 @@ pub struct Comment {
 }
 
 impl Task {
-    fn of(task: TrackerTask, runs_on: RunsOn) -> Self {
+    fn of(task: TrackerTask, started: Option<StartedTask>) -> Self {
         Self {
             id: task.id,
             title: task.title,
             description: task.description,
             url: task.url,
-            runs_on,
+            runs_on: started
+                .as_ref()
+                .map_or_else(RunsOn::default, |started| started.runs_on),
+            base: started
+                .as_ref()
+                .and_then(|started| started.base.as_ref())
+                .map(ToString::to_string),
+            in_progress: started.is_some_and(|started| started.in_progress),
             comments: task.comments.into_iter().map(Comment::from).collect(),
         }
     }
@@ -117,10 +129,8 @@ pub async fn read_task(
         .trackers
         .read_task(&state.db, caller.user_id(), &query.project, &task)
         .await?;
-    let runs_on = tasks::find_task(&state.db, &query.project, &task)
-        .await?
-        .map_or_else(RunsOn::default, |started| started.runs_on);
-    Ok(Json(Task::of(found, runs_on)))
+    let started = tasks::find_task(&state.db, &query.project, &task).await?;
+    Ok(Json(Task::of(found, started)))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -271,7 +281,7 @@ pub struct Recorded {
         (status = OK, description = "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both", body = Recorded),
         (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha (code try-finished). The rules read the events before it in the same request too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a task.started of a task in progress (code task-in-progress, with the branch of the task), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha (code try-finished). The rules read the events before it in the same request too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn record_events(
@@ -541,6 +551,10 @@ impl From<TasksError> for HttpError {
                 scenarios: scenarios.clone(),
             },
             TasksError::TryFinished { .. } => Self::TryFinished(error.to_string()),
+            TasksError::TaskInProgress { ref branch, .. } => Self::TaskInProgress {
+                detail: error.to_string(),
+                branch: branch.as_ref().map(ToString::to_string),
+            },
             TasksError::Events(EventsError::Conflict { .. }) => {
                 Self::EventConflict(error.to_string())
             }
