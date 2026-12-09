@@ -1068,6 +1068,14 @@
       },
       "NewProject": {
         "properties": {
+          "description": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -1729,6 +1737,12 @@
       },
       "Project": {
         "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -4092,6 +4106,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "description",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4106,7 +4128,7 @@
                 }
               }
             },
-            "description": "The projects of the user's organizations, by name; a Link header with rel=\"next\" gives the next page",
+            "description": "The projects of the user's organizations, by name, only those with exactly the given description when the query has one; a Link header with rel=\"next\" gives the next page",
             "headers": {
               "Link": {
                 "description": "The next page, when there is one",

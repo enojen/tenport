@@ -1,7 +1,7 @@
 use axum::extract::{OriginalUri, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -11,6 +11,7 @@ use super::error::{HttpError, NotMember, NotProjectAdmin, PROBLEM_JSON, Problem}
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use crate::accounts::OrganizationId;
+use crate::description::Description;
 use crate::name::Name;
 use crate::projects::{
     self, ProjectId, ProjectSecret, ProjectsError, Repo, SecretState, SecretValue,
@@ -34,6 +35,15 @@ pub struct NewProject {
     name: Name,
     #[schema(value_type = String, example = "enojen/tenport")]
     repo: Repo,
+    #[schema(value_type = Option<String>, min_length = 1, max_length = 200)]
+    description: Option<Description>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DescriptionQuery {
+    #[param(value_type = Option<String>)]
+    description: Option<Description>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -42,6 +52,7 @@ pub struct Project {
     organization: String,
     name: String,
     repo: String,
+    description: Option<String>,
 }
 
 #[utoipa::path(
@@ -64,18 +75,23 @@ pub async fn add_project(
         organization: body.organization,
         name: body.name,
         repo: body.repo,
+        description: body.description.clone(),
     };
     let project = projects::add(&state.db, &user.id, new).await?;
-    Ok((StatusCode::CREATED, Json(project.into())))
+    let description = body.description;
+    Ok((
+        StatusCode::CREATED,
+        Json(project_with_description(project, description)),
+    ))
 }
 
 #[utoipa::path(
     get,
     path = "/projects",
     security(("bearer" = [])),
-    params(PageQuery),
+    params(PageQuery, DescriptionQuery),
     responses(
-        (status = OK, description = "The projects of the user's organizations, by name; a Link header with rel=\"next\" gives the next page", body = Vec<Project>,
+        (status = OK, description = "The projects of the user's organizations, by name, only those with exactly the given description when the query has one; a Link header with rel=\"next\" gives the next page", body = Vec<Project>,
             headers(("Link" = String, description = "The next page, when there is one"))),
         (status = BAD_REQUEST, description = "A limit out of 1 to 100, or an after that is not a project id", body = Problem, content_type = PROBLEM_JSON),
     ),
@@ -85,25 +101,38 @@ pub async fn list_projects(
     CurrentUser(user): CurrentUser,
     OriginalUri(uri): OriginalUri,
     Query(query): Query<PageQuery>,
+    Query(filter): Query<DescriptionQuery>,
 ) -> Result<Paged<Project>, HttpError> {
     let page = Page::try_from(query)?;
     let after = page.parse_after(ProjectId::parse)?;
-    let found =
-        projects::list_of_user(&state.db, &user.id, after.as_ref(), page.rows_to_read()).await?;
-    let projects = found.into_iter().map(Project::from).collect();
+    let found = projects::list_of_user(
+        &state.db,
+        &user.id,
+        after.as_ref(),
+        filter.description.as_ref(),
+        page.rows_to_read(),
+    )
+    .await?;
+    let mut projects = Vec::with_capacity(found.len());
+    for project in found {
+        let description = projects::find_description(&state.db, &project.id).await?;
+        projects.push(project_with_description(project, description));
+    }
     Ok(Paged::new(projects, &page, &uri, |project| {
         project.id.clone()
     }))
 }
 
-impl From<projects::Project> for Project {
-    fn from(project: projects::Project) -> Self {
-        Self {
-            id: project.id.to_string(),
-            organization: project.organization.to_string(),
-            name: project.name.into(),
-            repo: project.repo.into(),
-        }
+fn project_with_description(
+    project: projects::Project,
+    description: Option<Description>,
+) -> Project {
+    Project {
+        id: project.id.to_string(),
+        organization: project.organization.to_string(),
+        name: project.name.into(),
+        repo: project.repo.into(),
+        description: description.map(Into::into),
     }
 }
 

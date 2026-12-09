@@ -100,3 +100,86 @@ async fn projects_without_a_token_are_unauthorized() {
     let response = reqwest::get(server.url("/projects")).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+async fn add_described_project(
+    server: &TestServer,
+    token: &Token,
+    organization: &str,
+    name: &str,
+    description: Option<&str>,
+) -> Value {
+    let mut body = json!({ "organization": organization, "name": name, "repo": "enojen/tenport" });
+    if let Some(description) = description {
+        body["description"] = json!(description);
+    }
+    let response = post_project(server, token, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_project_added_with_a_description_gives_it_back() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    let project = add_described_project(
+        &server,
+        &token,
+        &organization,
+        "Tenport",
+        Some("The backend"),
+    )
+    .await;
+    assert_eq!(project["description"], "The backend");
+    assert_eq!(get_projects(&server, &token).await, json!([project]));
+}
+
+#[tokio::test]
+async fn a_project_added_without_a_description_reads_null() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    let project = add_described_project(&server, &token, &organization, "Tenport", None).await;
+    assert_eq!(project.get("description"), Some(&Value::Null));
+    let listed = get_projects(&server, &token).await;
+    assert_eq!(listed[0].get("description"), Some(&Value::Null));
+}
+
+#[tokio::test]
+async fn an_empty_or_too_long_description_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    for description in ["", "   ", &"a".repeat(201)] {
+        let body = json!({
+            "organization": organization,
+            "name": "Tenport",
+            "repo": "enojen/tenport",
+            "description": description,
+        });
+        let response = post_project(&server, &token, body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(get_projects(&server, &token).await, json!([]));
+}
+
+#[tokio::test]
+async fn the_description_query_gives_only_the_projects_with_that_description() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    let wanted =
+        add_described_project(&server, &token, &organization, "A", Some("The backend")).await;
+    add_described_project(&server, &token, &organization, "B", Some("The panel")).await;
+    add_described_project(&server, &token, &organization, "C", None).await;
+    let found: Value = reqwest::Client::new()
+        .get(server.url("/projects?description=The%20backend"))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(found, json!([wanted]));
+}

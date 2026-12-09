@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select description as \"description: Description\" from projects where id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "description: Description",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "description"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c473d472a829bedcb46e5f06369a4b167ef8c7077374ac460baacd957f492e10"
+}

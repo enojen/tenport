@@ -5,6 +5,7 @@ pub mod command;
 pub mod config;
 mod costs;
 pub mod db;
+pub mod description;
 pub mod events;
 pub mod fakes;
 #[cfg(test)]

@@ -7,6 +7,7 @@ fn new_project(organization: &OrganizationId, name: &str) -> NewProject {
         organization: organization.clone(),
         name: Name::parse(name).unwrap(),
         repo: Repo::parse("enojen/tenport").unwrap(),
+        description: None,
     }
 }
 
@@ -22,7 +23,9 @@ async fn an_admin_adds_a_project_and_sees_it() {
     .await
     .unwrap();
     assert_eq!(
-        list_of_user(&db, &admin.user, None, 50).await.unwrap(),
+        list_of_user(&db, &admin.user, None, None, 50)
+            .await
+            .unwrap(),
         vec![added]
     );
 }
@@ -44,7 +47,7 @@ async fn a_member_cannot_add_a_project() {
         "{error}"
     );
     assert!(
-        list_of_user(&db, &admin.user, None, 50)
+        list_of_user(&db, &admin.user, None, None, 50)
             .await
             .unwrap()
             .is_empty()
@@ -67,7 +70,9 @@ async fn a_user_sees_only_the_projects_of_their_organizations() {
         .await
         .unwrap();
     assert_eq!(
-        list_of_user(&db, &other.user, None, 50).await.unwrap(),
+        list_of_user(&db, &other.user, None, None, 50)
+            .await
+            .unwrap(),
         vec![theirs]
     );
 }
@@ -154,4 +159,24 @@ async fn a_tracker_change_is_an_event_with_its_fields_at_the_top() {
         serde_json::from_value::<ProjectsEvent>(body).unwrap(),
         event
     );
+}
+
+#[test]
+fn an_old_project_added_event_has_no_description() {
+    let old = r#"{"type":"project.added","id":"k3x9qa","organization":"o-kd6ssl","name":"Tenport","repo":"enojen/tenport"}"#;
+    let ProjectsEvent::ProjectAdded(added) = serde_json::from_str(old).unwrap() else {
+        panic!("not a project.added event");
+    };
+    assert_eq!(added.description, None);
+    let written = serde_json::to_value(ProjectsEvent::ProjectAdded(added)).unwrap();
+    assert!(written.get("description").is_none());
+}
+
+#[test]
+fn a_project_added_event_carries_its_description() {
+    let new = r#"{"type":"project.added","id":"k3x9qa","organization":"o-kd6ssl","name":"Tenport","repo":"enojen/tenport","description":"The backend"}"#;
+    let ProjectsEvent::ProjectAdded(added) = serde_json::from_str(new).unwrap() else {
+        panic!("not a project.added event");
+    };
+    assert_eq!(added.description.unwrap().as_str(), "The backend");
 }

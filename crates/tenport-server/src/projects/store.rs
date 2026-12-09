@@ -5,6 +5,7 @@ use super::model::{
     TrackerChanged,
 };
 use crate::accounts::{OrganizationId, Role, UserId};
+use crate::description::Description;
 use crate::events::Stamp;
 use crate::name::Name;
 use crate::tasks::TaskId;
@@ -30,12 +31,13 @@ pub async fn insert_project(
     stamp: &Stamp<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "insert into projects (id, organization_id, name, repo, created_at, created_by)
-         values (?, ?, ?, ?, ?, ?)",
+        "insert into projects (id, organization_id, name, repo, description, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?, ?)",
         added.id,
         added.organization,
         added.name,
         added.repo,
+        added.description,
         stamp.at,
         stamp.actor,
     )
@@ -48,6 +50,7 @@ pub async fn list_projects_of_user(
     executor: impl SqliteExecutor<'_>,
     user: &UserId,
     after: Option<&ProjectId>,
+    description: Option<&Description>,
     limit: i64,
 ) -> Result<Vec<Project>, sqlx::Error> {
     sqlx::query_as!(
@@ -58,15 +61,31 @@ pub async fn list_projects_of_user(
            where memberships.user_id = ?
              and (? is null
                   or (projects.name, projects.id) > (select name, id from projects where id = ?))
+             and (? is null or projects.description = ?)
            order by projects.name, projects.id
            limit ?"#,
         user,
         after,
         after,
+        description,
+        description,
         limit,
     )
     .fetch_all(executor)
     .await
+}
+
+pub async fn find_description(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+) -> Result<Option<Description>, sqlx::Error> {
+    let description = sqlx::query_scalar!(
+        r#"select description as "description: Description" from projects where id = ?"#,
+        project,
+    )
+    .fetch_optional(executor)
+    .await?;
+    Ok(description.flatten())
 }
 
 pub async fn find_project(

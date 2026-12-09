@@ -9,6 +9,7 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use crate::accounts::{self, AccountsError, OrganizationId, Role, UserId};
 use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
+use crate::description::Description;
 use crate::events::{self, Actor, ApplyError, Event, EventsError, Stamp};
 use crate::name::Name;
 use crate::tracker::TrackerSettings;
@@ -49,6 +50,7 @@ pub struct NewProject {
     pub organization: OrganizationId,
     pub name: Name,
     pub repo: Repo,
+    pub description: Option<Description>,
 }
 
 pub async fn add(db: &Db, user: &UserId, project: NewProject) -> Result<Project, ProjectsError> {
@@ -58,6 +60,7 @@ pub async fn add(db: &Db, user: &UserId, project: NewProject) -> Result<Project,
         organization: project.organization,
         name: project.name,
         repo: project.repo,
+        description: project.description,
     };
     let event = Event::Projects(ProjectsEvent::ProjectAdded(added.clone()));
     events::append(db, Actor::User(user.clone()), event).await?;
@@ -68,9 +71,17 @@ pub async fn list_of_user(
     db: &Db,
     user: &UserId,
     after: Option<&ProjectId>,
+    description: Option<&Description>,
     limit: i64,
 ) -> Result<Vec<Project>, ProjectsError> {
-    Ok(store::list_projects_of_user(db, user, after, limit).await?)
+    Ok(store::list_projects_of_user(db, user, after, description, limit).await?)
+}
+
+pub async fn find_description(
+    db: &Db,
+    project: &ProjectId,
+) -> Result<Option<Description>, ProjectsError> {
+    Ok(store::find_description(db, project).await?)
 }
 
 pub async fn write_secret(
