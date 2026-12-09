@@ -1,4 +1,5 @@
 mod model;
+mod state;
 mod store;
 
 #[cfg(test)]
@@ -25,9 +26,15 @@ pub use model::{
     RunsOn, StartedTask, TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent,
     TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
 };
+pub use state::{
+    Card, Finding, GateGap, Intent, LastCheck, NewWord, NextStep, OpenCard, Proof, Review,
+    ReviewItem, RuntimeFailure, ScenarioReport, SinceGate, TaskState, TryFailure, TryRecord,
+    TryRun, WorktreeHead,
+};
 
 const CHECK_FINISHED: &str = "check.finished";
 const CHECK_OUTPUT_LIMIT_BYTES: usize = 65536;
+const ALL_EVENTS: i64 = i64::MAX;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TasksError {
@@ -159,6 +166,18 @@ pub async fn list_events(
         .into_iter()
         .filter_map(positioned_reported)
         .collect())
+}
+
+pub async fn fold_task(
+    db: &Db,
+    user: &UserId,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<TaskState, TasksError> {
+    let events = list_events(db, user, project, task, None, ALL_EVENTS).await?;
+    Ok(state::fold(
+        events.iter().map(|positioned| &positioned.value),
+    ))
 }
 
 fn positioned_reported(positioned: Positioned<Entry>) -> Option<Positioned<Reported>> {

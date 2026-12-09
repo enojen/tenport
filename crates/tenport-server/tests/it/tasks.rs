@@ -555,3 +555,109 @@ async fn a_task_started_with_an_unknown_runs_on_is_refused() {
     let read = runs_on_after_start(json!({ "runs_on": "moon" })).await;
     assert_eq!(read, (StatusCode::BAD_REQUEST, None));
 }
+
+const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+async fn fold_task(server: &TestServer, token: &Token, query: &str) -> Response {
+    reqwest::Client::new()
+        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+}
+
+fn task_event_with(id: &str, kind: &str, project: &str, fields: Value) -> Value {
+    let mut event = task_event(id, kind, project);
+    let fields = fields.as_object().unwrap().clone();
+    event.as_object_mut().unwrap().extend(fields);
+    event
+}
+
+#[tokio::test]
+async fn the_state_of_a_task_is_the_fold_of_its_events_with_the_next_step_and_the_gaps() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let full_check = json!({ "sha": HEAD, "tier": "full", "ok": true, "summary": "s" });
+    let body = json!([
+        task_event_with(
+            &event_id(1),
+            "task.started",
+            &project,
+            json!({ "branch": "TEN-301", "base": "main" })
+        ),
+        task_event_with(
+            &event_id(2),
+            "try.written",
+            &project,
+            json!({ "scenarios": ["list the items"] })
+        ),
+        task_event_with(
+            &event_id(3),
+            "gate.passed",
+            &project,
+            json!({ "sha": HEAD })
+        ),
+        task_event_with(&event_id(4), "check.finished", &project, full_check),
+        task_event_with(
+            &event_id(5),
+            "card.opened",
+            &project,
+            json!({ "question": "q?", "options": ["a"] })
+        ),
+        task_event_with(
+            &event_id(6),
+            "card.answered",
+            &project,
+            json!({ "card": event_id(5), "answer": "a" })
+        ),
+    ]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
+
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let response = fold_task(&server, &token, &query).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let folded: Value = response.json().await.unwrap();
+    assert_eq!(folded["step"], json!("try"));
+    assert_eq!(folded["sha"], json!(HEAD));
+    assert_eq!(
+        folded["gaps"],
+        json!(["intent", "fast-check", "review", "note"])
+    );
+    assert_eq!(folded["card"], json!(null));
+    assert_eq!(folded["failed_full_check"], json!(null));
+    assert_eq!(folded["try_failure"], json!(null));
+    assert_eq!(folded["state"]["gates"], json!([HEAD]));
+    assert_eq!(folded["state"]["base"], json!("main"));
+    assert_eq!(folded["state"]["cards"][0]["answer"], json!("a"));
+}
+
+#[tokio::test]
+async fn the_state_of_a_task_needs_a_commit_sha_as_head() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+
+    let query = format!("project={project}&head=main&clean=true&full_checks=true");
+    let response = fold_task(&server, &token, &query).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_user_of_another_organization_may_not_read_the_state_of_a_task() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let stranger = server.add_user("Other", "veli", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let response = fold_task(&server, &stranger, &query).await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
