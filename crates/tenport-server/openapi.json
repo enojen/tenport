@@ -141,6 +141,34 @@
         ],
         "type": "object"
       },
+      "Card": {
+        "properties": {
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "card": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "card",
+          "question",
+          "options"
+        ],
+        "type": "object"
+      },
       "CardAnswered": {
         "additionalProperties": {},
         "properties": {
@@ -471,6 +499,100 @@
         ],
         "type": "string"
       },
+      "Finding": {
+        "properties": {
+          "done": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "why",
+          "what",
+          "done"
+        ],
+        "type": "object"
+      },
+      "FoldedTask": {
+        "properties": {
+          "card": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_full_check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/GateGap"
+            },
+            "type": "array"
+          },
+          "sha": {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/TaskState"
+          },
+          "step": {
+            "$ref": "#/components/schemas/NextStep"
+          },
+          "try_failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TryFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "step",
+          "gaps",
+          "state"
+        ],
+        "type": "object"
+      },
+      "GateGap": {
+        "enum": [
+          "intent",
+          "proof",
+          "clean-worktree",
+          "fast-check",
+          "review",
+          "try",
+          "note"
+        ],
+        "type": "string"
+      },
       "GatePassed": {
         "additionalProperties": {},
         "properties": {
@@ -503,6 +625,31 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "Intent": {
+        "properties": {
+          "behaviours": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "new_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "goal",
+          "behaviours",
+          "new_files"
         ],
         "type": "object"
       },
@@ -973,6 +1120,35 @@
           }
         ]
       },
+      "LastCheck": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/CheckTier"
+          }
+        },
+        "required": [
+          "sha",
+          "tier",
+          "ok",
+          "summary"
+        ],
+        "type": "object"
+      },
       "Login": {
         "properties": {
           "changed": {
@@ -1397,6 +1573,31 @@
         ],
         "type": "object"
       },
+      "NewWord": {
+        "properties": {
+          "meaning": {
+            "type": "string"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "meaning"
+        ],
+        "type": "object"
+      },
+      "NextStep": {
+        "enum": [
+          "worker",
+          "check",
+          "try",
+          "pr-worker",
+          "none"
+        ],
+        "type": "string"
+      },
       "NoteAdded": {
         "additionalProperties": {},
         "properties": {
@@ -1418,6 +1619,28 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "OpenCard": {
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "card",
+          "question",
+          "options"
         ],
         "type": "object"
       },
@@ -1757,6 +1980,29 @@
         ],
         "type": "string"
       },
+      "Proof": {
+        "properties": {
+          "behaviour": {
+            "type": "string"
+          },
+          "failure": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "test": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "behaviour",
+          "file",
+          "test",
+          "failure"
+        ],
+        "type": "object"
+      },
       "ProofRecorded": {
         "additionalProperties": {},
         "properties": {
@@ -2036,6 +2282,52 @@
           }
         ]
       },
+      "Review": {
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "type": "array"
+          },
+          "new_words": {
+            "items": {
+              "$ref": "#/components/schemas/NewWord"
+            },
+            "type": "array"
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "new_words",
+          "findings"
+        ],
+        "type": "object"
+      },
       "ReviewFinished": {
         "additionalProperties": {},
         "properties": {
@@ -2057,6 +2349,27 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "ReviewItem": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "lines": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "reason"
         ],
         "type": "object"
       },
@@ -2246,6 +2559,54 @@
         ],
         "type": "object"
       },
+      "RuntimeFailure": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ScenarioReport": {
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "scenario": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sha",
+          "scenario",
+          "ok",
+          "errors"
+        ],
+        "type": "object"
+      },
       "Secret": {
         "properties": {
           "changed": {
@@ -2307,6 +2668,67 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "SinceGate": {
+        "properties": {
+          "full_check_since_gate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pull_request_since_gate": {
+            "type": "boolean"
+          },
+          "recorded_scenarios_since_gate": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "review_since_gate": {
+            "type": "boolean"
+          },
+          "runtime_failures_since_gate": {
+            "items": {
+              "$ref": "#/components/schemas/RuntimeFailure"
+            },
+            "type": "array"
+          },
+          "scenario_reports_since_gate": {
+            "items": {
+              "$ref": "#/components/schemas/ScenarioReport"
+            },
+            "type": "array"
+          },
+          "try_record_times_since_gate": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "try_runs_since_gate": {
+            "items": {
+              "$ref": "#/components/schemas/TryRun"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "try_runs_since_gate",
+          "scenario_reports_since_gate",
+          "try_record_times_since_gate",
+          "recorded_scenarios_since_gate",
+          "runtime_failures_since_gate",
+          "review_since_gate",
+          "pull_request_since_gate"
         ],
         "type": "object"
       },
@@ -2497,6 +2919,142 @@
           "task"
         ],
         "type": "object"
+      },
+      "TaskState": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SinceGate"
+          },
+          {
+            "properties": {
+              "base": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cards": {
+                "items": {
+                  "$ref": "#/components/schemas/Card"
+                },
+                "type": "array"
+              },
+              "decisions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "gates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "intent": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Intent"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_check": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LastCheck"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_fast_check": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LastCheck"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_full_check": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LastCheck"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "proofs": {
+                "items": {
+                  "$ref": "#/components/schemas/Proof"
+                },
+                "type": "array"
+              },
+              "reviews": {
+                "items": {
+                  "$ref": "#/components/schemas/Review"
+                },
+                "type": "array"
+              },
+              "running_sessions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "runs_on": {
+                "$ref": "#/components/schemas/RunsOn"
+              },
+              "runtime_failures": {
+                "items": {
+                  "$ref": "#/components/schemas/RuntimeFailure"
+                },
+                "type": "array"
+              },
+              "try_record": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TryRecord"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "try_runs": {
+                "items": {
+                  "$ref": "#/components/schemas/TryRun"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "decisions",
+              "proofs",
+              "try_runs",
+              "runtime_failures",
+              "reviews",
+              "gates",
+              "cards",
+              "running_sessions",
+              "runs_on"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TasksEvent": {
         "oneOf": [
@@ -3339,6 +3897,35 @@
         ],
         "type": "object"
       },
+      "TryFailure": {
+        "oneOf": [
+          {
+            "properties": {
+              "errors": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TryFinished": {
         "additionalProperties": {},
         "properties": {
@@ -3384,6 +3971,67 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "TryRecord": {
+        "oneOf": [
+          {
+            "properties": {
+              "none": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "none",
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scenarios": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "scenarios"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TryRun": {
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sha",
+          "ok",
+          "errors"
         ],
         "type": "object"
       },
@@ -6033,6 +6681,102 @@
               }
             },
             "description": "The user is not a member of the project, or a run token reads the events of another task or project"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/tasks/{task}/state": {
+      "get": {
+        "description": "Tenport folds the events of the task, in the order it stored them, and answers what they say now. The caller gives the HEAD of the task worktree, whether the worktree is clean, and whether the manifest has full checks. An event without the fields of its type is left out of the fold",
+        "operationId": "fold_task",
+        "parameters": [
+          {
+            "description": "The task id, such as TEN-301",
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "in": "query",
+            "name": "head",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "clean",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "full_checks",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoldedTask"
+                }
+              }
+            },
+            "description": "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a task id, a project id or a commit sha, or clean or full_checks is not true or false"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project, or a run token reads the state of another task or project"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

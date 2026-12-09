@@ -17,7 +17,10 @@ use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
-use crate::tasks::{self, Reported, RunsOn, TaskId, TasksError, TasksEvent};
+use crate::tasks::{
+    self, CommitSha, GateGap, LastCheck, NextStep, OpenCard, Reported, RunsOn, TaskId, TaskState,
+    TasksError, TasksEvent, TryFailure, WorktreeHead,
+};
 use crate::tracker::{
     CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
 };
@@ -31,6 +34,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(create_task))
         .routes(routes!(record_events))
         .routes(routes!(list_task_events))
+        .routes(routes!(fold_task))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -369,6 +373,73 @@ pub async fn list_task_events(
     Ok(Paged::new(events, &page, &uri, |event| {
         event.position.to_string()
     }))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TaskWorktree {
+    #[param(value_type = String)]
+    project: ProjectId,
+    #[param(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    head: CommitSha,
+    clean: bool,
+    full_checks: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FoldedTask {
+    step: NextStep,
+    #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    sha: Option<CommitSha>,
+    gaps: Vec<GateGap>,
+    card: Option<OpenCard>,
+    failed_full_check: Option<LastCheck>,
+    try_failure: Option<TryFailure>,
+    state: TaskState,
+}
+
+impl FoldedTask {
+    fn of(state: TaskState, query: TaskWorktree) -> Self {
+        let worktree = WorktreeHead {
+            head: query.head,
+            clean: query.clean,
+        };
+        let step = state.next_step(query.full_checks);
+        Self {
+            step,
+            sha: state.step_sha(step).cloned(),
+            gaps: state.gate_gaps(&worktree),
+            card: state.open_card(),
+            failed_full_check: state.failed_full_check(&worktree).cloned(),
+            try_failure: state.try_failure(&worktree),
+            state,
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/tasks/{task}/state",
+    description = "Tenport folds the events of the task, in the order it stored them, and answers what they say now. The caller gives the HEAD of the task worktree, whether the worktree is clean, and whether the manifest has full checks. An event without the fields of its type is left out of the fold",
+    security(("bearer" = [])),
+    params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskWorktree),
+    responses(
+        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events", body = FoldedTask),
+        (status = BAD_REQUEST, description = "Not a task id, a project id or a commit sha, or clean or full_checks is not true or false", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the state of another task or project", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn fold_task(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(task): Path<TaskId>,
+    Query(query): Query<TaskWorktree>,
+) -> Result<Json<FoldedTask>, HttpError> {
+    if let Caller::Run(run) = &caller {
+        run.require_task(&query.project, &task)?;
+    }
+    let folded = tasks::fold_task(&state.db, caller.user_id(), &query.project, &task).await?;
+    Ok(Json(FoldedTask::of(folded, query)))
 }
 
 impl From<Positioned<Reported>> for StoredEvent {
