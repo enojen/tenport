@@ -783,3 +783,93 @@ async fn a_user_of_another_organization_may_not_pass_the_gate_of_a_task() {
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+async fn read_clickup_task(server: &TestServer, token: &Token, project: &str) -> Value {
+    let read = crate::runs::get(
+        server,
+        token,
+        &format!("/tasks/86c1abcde?project={project}"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    read.json().await.unwrap()
+}
+
+fn clickup_task_event(n: usize, kind: &str, project: &str, fields: Value) -> Value {
+    let mut event = task_event_with(&event_id(n), kind, project, fields);
+    event["task"] = json!("86c1abcde");
+    event
+}
+
+#[tokio::test]
+async fn a_task_gives_its_base_and_whether_it_is_in_progress() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(&server, &admin).await;
+    server.clickup.add_task(
+        "86c1abcde",
+        json!({
+            "id": "86c1abcde",
+            "name": "Add the field",
+            "url": "https://app.clickup.com/t/86c1abcde",
+            "status": { "status": "to do" },
+            "list": { "id": "901234567" }
+        }),
+        vec![],
+    );
+
+    let never_started = read_clickup_task(&server, &admin, &project).await;
+    assert_eq!(never_started["base"], json!(null));
+    assert_eq!(never_started["in_progress"], json!(false));
+
+    let started = clickup_task_event(
+        1,
+        "task.started",
+        &project,
+        json!({ "branch": "86c1abcde", "base": "main" }),
+    );
+    let posted = post_events(&server, &admin, json!([started])).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+    let in_progress = read_clickup_task(&server, &admin, &project).await;
+    assert_eq!(in_progress["base"], json!("main"));
+    assert_eq!(in_progress["in_progress"], json!(true));
+
+    let closed = clickup_task_event(2, "task.closed", &project, json!({}));
+    let posted = post_events(&server, &admin, json!([closed])).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+    let after_close = read_clickup_task(&server, &admin, &project).await;
+    assert_eq!(after_close["base"], json!("main"));
+    assert_eq!(after_close["in_progress"], json!(false));
+}
+
+#[tokio::test]
+async fn a_second_start_of_a_task_in_progress_is_task_in_progress_with_its_branch() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let first = json!([started_on(&event_id(1), &project, Some("TEN-301"))]);
+    assert_eq!(
+        post_events(&server, &token, first.clone()).await.status(),
+        StatusCode::OK
+    );
+
+    let again = post_events(&server, &token, first).await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(
+        again.json::<Value>().await.unwrap(),
+        json!({ "stored": 0, "skipped": 1 })
+    );
+
+    let second = json!([started_on(&event_id(2), &project, Some("TEN-301-again"))]);
+    let response = post_events(&server, &token, second).await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], json!("task-in-progress"));
+    assert_eq!(problem["branch"], json!("TEN-301"));
+    assert_eq!(
+        problem["detail"],
+        json!("TEN-301 is in progress: it has a task.started and no task.closed after it")
+    );
+    assert_eq!(branch_and_base(&server).await, some_pair("TEN-301"));
+}

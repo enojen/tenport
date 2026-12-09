@@ -65,6 +65,11 @@ pub enum HttpError {
     UnreportedScenarios { detail: String, scenarios: Vec<i64> },
     #[error("{0}")]
     TryFinished(String),
+    #[error("{detail}")]
+    TaskInProgress {
+        detail: String,
+        branch: Option<String>,
+    },
     #[error("{0}")]
     NoAgent(String),
     #[error("{0}")]
@@ -107,6 +112,7 @@ impl HttpError {
             | Self::ScenarioWithoutRecords { .. }
             | Self::UnreportedScenarios { .. }
             | Self::TryFinished(_)
+            | Self::TaskInProgress { .. }
             | Self::MachineBusy(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
@@ -152,6 +158,15 @@ impl HttpError {
         }
     }
 
+    fn start_refusal(&self) -> StartRefusal {
+        match self {
+            Self::TaskInProgress { branch, .. } => StartRefusal {
+                branch: branch.clone(),
+            },
+            _ => StartRefusal::default(),
+        }
+    }
+
     fn code(&self) -> &'static str {
         match self {
             Self::NoRoute { .. } | Self::NotFound(_) => "not-found",
@@ -172,6 +187,7 @@ impl HttpError {
             Self::ScenarioWithoutRecords { .. } => "scenario-without-records",
             Self::UnreportedScenarios { .. } => "unreported-scenarios",
             Self::TryFinished(_) => "try-finished",
+            Self::TaskInProgress { .. } => "task-in-progress",
             Self::MachineBusy(_) => "machine-busy",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
@@ -249,6 +265,8 @@ pub struct Problem {
     gate_refusal: GateRefusal,
     #[serde(flatten)]
     scenario_refusal: ScenarioRefusal,
+    #[serde(flatten)]
+    start_refusal: StartRefusal,
 }
 
 #[derive(Default, Serialize, ToSchema)]
@@ -271,6 +289,13 @@ pub struct ScenarioRefusal {
     scenarios: Option<Vec<i64>>,
 }
 
+#[derive(Default, Serialize, ToSchema)]
+pub struct StartRefusal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "Only with code task-in-progress: the branch of the task in progress, when its task.started gave one"]
+    branch: Option<String>,
+}
+
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         let status = self.status();
@@ -285,6 +310,7 @@ impl IntoResponse for HttpError {
             code: self.code(),
             gate_refusal: self.gate_refusal(),
             scenario_refusal: self.scenario_refusal(),
+            start_refusal: self.start_refusal(),
         };
         let retry_after = self.retry_after();
         let mut response = (

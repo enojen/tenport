@@ -18,7 +18,7 @@ use crate::events::{
 };
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::pull_requests;
-use crate::runs::{RunCaller, Runs, RunsError};
+use crate::runs::{Branch, RunCaller, Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 use model::GatePassed;
@@ -38,6 +38,7 @@ pub use try_rules::TryRefusal;
 const CHECK_FINISHED: &str = "check.finished";
 const CHECK_OUTPUT_LIMIT_BYTES: usize = 65536;
 const ALL_EVENTS: i64 = i64::MAX;
+const TASK_IN_PROGRESS: &str = "the task is in progress";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TasksError {
@@ -69,6 +70,11 @@ pub enum TasksError {
     },
     #[error("{task} has a Try run at {sha} already; a sha has one Try run")]
     TryFinished { task: TaskId, sha: CommitSha },
+    #[error("{task} is in progress: it has a task.started and no task.closed after it")]
+    TaskInProgress {
+        task: TaskId,
+        branch: Option<Branch>,
+    },
     #[error("{kind}: output is longer than {limit} bytes")]
     OutputTooLong { kind: &'static str, limit: usize },
     #[error(transparent)]
@@ -165,12 +171,38 @@ async fn record_events_of(
             event: Event::Tasks(reported.event),
         })
         .collect();
-    let appended = events::append_entries(db, &entries).await?;
+    let appended = match events::append_entries(db, &entries).await {
+        Err(EventsError::Refused {
+            id,
+            reason: TASK_IN_PROGRESS,
+        }) => return Err(task_in_progress(db, &entries, id).await),
+        appended => appended?,
+    };
     let stored = appended.iter().filter(|a| **a == Appended::New).count();
     Ok(Recorded {
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+async fn task_in_progress(db: &Db, entries: &[Entry], id: EventId) -> TasksError {
+    let started = entries.iter().find_map(|entry| match &entry.event {
+        Event::Tasks(TasksEvent::TaskStarted(started)) if entry.id == id => Some(started),
+        _ => None,
+    });
+    let Some(started) = started else {
+        return TasksError::Events(EventsError::Refused {
+            id,
+            reason: TASK_IN_PROGRESS,
+        });
+    };
+    match store::find_task(db, &started.project, &started.task).await {
+        Ok(found) => TasksError::TaskInProgress {
+            task: started.task.clone(),
+            branch: found.and_then(|task| task.branch),
+        },
+        Err(error) => TasksError::Database(error),
+    }
 }
 
 pub async fn list_events(
@@ -378,7 +410,7 @@ pub(crate) async fn apply(
         TasksEvent::TaskStarted(started) => {
             refuse_unless(
                 store::insert_task(conn, started, stamp).await?,
-                "the task is open already",
+                TASK_IN_PROGRESS,
             )?;
             queue_status_change(
                 conn,

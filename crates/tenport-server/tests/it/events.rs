@@ -92,7 +92,7 @@ async fn the_same_id_with_other_content_is_a_conflict() {
 }
 
 #[tokio::test]
-async fn an_event_that_does_not_fit_the_state_of_the_task_is_refused() {
+async fn a_second_start_of_an_open_task_is_refused() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = add_project(&server, &token).await;
@@ -101,7 +101,7 @@ async fn an_event_that_does_not_fit_the_state_of_the_task_is_refused() {
     let response = post_events(&server, &token, json!([task_started(second_id, &project)])).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let problem: Value = response.json().await.unwrap();
-    assert_eq!(problem["code"], "event-refused");
+    assert_eq!(problem["code"], "task-in-progress");
 }
 
 #[tokio::test]

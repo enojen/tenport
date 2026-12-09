@@ -1996,6 +1996,9 @@
             "$ref": "#/components/schemas/ScenarioRefusal"
           },
           {
+            "$ref": "#/components/schemas/StartRefusal"
+          },
+          {
             "properties": {
               "code": {
                 "type": "string"
@@ -2834,6 +2837,18 @@
         ],
         "type": "object"
       },
+      "StartRefusal": {
+        "properties": {
+          "branch": {
+            "description": "Only with code task-in-progress: the branch of the task in progress, when its task.started gave one",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "StoredEvent": {
         "allOf": [
           {
@@ -2896,6 +2911,14 @@
       },
       "Task": {
         "properties": {
+          "base": {
+            "description": "The base of the task in Tenport, from its last task.started that gave one; null when the task never started",
+            "example": "main",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/Comment"
@@ -2912,6 +2935,10 @@
             "example": "86c1abcde",
             "type": "string"
           },
+          "in_progress": {
+            "description": "True when the task has a task.started and no task.closed after it",
+            "type": "boolean"
+          },
           "runs_on": {
             "$ref": "#/components/schemas/RunsOn"
           },
@@ -2927,6 +2954,7 @@
           "title",
           "url",
           "runs_on",
+          "in_progress",
           "comments"
         ],
         "type": "object"
@@ -4451,7 +4479,7 @@
                 }
               }
             },
-            "description": "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha (code try-finished). The rules read the events before it in the same request too; nothing is stored"
+            "description": "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a task.started of a task in progress (code task-in-progress, with the branch of the task), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha (code try-finished). The rules read the events before it in the same request too; nothing is stored"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
