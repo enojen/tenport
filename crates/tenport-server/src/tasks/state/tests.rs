@@ -857,3 +857,131 @@ fn an_event_without_the_fields_of_its_type_is_left_out_of_the_fold() {
     ];
     assert_eq!(fold(&broken), TaskState::default());
 }
+
+fn call_of_scenario(scenario: i64, logs: &[&str]) -> Reported {
+    event(
+        "try.call_made",
+        json!({
+            "sha": SHA, "method": "POST", "path": "/items", "body": null, "status": 500,
+            "answer": "", "started_at": "2026-12-09T10:00:00Z", "duration_ms": 3,
+            "scenario": scenario, "request_id": "r1", "logs": logs
+        }),
+    )
+}
+
+fn scenario_report(at: &str, scenario: i64, ok: bool, errors: &[&str]) -> Reported {
+    event(
+        "try.scenario_finished",
+        json!({ "sha": at, "scenario": scenario, "text": "t", "ok": ok, "errors": errors }),
+    )
+}
+
+#[test]
+fn the_fold_sets_ok_of_a_try_run_from_its_errors_and_not_from_the_client() {
+    let state = fold(&[
+        try_run(OTHER, true, &["POST /items gives 500"]),
+        try_run(SHA, false, &[]),
+    ]);
+    let ok: Vec<bool> = state.try_runs.iter().map(|run| run.ok).collect();
+    assert_eq!(ok, [false, true]);
+}
+
+#[test]
+fn the_fold_adds_the_error_lines_of_the_calls_of_a_scenario_since_the_gate_to_its_report() {
+    let no_message = r#"{"level":"ERROR","fields":{}}"#;
+    let events = [
+        call_of_scenario(
+            1,
+            &[r#"{"level":"ERROR","fields":{"message":"before the gate"}}"#],
+        ),
+        gate(SHA),
+        call_of_scenario(
+            1,
+            &[
+                r#"{"level":"ERROR","fields":{"message":"insert failed","error":"disk full"}}"#,
+                r#"{"level":"WARN","fields":{"message":"slow"}}"#,
+                "thread 'main' panicked at src/main.rs:4:5:",
+                "ERROR in text",
+                no_message,
+            ],
+        ),
+        call_of_scenario(
+            2,
+            &[r#"{"level":"ERROR","fields":{"message":"other scenario"}}"#],
+        ),
+        scenario_report(SHA, 1, true, &["the list is empty"]),
+    ];
+    let state = fold(&events);
+    let report = &state.since_gate.scenario_reports_since_gate[0];
+    assert_eq!(
+        report.errors,
+        [
+            "the list is empty".to_owned(),
+            "log ERROR in POST /items: insert failed: disk full".to_owned(),
+            "panic: thread 'main' panicked at src/main.rs:4:5:".to_owned(),
+            format!("log ERROR in POST /items: {no_message}"),
+        ]
+    );
+    assert!(!report.ok);
+}
+
+#[test]
+fn the_fold_keeps_an_error_line_once_when_the_report_has_it_already() {
+    let events = [
+        call_of_scenario(
+            1,
+            &[r#"{"level":"ERROR","fields":{"message":"insert failed"}}"#],
+        ),
+        scenario_report(SHA, 1, false, &["log ERROR in POST /items: insert failed"]),
+    ];
+    let state = fold(&events);
+    assert_eq!(
+        state.since_gate.scenario_reports_since_gate[0].errors,
+        ["log ERROR in POST /items: insert failed"]
+    );
+}
+
+#[test]
+fn the_fold_sets_ok_of_a_scenario_report_from_its_errors() {
+    let state = fold(&[scenario_report(SHA, 1, false, &[])]);
+    assert!(state.since_gate.scenario_reports_since_gate[0].ok);
+}
+
+#[test]
+fn the_fold_adds_the_errors_of_the_last_report_of_each_scenario_at_its_sha_to_the_try_run() {
+    let events = [
+        scenarios(&["list the items", "add an item"]),
+        gate(SHA),
+        scenario_report(SHA, 1, false, &["an old error"]),
+        scenario_report(SHA, 1, true, &[]),
+        scenario_report(SHA, 2, false, &["POST /items gives 500"]),
+        scenario_report(OTHER, 1, false, &["at another sha"]),
+        try_run(
+            SHA,
+            true,
+            &[
+                "outside every scenario",
+                "scenario 2 (add an item): POST /items gives 500",
+            ],
+        ),
+    ];
+    let state = fold(&events);
+    let run = &state.try_runs[0];
+    assert_eq!(
+        run.errors,
+        [
+            "outside every scenario",
+            "scenario 2 (add an item): POST /items gives 500"
+        ]
+    );
+    assert!(!run.ok);
+    let without_client_errors = fold(&[
+        scenarios(&["list the items", "add an item"]),
+        scenario_report(SHA, 2, false, &["POST /items gives 500"]),
+        try_run(SHA, true, &[]),
+    ]);
+    assert_eq!(
+        without_client_errors.try_runs[0].errors,
+        ["scenario 2 (add an item): POST /items gives 500"]
+    );
+}

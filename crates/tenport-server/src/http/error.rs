@@ -59,6 +59,12 @@ pub enum HttpError {
         missing: Vec<GateGap>,
         unproved: Vec<String>,
     },
+    #[error("{detail}")]
+    ScenarioWithoutRecords { detail: String, scenario: i64 },
+    #[error("{detail}")]
+    UnreportedScenarios { detail: String, scenarios: Vec<i64> },
+    #[error("{0}")]
+    TryFinished(String),
     #[error("{0}")]
     NoAgent(String),
     #[error("{0}")]
@@ -98,6 +104,9 @@ impl HttpError {
             | Self::EventConflict(_)
             | Self::EventRefused(_)
             | Self::GateRefused { .. }
+            | Self::ScenarioWithoutRecords { .. }
+            | Self::UnreportedScenarios { .. }
+            | Self::TryFinished(_)
             | Self::MachineBusy(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
@@ -129,6 +138,20 @@ impl HttpError {
         }
     }
 
+    fn scenario_refusal(&self) -> ScenarioRefusal {
+        match self {
+            Self::ScenarioWithoutRecords { scenario, .. } => ScenarioRefusal {
+                scenario: Some(*scenario),
+                scenarios: None,
+            },
+            Self::UnreportedScenarios { scenarios, .. } => ScenarioRefusal {
+                scenario: None,
+                scenarios: Some(scenarios.clone()),
+            },
+            _ => ScenarioRefusal::default(),
+        }
+    }
+
     fn code(&self) -> &'static str {
         match self {
             Self::NoRoute { .. } | Self::NotFound(_) => "not-found",
@@ -146,6 +169,9 @@ impl HttpError {
             Self::EventConflict(_) => "event-conflict",
             Self::EventRefused(_) => "event-refused",
             Self::GateRefused { .. } => "gate-refused",
+            Self::ScenarioWithoutRecords { .. } => "scenario-without-records",
+            Self::UnreportedScenarios { .. } => "unreported-scenarios",
+            Self::TryFinished(_) => "try-finished",
             Self::MachineBusy(_) => "machine-busy",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
@@ -221,6 +247,8 @@ pub struct Problem {
     code: &'static str,
     #[serde(flatten)]
     gate_refusal: GateRefusal,
+    #[serde(flatten)]
+    scenario_refusal: ScenarioRefusal,
 }
 
 #[derive(Default, Serialize, ToSchema)]
@@ -231,6 +259,16 @@ pub struct GateRefusal {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Only with code gate-refused: the behaviours of the intent without a proof.recorded"]
     unproved: Option<Vec<String>>,
+}
+
+#[derive(Default, Serialize, ToSchema)]
+pub struct ScenarioRefusal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "Only with code scenario-without-records: the scenario of the report, 1 for the first"]
+    scenario: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "Only with code unreported-scenarios: the scenarios without a report at the sha of the Try run"]
+    scenarios: Option<Vec<i64>>,
 }
 
 impl IntoResponse for HttpError {
@@ -246,6 +284,7 @@ impl IntoResponse for HttpError {
             detail: self.to_string(),
             code: self.code(),
             gate_refusal: self.gate_refusal(),
+            scenario_refusal: self.scenario_refusal(),
         };
         let retry_after = self.retry_after();
         let mut response = (
