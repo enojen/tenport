@@ -133,6 +133,7 @@ pub struct NewCheckRun {
     pub class: ClassName,
     pub sha: CommitSha,
     pub build_image: bool,
+    pub author: Option<Author>,
 }
 
 #[derive(Debug, Clone)]

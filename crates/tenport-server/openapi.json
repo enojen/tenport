@@ -1190,7 +1190,8 @@
           "author": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Author"
+                "$ref": "#/components/schemas/Author",
+                "description": "The git identity of a worker agent run (needed). A check run takes it too (optional), for the git identity of its `tenbox next`."
               },
               {
                 "type": "null"

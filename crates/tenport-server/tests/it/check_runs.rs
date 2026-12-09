@@ -140,6 +140,37 @@ async fn a_check_run_fills_the_template_from_tenbox_yaml_at_the_sha() {
 }
 
 #[tokio::test]
+async fn a_check_run_with_an_author_gets_the_git_name_and_email_in_its_job() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+    let mut body = check_run(&project);
+    body["author"] = json!({ "name": "Enes", "email": "1+enojen@users.noreply.github.com" });
+
+    let response = post_run(&server, &token, &body).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let job = &server.cluster.jobs()[0];
+    assert_eq!(env_value(job, "TENBOX_GIT_NAME"), "Enes");
+    assert_eq!(
+        env_value(job, "TENBOX_GIT_EMAIL"),
+        "1+enojen@users.noreply.github.com"
+    );
+}
+
+#[tokio::test]
+async fn a_check_run_without_an_author_leaves_the_git_name_and_email_empty() {
+    let (server, token, project) = server_with_project().await;
+    server.github.add_manifest(SHA, MANIFEST);
+
+    let response = post_run(&server, &token, &check_run(&project)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let job = &server.cluster.jobs()[0];
+    assert_eq!(env_value(job, "TENBOX_GIT_NAME"), "");
+    assert_eq!(env_value(job, "TENBOX_GIT_EMAIL"), "");
+}
+
+#[tokio::test]
 async fn a_check_run_takes_the_class_of_the_request_and_no_image_when_it_is_not_wanted() {
     let (server, token, project) = server_with_project().await;
     server.github.add_manifest(SHA, MANIFEST);
