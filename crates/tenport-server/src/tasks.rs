@@ -1,6 +1,7 @@
 mod model;
 mod state;
 mod store;
+mod try_rules;
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ pub use state::{
     ReviewItem, RuntimeFailure, ScenarioReport, SinceGate, TaskState, TryFailure, TryRecord,
     TryRun, WorktreeHead,
 };
+pub use try_rules::TryRefusal;
 
 const CHECK_FINISHED: &str = "check.finished";
 const CHECK_OUTPUT_LIMIT_BYTES: usize = 65536;
@@ -55,6 +57,18 @@ pub enum TasksError {
         missing: Vec<GateGap>,
         unproved: Vec<String>,
     },
+    #[error(
+        "scenario {scenario} of {task} has no call, query or log read of its own since the last gate.passed"
+    )]
+    ScenarioWithoutRecords { task: TaskId, scenario: i64 },
+    #[error("scenario {} of {task} has no report at {sha}", joined(scenarios))]
+    UnreportedScenarios {
+        task: TaskId,
+        sha: CommitSha,
+        scenarios: Vec<i64>,
+    },
+    #[error("{task} has a Try run at {sha} already; a sha has one Try run")]
+    TryFinished { task: TaskId, sha: CommitSha },
     #[error("{kind}: output is longer than {limit} bytes")]
     OutputTooLong { kind: &'static str, limit: usize },
     #[error(transparent)]
@@ -141,6 +155,7 @@ async fn record_events_of(
 ) -> Result<Recorded, TasksError> {
     require_allowed_events(&reported)?;
     require_member_of_all(db, sender.user, &reported).await?;
+    require_try_rules(db, &reported).await?;
     let entries: Vec<Entry> = reported
         .into_iter()
         .map(|reported| Entry {
@@ -225,6 +240,68 @@ pub struct GateSender<'a> {
 pub struct PassedGate {
     pub warnings: Vec<GateGap>,
     pub state: TaskState,
+}
+
+fn joined(scenarios: &[i64]) -> String {
+    let named: Vec<String> = scenarios.iter().map(i64::to_string).collect();
+    named.join(", ")
+}
+
+async fn require_try_rules(db: &Db, reported: &[Reported]) -> Result<(), TasksError> {
+    let mut checked = HashSet::new();
+    for sent in reported.iter().filter(|sent| sent.event.has_try_rules()) {
+        let subject = subject_of(sent);
+        if checked.insert(subject.clone()) {
+            require_try_rules_of_task(db, &subject, reported).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn require_try_rules_of_task(
+    db: &Db,
+    subject: &str,
+    reported: &[Reported],
+) -> Result<(), TasksError> {
+    let stored: Vec<Reported> = events::list_of_subject(db, subject, None, ALL_EVENTS)
+        .await?
+        .into_iter()
+        .filter_map(positioned_reported)
+        .map(|positioned| positioned.value)
+        .collect();
+    let stored_ids: HashSet<EventId> = stored.iter().map(|event| event.id).collect();
+    let mut state = state::fold(&stored);
+    let new_of_task = reported
+        .iter()
+        .filter(|sent| subject_of(sent) == subject && !stored_ids.contains(&sent.id));
+    for sent in new_of_task {
+        if let Some(refusal) = state.try_refusal(&sent.event) {
+            return Err(TasksError::of_try_refusal(sent.event.task(), refusal));
+        }
+        state.apply(sent);
+    }
+    Ok(())
+}
+
+fn subject_of(reported: &Reported) -> String {
+    model::task_subject(reported.event.project(), reported.event.task())
+}
+
+impl TasksError {
+    fn of_try_refusal(task: &TaskId, refusal: TryRefusal) -> Self {
+        let task = task.clone();
+        match refusal {
+            TryRefusal::ScenarioWithoutRecords { scenario } => {
+                Self::ScenarioWithoutRecords { task, scenario }
+            }
+            TryRefusal::UnreportedScenarios { sha, scenarios } => Self::UnreportedScenarios {
+                task,
+                sha,
+                scenarios,
+            },
+            TryRefusal::TryFinished { sha } => Self::TryFinished { task, sha },
+        }
+    }
 }
 
 fn named_gaps(missing: &[GateGap], unproved: &[String]) -> String {

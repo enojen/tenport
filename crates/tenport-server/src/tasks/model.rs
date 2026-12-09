@@ -112,6 +112,10 @@ pub enum TasksEvent {
 }
 
 impl TasksEvent {
+    pub fn has_try_rules(&self) -> bool {
+        matches!(self, Self::TryScenarioFinished(_) | Self::TryFinished(_))
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::TaskStarted(_) => "task.started",

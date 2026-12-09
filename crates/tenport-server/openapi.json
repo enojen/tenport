@@ -1993,6 +1993,9 @@
             "$ref": "#/components/schemas/GateRefusal"
           },
           {
+            "$ref": "#/components/schemas/ScenarioRefusal"
+          },
+          {
             "properties": {
               "code": {
                 "type": "string"
@@ -2647,15 +2650,41 @@
         ],
         "type": "object"
       },
+      "ScenarioRefusal": {
+        "properties": {
+          "scenario": {
+            "description": "Only with code scenario-without-records: the scenario of the report, 1 for the first",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scenarios": {
+            "description": "Only with code unreported-scenarios: the scenarios without a report at the sha of the Try run",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ScenarioReport": {
         "properties": {
           "errors": {
+            "description": "The errors of try.scenario_finished, then each ERROR and panic log line of the try.call_made events of its scenario since the last gate.passed, each once",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "ok": {
+            "description": "True when errors is empty; Tenport sets it, not the ok of try.scenario_finished",
             "type": "boolean"
           },
           "scenario": {
@@ -4083,12 +4112,14 @@
       "TryRun": {
         "properties": {
           "errors": {
+            "description": "The errors of try.finished, then the errors of the last try.scenario_finished of each scenario at its sha, each once",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "ok": {
+            "description": "True when errors is empty; Tenport sets it, not the ok of try.finished",
             "type": "boolean"
           },
           "sha": {
@@ -4420,7 +4451,7 @@
                 }
               }
             },
-            "description": "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused); nothing is stored"
+            "description": "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha (code try-finished). The rules read the events before it in the same request too; nothing is stored"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -10,6 +12,7 @@ use super::Reported;
 use super::model::{
     CheckFinished, CheckTier, CommitSha, RunsOn, TaskStarted, TasksEvent, TryCallMade, TryDbQueried,
 };
+use super::try_rules::{CallOfLines, log_errors, merged};
 use crate::events::EventId;
 use crate::runs::Branch;
 
@@ -49,6 +52,8 @@ pub struct SinceGate {
     pub runtime_failures_since_gate: Vec<RuntimeFailure>,
     pub review_since_gate: bool,
     pub pull_request_since_gate: bool,
+    #[serde(skip)]
+    pub log_errors_of_scenarios_since_gate: BTreeMap<i64, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -84,22 +89,26 @@ pub enum TryRecord {
     Scenarios { scenarios: Vec<String> },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct TryRun {
     #[schema(value_type = String)]
     pub sha: CommitSha,
+    #[doc = "True when errors is empty; Tenport sets it, not the ok of try.finished"]
     pub ok: bool,
+    #[doc = "The errors of try.finished, then the errors of the last try.scenario_finished of each scenario at its sha, each once"]
     pub errors: Vec<String>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ScenarioReport {
     #[schema(value_type = String)]
     pub sha: CommitSha,
     pub scenario: i64,
+    #[doc = "True when errors is empty; Tenport sets it, not the ok of try.scenario_finished"]
     pub ok: bool,
+    #[doc = "The errors of try.scenario_finished, then each ERROR and panic log line of the try.call_made events of its scenario since the last gate.passed, each once"]
     pub errors: Vec<String>,
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -252,6 +261,27 @@ struct WrittenTry {
 struct TryStep {
     started_at: Option<String>,
     scenario: Option<i64>,
+    method: Option<String>,
+    path: Option<String>,
+    #[serde(default)]
+    logs: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FinishedTry {
+    sha: CommitSha,
+    errors: Vec<String>,
+    #[serde(default)]
+    warnings: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FinishedScenario {
+    sha: CommitSha,
+    scenario: i64,
+    errors: Vec<String>,
+    #[serde(default)]
+    warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -266,7 +296,10 @@ struct CardAnswer {
     answer: String,
 }
 
-fn read<T: DeserializeOwned>(sha: Option<&CommitSha>, fields: &Map<String, Value>) -> Option<T> {
+pub(super) fn read<T: DeserializeOwned>(
+    sha: Option<&CommitSha>,
+    fields: &Map<String, Value>,
+) -> Option<T> {
     let mut all = fields.clone();
     if let Some(sha) = sha {
         all.insert("sha".to_owned(), Value::String(sha.to_string()));
@@ -275,7 +308,7 @@ fn read<T: DeserializeOwned>(sha: Option<&CommitSha>, fields: &Map<String, Value
 }
 
 impl TaskState {
-    fn apply(&mut self, reported: &Reported) {
+    pub(super) fn apply(&mut self, reported: &Reported) {
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
             TasksEvent::SessionStarted(e) => {
@@ -394,16 +427,40 @@ impl TaskState {
         }
     }
 
-    fn finish_try(&mut self, run: TryRun) {
+    fn finish_try(&mut self, finished: FinishedTry) {
+        let scenario_errors = self.scenario_outcome(&finished.sha).errors;
+        let errors = merged(finished.errors, scenario_errors);
+        let run = TryRun {
+            sha: finished.sha,
+            ok: errors.is_empty(),
+            errors,
+            warnings: finished.warnings,
+        };
         self.try_runs.push(run.clone());
         self.since_gate.try_runs_since_gate.push(run);
     }
 
     fn record_try_step(&mut self, step: TryStep) {
+        if let Some(scenario) = step.scenario {
+            self.keep_log_errors(scenario, &step);
+        }
         if let Some(started_at) = step.started_at {
             self.since_gate.try_record_times_since_gate.push(started_at);
         }
         self.record_scenario(step.scenario);
+    }
+
+    fn keep_log_errors(&mut self, scenario: i64, step: &TryStep) {
+        let call = CallOfLines {
+            method: step.method.as_deref(),
+            path: step.path.as_deref(),
+        };
+        let found = log_errors(&step.logs, &call);
+        self.since_gate
+            .log_errors_of_scenarios_since_gate
+            .entry(scenario)
+            .or_default()
+            .extend(found);
     }
 
     fn read_try_logs(&mut self, step: TryStep) {
@@ -416,7 +473,21 @@ impl TaskState {
         }
     }
 
-    fn finish_scenario(&mut self, report: ScenarioReport) {
+    fn finish_scenario(&mut self, finished: FinishedScenario) {
+        let log_errors = self
+            .since_gate
+            .log_errors_of_scenarios_since_gate
+            .get(&finished.scenario)
+            .cloned()
+            .unwrap_or_default();
+        let errors = merged(finished.errors, log_errors);
+        let report = ScenarioReport {
+            sha: finished.sha,
+            scenario: finished.scenario,
+            ok: errors.is_empty(),
+            errors,
+            warnings: finished.warnings,
+        };
         self.since_gate.scenario_reports_since_gate.push(report);
     }
 

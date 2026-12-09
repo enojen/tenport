@@ -271,7 +271,7 @@ pub struct Recorded {
         (status = OK, description = "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both", body = Recorded),
         (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused); nothing is stored", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha (code try-finished). The rules read the events before it in the same request too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn record_events(
@@ -532,6 +532,15 @@ impl From<TasksError> for HttpError {
                 missing: missing.clone(),
                 unproved: unproved.clone(),
             },
+            TasksError::ScenarioWithoutRecords { scenario, .. } => Self::ScenarioWithoutRecords {
+                detail: error.to_string(),
+                scenario,
+            },
+            TasksError::UnreportedScenarios { ref scenarios, .. } => Self::UnreportedScenarios {
+                detail: error.to_string(),
+                scenarios: scenarios.clone(),
+            },
+            TasksError::TryFinished { .. } => Self::TryFinished(error.to_string()),
             TasksError::Events(EventsError::Conflict { .. }) => {
                 Self::EventConflict(error.to_string())
             }
