@@ -42,7 +42,7 @@ async fn run() -> Result<(), String> {
         o.project.clone(),
         Arc::clone(&records),
     )));
-    let sidecar = api::router(Arc::new(Sidecar { records, database }));
+    let sidecar = api::router(Arc::new(Sidecar::new(records, database)));
     tracing::info!(
         "proxy on {} for {}, sidecar on {}",
         o.proxy_listen,
