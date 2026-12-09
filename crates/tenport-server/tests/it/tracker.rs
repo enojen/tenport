@@ -163,6 +163,8 @@ async fn a_clickup_task_is_read_with_its_comments_oldest_first() {
             "description": "**Why**\n\nTenbox needs it.",
             "url": "https://app.clickup.com/t/86c1abcde",
             "runs_on": "local",
+            "base": null,
+            "in_progress": false,
             "comments": [
                 { "author": "enojen", "date": "2025-12-02T09:00:00Z", "body": "first" },
                 { "author": "ali", "date": "2025-12-02T10:00:00Z", "body": "second" }

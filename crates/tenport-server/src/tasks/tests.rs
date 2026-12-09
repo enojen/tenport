@@ -112,10 +112,7 @@ async fn an_open_task_is_not_started_again() {
     assert!(
         matches!(
             error,
-            TasksError::Events(EventsError::Refused {
-                reason: "the task is open already",
-                ..
-            })
+            TasksError::TaskInProgress { ref task, branch: None } if task.as_str() == "TEN-1"
         ),
         "{error}"
     );
