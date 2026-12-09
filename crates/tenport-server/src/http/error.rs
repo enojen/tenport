@@ -10,6 +10,8 @@ use utoipa::openapi::schema::{ObjectBuilder, Type};
 use utoipa::openapi::{self, Content, Ref, RefOr, ResponseBuilder};
 use utoipa::{ToResponse, ToSchema};
 
+use crate::tasks::GateGap;
+
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +53,12 @@ pub enum HttpError {
     EventConflict(String),
     #[error("{0}")]
     EventRefused(String),
+    #[error("{detail}")]
+    GateRefused {
+        detail: String,
+        missing: Vec<GateGap>,
+        unproved: Vec<String>,
+    },
     #[error("{0}")]
     NoAgent(String),
     #[error("{0}")]
@@ -89,6 +97,7 @@ impl HttpError {
             Self::Conflict(_)
             | Self::EventConflict(_)
             | Self::EventRefused(_)
+            | Self::GateRefused { .. }
             | Self::MachineBusy(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
@@ -108,6 +117,18 @@ impl HttpError {
         }
     }
 
+    fn gate_refusal(&self) -> GateRefusal {
+        match self {
+            Self::GateRefused {
+                missing, unproved, ..
+            } => GateRefusal {
+                missing: Some(missing.clone()),
+                unproved: Some(unproved.clone()),
+            },
+            _ => GateRefusal::default(),
+        }
+    }
+
     fn code(&self) -> &'static str {
         match self {
             Self::NoRoute { .. } | Self::NotFound(_) => "not-found",
@@ -124,6 +145,7 @@ impl HttpError {
             Self::Conflict(_) => "conflict",
             Self::EventConflict(_) => "event-conflict",
             Self::EventRefused(_) => "event-refused",
+            Self::GateRefused { .. } => "gate-refused",
             Self::MachineBusy(_) => "machine-busy",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
@@ -197,6 +219,18 @@ pub struct Problem {
     status: u16,
     detail: String,
     code: &'static str,
+    #[serde(flatten)]
+    gate_refusal: GateRefusal,
+}
+
+#[derive(Default, Serialize, ToSchema)]
+pub struct GateRefusal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "Only with code gate-refused: the gaps of the gate that are not warnings, in the order of the work"]
+    missing: Option<Vec<GateGap>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "Only with code gate-refused: the behaviours of the intent without a proof.recorded"]
+    unproved: Option<Vec<String>>,
 }
 
 impl IntoResponse for HttpError {
@@ -211,6 +245,7 @@ impl IntoResponse for HttpError {
             status: status.as_u16(),
             detail: self.to_string(),
             code: self.code(),
+            gate_refusal: self.gate_refusal(),
         };
         let retry_after = self.retry_after();
         let mut response = (

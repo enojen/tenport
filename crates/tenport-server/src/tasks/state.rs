@@ -184,6 +184,24 @@ pub enum GateGap {
     Note,
 }
 
+impl GateGap {
+    pub fn is_warning(self) -> bool {
+        matches!(self, Self::Intent | Self::Note)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Intent => "intent",
+            Self::Proof => "proof",
+            Self::CleanWorktree => "clean-worktree",
+            Self::FastCheck => "fast-check",
+            Self::Review => "review",
+            Self::Try => "try",
+            Self::Note => "note",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub enum NextStep {
     #[serde(rename = "worker")]
@@ -498,7 +516,7 @@ impl TaskState {
     pub fn gate_gaps(&self, worktree: &WorktreeHead) -> Vec<GateGap> {
         let open = [
             (GateGap::Intent, self.intent.is_none()),
-            (GateGap::Proof, self.has_unproved_behaviour()),
+            (GateGap::Proof, !self.unproved_behaviours().is_empty()),
             (GateGap::CleanWorktree, !worktree.clean),
             (
                 GateGap::FastCheck,
@@ -514,16 +532,20 @@ impl TaskState {
             .collect()
     }
 
-    fn has_unproved_behaviour(&self) -> bool {
+    pub fn unproved_behaviours(&self) -> Vec<String> {
         let Some(intent) = &self.intent else {
-            return false;
+            return Vec::new();
         };
-        intent.behaviours.iter().any(|behaviour| {
-            !self
-                .proofs
-                .iter()
-                .any(|proof| proof.behaviour == *behaviour)
-        })
+        intent
+            .behaviours
+            .iter()
+            .filter(|behaviour| !self.is_proved(behaviour))
+            .cloned()
+            .collect()
+    }
+
+    fn is_proved(&self, behaviour: &str) -> bool {
+        self.proofs.iter().any(|proof| proof.behaviour == behaviour)
     }
 
     fn has_green_fast_check_at(&self, head: &CommitSha) -> bool {
