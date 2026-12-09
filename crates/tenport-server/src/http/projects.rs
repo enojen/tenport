@@ -11,6 +11,7 @@ use super::error::{HttpError, NotMember, NotProjectAdmin, PROBLEM_JSON, Problem}
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use crate::accounts::OrganizationId;
+use crate::description::Description;
 use crate::name::Name;
 use crate::projects::{
     self, ProjectId, ProjectSecret, ProjectsError, Repo, SecretState, SecretValue,
@@ -34,6 +35,9 @@ pub struct NewProject {
     name: Name,
     #[schema(value_type = String, example = "enojen/tenport")]
     repo: Repo,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, min_length = 1, max_length = 200)]
+    description: Option<Description>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -42,6 +46,7 @@ pub struct Project {
     organization: String,
     name: String,
     repo: String,
+    description: Option<String>,
 }
 
 #[utoipa::path(
@@ -64,6 +69,7 @@ pub async fn add_project(
         organization: body.organization,
         name: body.name,
         repo: body.repo,
+        description: body.description,
     };
     let project = projects::add(&state.db, &user.id, new).await?;
     Ok((StatusCode::CREATED, Json(project.into())))
@@ -103,6 +109,7 @@ impl From<projects::Project> for Project {
             organization: project.organization.to_string(),
             name: project.name.into(),
             repo: project.repo.into(),
+            description: project.description.map(Into::into),
         }
     }
 }

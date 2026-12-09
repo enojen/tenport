@@ -7,6 +7,7 @@ fn new_project(organization: &OrganizationId, name: &str) -> NewProject {
         organization: organization.clone(),
         name: Name::parse(name).unwrap(),
         repo: Repo::parse("enojen/tenport").unwrap(),
+        description: None,
     }
 }
 
