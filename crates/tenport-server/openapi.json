@@ -572,11 +572,18 @@
                 "type": "null"
               }
             ]
+          },
+          "unproved": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "step",
           "gaps",
+          "unproved",
           "state"
         ],
         "type": "object"
@@ -6993,7 +7000,7 @@
                 }
               }
             },
-            "description": "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events"
+            "description": "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events"
           },
           "400": {
             "content": {
