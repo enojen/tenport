@@ -403,6 +403,7 @@ pub struct FoldedTask {
     #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
     sha: Option<CommitSha>,
     gaps: Vec<GateGap>,
+    unproved: Vec<String>,
     card: Option<OpenCard>,
     failed_full_check: Option<LastCheck>,
     try_failure: Option<TryFailure>,
@@ -416,6 +417,7 @@ impl FoldedTask {
             step,
             sha: state.step_sha(step).cloned(),
             gaps: state.gate_gaps(worktree),
+            unproved: state.unproved_behaviours(),
             card: state.open_card(),
             failed_full_check: state.failed_full_check(worktree).cloned(),
             try_failure: state.try_failure(worktree),
@@ -431,7 +433,7 @@ impl FoldedTask {
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskWorktree),
     responses(
-        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events", body = FoldedTask),
+        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events", body = FoldedTask),
         (status = BAD_REQUEST, description = "Not a task id, a project id or a commit sha, or clean or full_checks is not true or false", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the state of another task or project", body = Problem, content_type = PROBLEM_JSON),
     ),

@@ -650,6 +650,32 @@ async fn the_state_of_a_task_needs_a_commit_sha_as_head() {
 }
 
 #[tokio::test]
+async fn the_state_of_a_task_gives_the_behaviours_of_the_intent_without_a_proof() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let intent = json!({ "goal": "g", "behaviours": ["b1", "b2"], "new_files": [] });
+    let proof = json!({ "behaviour": "b1", "file": "f", "test": "t", "failure": "x" });
+    let body = json!([
+        task_event_with(&event_id(1), "intent.written", &project, intent),
+        task_event_with(&event_id(2), "proof.recorded", &project, proof),
+    ]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
+
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let folded: Value = fold_task(&server, &token, &query)
+        .await
+        .json()
+        .await
+        .unwrap();
+
+    assert_eq!(folded["unproved"], json!(["b2"]));
+}
+
+#[tokio::test]
 async fn a_user_of_another_organization_may_not_read_the_state_of_a_task() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
