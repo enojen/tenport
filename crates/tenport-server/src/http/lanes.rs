@@ -18,6 +18,7 @@ use crate::lanes::{
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(list_lanes))
         .routes(routes!(read_lane))
         .routes(routes!(list_lane_events))
 }
@@ -40,6 +41,28 @@ pub struct Lane {
     #[schema(value_type = String, format = DateTime)]
     opened_at: OffsetDateTime,
     phases: Vec<Phase>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LaneSummary {
+    #[schema(example = "thin-tenbox")]
+    lane: String,
+    goal: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    opened_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    last_event_at: OffsetDateTime,
+    phases: Vec<PhaseSummary>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PhaseSummary {
+    #[schema(example = 1)]
+    phase: i64,
+    name: String,
+    state: PhaseState,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -75,6 +98,26 @@ pub struct StoredLaneEvent {
     at: OffsetDateTime,
     #[serde(flatten)]
     event: LanesEvent,
+}
+
+#[utoipa::path(
+    get,
+    path = "/lanes",
+    security(("bearer" = [])),
+    params(LaneOrganization),
+    responses(
+        (status = OK, description = "The lanes of the organization, the newest opened first. Each has its goal, the time it was opened, the time of its last event and its phases in order; no tasks and no handoff: GET /lanes/{lane} gives those", body = Vec<LaneSummary>),
+        (status = BAD_REQUEST, description = "Not an organization id", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn list_lanes(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(query): Query<LaneOrganization>,
+) -> Result<Json<Vec<LaneSummary>>, HttpError> {
+    let found = lanes::list(&state.db, &user.id, &query.organization).await?;
+    Ok(Json(found.into_iter().map(LaneSummary::from).collect()))
 }
 
 #[utoipa::path(
@@ -134,6 +177,28 @@ pub async fn list_lane_events(
     Ok(Paged::new(events, &page, &uri, |event| {
         event.position.to_string()
     }))
+}
+
+impl From<lanes::LaneSummary> for LaneSummary {
+    fn from(lane: lanes::LaneSummary) -> Self {
+        Self {
+            lane: lane.lane.into(),
+            goal: lane.goal.into(),
+            opened_at: lane.opened_at,
+            last_event_at: lane.last_event_at,
+            phases: lane.phases.into_iter().map(PhaseSummary::from).collect(),
+        }
+    }
+}
+
+impl From<lanes::PhaseSummary> for PhaseSummary {
+    fn from(phase: lanes::PhaseSummary) -> Self {
+        Self {
+            phase: phase.phase.get(),
+            name: phase.name.into(),
+            state: phase.state,
+        }
+    }
 }
 
 impl From<lanes::Lane> for Lane {

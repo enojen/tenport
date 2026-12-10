@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "select lanes.id as \"lane: LaneId\", lanes.goal as \"goal: LaneText\",\n                  lanes.opened_at as \"opened_at: OffsetDateTime\",\n                  coalesce((select max(events.at) from events\n                            where events.subject = 'lane:' || lanes.organization_id || '/' || lanes.id),\n                           lanes.opened_at) as \"last_event_at!: OffsetDateTime\"\n           from lanes where lanes.organization_id = ?\n           order by lanes.opened_at desc, lanes.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "lane: LaneId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "goal: LaneText",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "goal"
+          }
+        }
+      },
+      {
+        "name": "opened_at: OffsetDateTime",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "opened_at"
+          }
+        }
+      },
+      {
+        "name": "last_event_at!: OffsetDateTime",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "3a16bde6bfa7d51d90473e6538442abd4a2df84b806e3792ac0b9e78d1d80382"
+}

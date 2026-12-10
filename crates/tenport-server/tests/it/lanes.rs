@@ -466,3 +466,97 @@ async fn a_closed_issue_of_a_project_with_a_clickup_tracker_writes_nothing() {
 
     assert!(events_of_type(&server, "task.closed").await.is_empty());
 }
+
+fn lane_event_named(org: &Org, lane: &str, at: &str, kind: &str, fields: Value) -> Value {
+    let mut event = lane_event(org, kind, fields);
+    event["lane"] = json!(lane);
+    event["at"] = json!(at);
+    event
+}
+
+async fn list_lanes(server: &TestServer, token: &Token, organization: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(server.url(&format!("/lanes?organization={organization}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_lanes_of_an_organization_are_listed_newest_first_with_their_phases() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let other = org_in(&server).await;
+    let day = |n: u32| format!("2026-12-0{n}T10:00:00Z");
+    let events = vec![
+        lane_event_named(
+            &org,
+            "old-lane",
+            &day(1),
+            "lane.opened",
+            json!({ "goal": "Old goal" }),
+        ),
+        lane_event_named(
+            &org,
+            "new-lane",
+            &day(2),
+            "lane.opened",
+            json!({ "goal": "New goal" }),
+        ),
+        lane_event_named(
+            &org,
+            "new-lane",
+            &day(3),
+            "lane.phase_planned",
+            json!({ "phase": 1, "name": "First", "done_when": "Done" }),
+        ),
+        lane_event_named(
+            &org,
+            "new-lane",
+            &day(4),
+            "lane.phase_started",
+            json!({ "phase": 1 }),
+        ),
+    ];
+    post_ok(&server, &org, events).await;
+    let foreign = lane_event_named(
+        &other,
+        "other-lane",
+        &day(5),
+        "lane.opened",
+        json!({ "goal": "Not ours" }),
+    );
+    post_ok(&server, &other, vec![foreign]).await;
+    let response = list_lanes(&server, &org.token, &org.organization).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let lanes: Value = response.json().await.unwrap();
+    assert_eq!(
+        lanes,
+        json!([
+            {
+                "lane": "new-lane", "goal": "New goal",
+                "opened_at": "2026-12-02T10:00:00Z", "last_event_at": "2026-12-04T10:00:00Z",
+                "phases": [{ "phase": 1, "name": "First", "state": "started" }],
+            },
+            {
+                "lane": "old-lane", "goal": "Old goal",
+                "opened_at": "2026-12-01T10:00:00Z", "last_event_at": "2026-12-01T10:00:00Z",
+                "phases": [],
+            },
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_stranger_gets_the_same_answer_listing_lanes_as_reading_one() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let stranger = org_in(&server).await;
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    let read = get(&server, &stranger.token, &org.organization, "").await;
+    let list = list_lanes(&server, &stranger.token, &org.organization).await;
+    assert_eq!(list.status(), StatusCode::FORBIDDEN);
+    assert_eq!(list.status(), read.status());
+    assert_eq!(list.text().await.unwrap(), read.text().await.unwrap());
+}
