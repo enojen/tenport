@@ -897,6 +897,34 @@
         ],
         "type": "object"
       },
+      "LanePhaseSkipped": {
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "example": "The work moved to another lane",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "phase",
+          "reason"
+        ],
+        "type": "object"
+      },
       "LanePhaseStarted": {
         "properties": {
           "lane": {
@@ -1071,6 +1099,27 @@
                   "type": {
                     "enum": [
                       "lane.phase_finished"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LanePhaseSkipped"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.phase_skipped"
                     ],
                     "type": "string"
                   }
@@ -1752,6 +1801,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "skip_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/PhaseState"
           },
@@ -1775,7 +1830,8 @@
         "enum": [
           "planned",
           "started",
-          "finished"
+          "finished",
+          "skipped"
         ],
         "type": "string"
       },

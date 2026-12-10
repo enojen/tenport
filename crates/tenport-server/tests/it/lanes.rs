@@ -466,3 +466,77 @@ async fn a_closed_issue_of_a_project_with_a_clickup_tracker_writes_nothing() {
 
     assert!(events_of_type(&server, "task.closed").await.is_empty());
 }
+
+fn phase_skipped(org: &Org, phase: i64) -> Value {
+    lane_event(
+        org,
+        "lane.phase_skipped",
+        json!({ "phase": phase, "reason": "The work moved to another lane" }),
+    )
+}
+
+#[tokio::test]
+async fn a_planned_phase_and_a_started_phase_are_skipped_with_a_reason() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let started = lane_event(&org, "lane.phase_started", json!({ "phase": 2 }));
+    post_ok(
+        &server,
+        &org,
+        vec![
+            opened(&org),
+            planned(&org, 1),
+            planned(&org, 2),
+            planned(&org, 3),
+            started,
+        ],
+    )
+    .await;
+    post_ok(
+        &server,
+        &org,
+        vec![phase_skipped(&org, 1), phase_skipped(&org, 2)],
+    )
+    .await;
+    let lane = read_lane(&server, &org).await;
+    for index in 0..2 {
+        assert_eq!(lane["phases"][index]["state"], "skipped");
+        assert_eq!(
+            lane["phases"][index]["skip_reason"],
+            "The work moved to another lane"
+        );
+    }
+    assert_eq!(lane["phases"][2]["state"], "planned");
+    assert!(lane["phases"][2]["skip_reason"].is_null());
+}
+
+#[tokio::test]
+async fn a_skipped_phase_and_a_finished_phase_are_not_skipped() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let started = |phase: i64| lane_event(&org, "lane.phase_started", json!({ "phase": phase }));
+    let finished = lane_event(
+        &org,
+        "lane.phase_finished",
+        json!({ "phase": 2, "evidence": "PR #12 is merged" }),
+    );
+    post_ok(
+        &server,
+        &org,
+        vec![
+            opened(&org),
+            planned(&org, 1),
+            planned(&org, 2),
+            started(2),
+            finished,
+            phase_skipped(&org, 1),
+        ],
+    )
+    .await;
+    let again = post(&server, &org.token, vec![phase_skipped(&org, 1)]).await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+    let after_finish = post(&server, &org.token, vec![phase_skipped(&org, 2)]).await;
+    assert_eq!(after_finish.status(), StatusCode::CONFLICT);
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["phases"][1]["state"], "finished");
+}

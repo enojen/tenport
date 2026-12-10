@@ -50,6 +50,7 @@ pub struct Phase {
     done_when: String,
     state: PhaseState,
     evidence: Option<String>,
+    skip_reason: Option<String>,
     tasks: Vec<LaneTask>,
 }
 
@@ -156,6 +157,7 @@ impl From<lanes::Phase> for Phase {
             done_when: phase.done_when.into(),
             state: phase.state,
             evidence: phase.evidence.map(String::from),
+            skip_reason: phase.skip_reason.map(String::from),
             tasks: phase.tasks.into_iter().map(LaneTask::from).collect(),
         }
     }
