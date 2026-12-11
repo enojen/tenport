@@ -189,7 +189,8 @@ fn the_fold_of_no_events_is_empty_and_names_every_field_in_snake_case() {
             "review_since_gate": false,
             "pull_request_since_gate": false,
             "runs_on": "local",
-            "base": null
+            "base": null,
+            "worktree": null
         })
     );
 }

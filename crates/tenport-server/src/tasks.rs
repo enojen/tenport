@@ -75,6 +75,10 @@ pub enum TasksError {
         task: TaskId,
         branch: Option<Branch>,
     },
+    #[error(
+        "{task} has no head: send head and clean, or an event with them from the task worktree"
+    )]
+    NoWorktreeHead { task: TaskId },
     #[error("{kind}: output is longer than {limit} bytes")]
     OutputTooLong { kind: &'static str, limit: usize },
     #[error(transparent)]
@@ -232,6 +236,16 @@ pub async fn fold_task(
     Ok(state::fold(
         events.iter().map(|positioned| &positioned.value),
     ))
+}
+
+pub fn worktree_of(
+    state: &TaskState,
+    task: &TaskId,
+    given: Option<WorktreeHead>,
+) -> Result<WorktreeHead, TasksError> {
+    given
+        .or_else(|| state.worktree.clone())
+        .ok_or_else(|| TasksError::NoWorktreeHead { task: task.clone() })
 }
 
 pub async fn pass_gate(

@@ -194,6 +194,31 @@ impl TasksEvent {
         }
     }
 
+    pub fn fields(&self) -> Option<&Map<String, Value>> {
+        match self {
+            Self::SessionStarted(SessionStarted { fields, .. })
+            | Self::SessionStopped(SessionStopped { fields, .. })
+            | Self::IntentWritten(IntentWritten { fields, .. })
+            | Self::DecisionMade(DecisionMade { fields, .. })
+            | Self::NoteAdded(NoteAdded { fields, .. })
+            | Self::CheckFinished(CheckFinished { fields, .. })
+            | Self::ProofRecorded(ProofRecorded { fields, .. })
+            | Self::ReviewFinished(ReviewFinished { fields, .. })
+            | Self::TryWritten(TryWritten { fields, .. })
+            | Self::GatePassed(GatePassed { fields, .. })
+            | Self::TryFinished(TryFinished { fields, .. })
+            | Self::TryCallMade(TryCallMade { fields, .. })
+            | Self::TryDbQueried(TryDbQueried { fields, .. })
+            | Self::TryLogsRead(TryLogsRead { fields, .. })
+            | Self::TryScenarioFinished(TryScenarioFinished { fields, .. })
+            | Self::RuntimeFailed(RuntimeFailed { fields, .. })
+            | Self::CardOpened(CardOpened { fields, .. })
+            | Self::CardAnswered(CardAnswered { fields, .. })
+            | Self::CardExpired(CardExpired { fields, .. }) => Some(fields),
+            _ => None,
+        }
+    }
+
     pub fn task(&self) -> &TaskId {
         match self {
             Self::TaskStarted(started) => &started.task,
