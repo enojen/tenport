@@ -948,6 +948,39 @@
         ],
         "type": "object"
       },
+      "LaneSummary": {
+        "properties": {
+          "goal": {
+            "type": "string"
+          },
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "last_event_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PhaseSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lane",
+          "goal",
+          "opened_at",
+          "last_event_at",
+          "phases"
+        ],
+        "type": "object"
+      },
       "LaneTask": {
         "properties": {
           "project": {
@@ -1834,6 +1867,27 @@
           "skipped"
         ],
         "type": "string"
+      },
+      "PhaseSummary": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PhaseState"
+          }
+        },
+        "required": [
+          "phase",
+          "name",
+          "state"
+        ],
+        "type": "object"
       },
       "PrCiFinished": {
         "properties": {
@@ -4712,6 +4766,71 @@
             "$ref": "#/components/responses/Unavailable"
           }
         }
+      }
+    },
+    "/lanes": {
+      "get": {
+        "operationId": "list_lanes",
+        "parameters": [
+          {
+            "example": "o-k3x9qa",
+            "in": "query",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LaneSummary"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The lanes of the organization, the newest opened first. Each has its goal, the time it was opened, the time of its last event and its phases in order; no tasks and no handoff: GET /lanes/{lane} gives those"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an organization id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/lanes/{lane}": {

@@ -313,6 +313,22 @@ pub struct Phase {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSummary {
+    pub lane: LaneId,
+    pub goal: LaneText,
+    pub opened_at: OffsetDateTime,
+    pub last_event_at: OffsetDateTime,
+    pub phases: Vec<PhaseSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhaseSummary {
+    pub phase: PhaseNumber,
+    pub name: Name,
+    pub state: PhaseState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneTask {
     pub project: ProjectId,
     pub project_name: Name,

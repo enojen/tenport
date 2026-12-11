@@ -17,6 +17,20 @@ pub struct LaneRow {
     pub opened_at: OffsetDateTime,
 }
 
+pub struct LaneSummaryRow {
+    pub lane: LaneId,
+    pub goal: LaneText,
+    pub opened_at: OffsetDateTime,
+    pub last_event_at: OffsetDateTime,
+}
+
+pub struct PhaseSummaryRow {
+    pub lane: LaneId,
+    pub phase: PhaseNumber,
+    pub name: Name,
+    pub state: PhaseState,
+}
+
 pub struct PhaseRow {
     pub phase: PhaseNumber,
     pub name: Name,
@@ -264,6 +278,41 @@ pub async fn list_tasks_of_lane(
            order by lane_tasks.phase, lane_tasks.added_at, lane_tasks.task_id"#,
         organization,
         lane,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn list_lanes_of_organization(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+) -> Result<Vec<LaneSummaryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        LaneSummaryRow,
+        r#"select lanes.id as "lane: LaneId", lanes.goal as "goal: LaneText",
+                  lanes.opened_at as "opened_at: OffsetDateTime",
+                  coalesce((select max(events.at) from events
+                            where events.subject = 'lane:' || lanes.organization_id || '/' || lanes.id),
+                           lanes.opened_at) as "last_event_at!: OffsetDateTime"
+           from lanes where lanes.organization_id = ?
+           order by lanes.opened_at desc, lanes.id"#,
+        organization,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn list_phases_of_organization(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+) -> Result<Vec<PhaseSummaryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PhaseSummaryRow,
+        r#"select lane_id as "lane: LaneId", phase as "phase: PhaseNumber",
+                  name as "name: Name", state as "state: PhaseState"
+           from lane_phases where organization_id = ?
+           order by lane_id, phase"#,
+        organization,
     )
     .fetch_all(executor)
     .await

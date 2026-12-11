@@ -17,8 +17,9 @@ use crate::events::{
 
 pub use model::{
     Lane, LaneDecisionMade, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneTask,
+    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
     LaneTaskAdded, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
+    PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -96,6 +97,39 @@ pub async fn find(
             .map(|phase| phase_with_tasks(phase, &tasks))
             .collect(),
     })
+}
+
+pub async fn list(
+    db: &Db,
+    user: &UserId,
+    organization: &OrganizationId,
+) -> Result<Vec<LaneSummary>, LanesError> {
+    require_member(db, user, organization).await?;
+    let lanes = store::list_lanes_of_organization(db, organization).await?;
+    let phases = store::list_phases_of_organization(db, organization).await?;
+    Ok(lanes
+        .into_iter()
+        .map(|row| lane_summary(row, &phases))
+        .collect())
+}
+
+fn lane_summary(row: store::LaneSummaryRow, phases: &[store::PhaseSummaryRow]) -> LaneSummary {
+    let own_phases = phases
+        .iter()
+        .filter(|phase| phase.lane == row.lane)
+        .map(|phase| PhaseSummary {
+            phase: phase.phase,
+            name: phase.name.clone(),
+            state: phase.state,
+        })
+        .collect();
+    LaneSummary {
+        lane: row.lane,
+        goal: row.goal,
+        opened_at: row.opened_at,
+        last_event_at: row.last_event_at,
+        phases: own_phases,
+    }
 }
 
 fn phase_with_tasks(row: store::PhaseRow, tasks: &[store::LaneTaskRow]) -> Phase {
