@@ -38,6 +38,7 @@ pub struct TaskState {
     pub runs_on: RunsOn,
     #[schema(value_type = Option<String>)]
     pub base: Option<Branch>,
+    pub worktree: Option<WorktreeHead>,
     #[serde(flatten)]
     pub since_gate: SinceGate,
 }
@@ -225,8 +226,9 @@ pub enum NextStep {
     None,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct WorktreeHead {
+    #[schema(value_type = String)]
     pub head: CommitSha,
     pub clean: bool,
 }
@@ -309,6 +311,7 @@ pub(super) fn read<T: DeserializeOwned>(
 
 impl TaskState {
     pub(super) fn apply(&mut self, reported: &Reported) {
+        self.keep_worktree(&reported.event);
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
             TasksEvent::SessionStarted(e) => {
@@ -361,6 +364,12 @@ impl TaskState {
             }
             TasksEvent::PrOpened(_) => self.since_gate.pull_request_since_gate = true,
             _ => {}
+        }
+    }
+
+    fn keep_worktree(&mut self, event: &TasksEvent) {
+        if let Some(worktree) = event.fields().and_then(|fields| read(None, fields)) {
+            self.worktree = Some(worktree);
         }
     }
 

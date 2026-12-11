@@ -675,6 +675,83 @@ async fn the_state_of_a_task_gives_the_behaviours_of_the_intent_without_a_proof(
     assert_eq!(folded["unproved"], json!(["b2"]));
 }
 
+const OTHER_HEAD: &str = "1111111111111111111111111111111111111111";
+
+async fn folded_json(server: &TestServer, token: &Token, query: &str) -> Value {
+    fold_task(server, token, query).await.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_state_without_a_head_uses_the_head_of_the_last_event_that_has_one() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let note = json!({ "text": "n", "head": OTHER_HEAD, "clean": true });
+    let check = json!({ "sha": HEAD, "tier": "fast", "ok": true, "summary": "s", "head": HEAD, "clean": true });
+    let card = json!({ "question": "q", "options": ["a", "b"] });
+    let body = json!([
+        task_event_with(&event_id(1), "note.added", &project, note),
+        task_event_with(&event_id(2), "check.finished", &project, check),
+        task_event_with(&event_id(3), "card.opened", &project, card),
+    ]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
+
+    let without_head = folded_json(
+        &server,
+        &token,
+        &format!("project={project}&full_checks=true"),
+    )
+    .await;
+    let at_head = folded_json(
+        &server,
+        &token,
+        &format!("project={project}&head={HEAD}&clean=true&full_checks=true"),
+    )
+    .await;
+    let at_other_head = folded_json(
+        &server,
+        &token,
+        &format!("project={project}&head={OTHER_HEAD}&clean=true&full_checks=true"),
+    )
+    .await;
+
+    assert_eq!(without_head, at_head);
+    assert_ne!(without_head["gaps"], at_other_head["gaps"]);
+}
+
+#[tokio::test]
+async fn the_state_without_a_head_is_refused_when_no_event_has_one() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+
+    let response = fold_task(
+        &server,
+        &token,
+        &format!("project={project}&full_checks=true"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], json!("no-worktree-head"));
+}
+
+#[tokio::test]
+async fn the_state_with_a_head_and_no_clean_is_refused() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+
+    let query = format!("project={project}&head={HEAD}&full_checks=true");
+    let response = fold_task(&server, &token, &query).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn a_user_of_another_organization_may_not_read_the_state_of_a_task() {
     let server = TestServer::start().await;
