@@ -102,3 +102,25 @@ async fn a_pull_request_that_fails_does_not_stop_the_others() {
 
     assert_eq!(events_of_type(&server, "pr.merged").await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_merge_of_a_task_that_is_closed_already_writes_no_second_task_closed() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    let closed = json!([{
+        "id": "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f50",
+        "at": "2026-12-04T12:00:00Z",
+        "type": "task.closed",
+        "project": project,
+        "task": "TEN-301"
+    }]);
+    post_events(&server, &token, closed).await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+
+    refresh_open_pull_requests(&server).await;
+
+    assert_eq!(events_of_type(&server, "pr.merged").await.len(), 1);
+    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+}

@@ -127,6 +127,18 @@ pub enum LaneTaskState {
     Closed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneTaskProgress {
+    NotStarted,
+    Waiting,
+    Working,
+    Asking,
+    PrOpen,
+    Merged,
+    Closed,
+}
+
 pub fn lane_subject(organization: &OrganizationId, lane: &LaneId) -> String {
     format!("lane:{organization}/{lane}")
 }
@@ -336,4 +348,5 @@ pub struct LaneTask {
     pub title: Option<Name>,
     pub url: Option<TrackerUrl>,
     pub state: LaneTaskState,
+    pub progress: LaneTaskProgress,
 }
