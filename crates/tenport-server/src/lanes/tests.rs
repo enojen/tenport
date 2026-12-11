@@ -27,9 +27,8 @@ fn a_phase_number_starts_at_one() {
     assert_eq!(PhaseNumber::parse(1).unwrap().get(), 1);
 }
 
-#[test]
-fn a_closed_task_is_closed_even_with_no_start() {
-    let row = |started, closed| store::LaneTaskRow {
+fn lane_task_row(started: bool, closed: bool) -> store::LaneTaskRow {
+    store::LaneTaskRow {
         phase: PhaseNumber::parse(1).unwrap(),
         project: crate::projects::ProjectId::parse("k3x9qa").unwrap(),
         project_name: crate::name::Name::parse("Tenport").unwrap(),
@@ -38,11 +37,51 @@ fn a_closed_task_is_closed_even_with_no_start() {
         url: None,
         started,
         closed,
-    };
+        asking: false,
+        pr_open: false,
+        pr_merged: false,
+    }
+}
+
+#[test]
+fn a_closed_task_is_closed_even_with_no_start() {
+    let state = |started, closed| lane_task_state(&lane_task_row(started, closed));
+    assert_eq!(state(false, false), LaneTaskState::NotStarted);
+    assert_eq!(state(true, false), LaneTaskState::Started);
+    assert_eq!(state(true, true), LaneTaskState::Closed);
+}
+
+#[test]
+fn the_progress_of_a_task_is_the_furthest_of_its_events() {
+    let progress = |row| lane_task_progress(&row);
+    let started = lane_task_row(true, false);
     assert_eq!(
-        lane_task_state(&row(false, false)),
-        LaneTaskState::NotStarted
+        progress(lane_task_row(false, false)),
+        LaneTaskProgress::NotStarted
     );
-    assert_eq!(lane_task_state(&row(true, false)), LaneTaskState::Started);
-    assert_eq!(lane_task_state(&row(true, true)), LaneTaskState::Closed);
+    assert_eq!(
+        progress(lane_task_row(false, true)),
+        LaneTaskProgress::Closed
+    );
+    assert_eq!(progress(started), LaneTaskProgress::Working);
+    let asking = store::LaneTaskRow {
+        asking: true,
+        ..lane_task_row(true, false)
+    };
+    assert_eq!(progress(asking), LaneTaskProgress::Asking);
+    let pr_open = store::LaneTaskRow {
+        pr_open: true,
+        ..lane_task_row(true, false)
+    };
+    assert_eq!(progress(pr_open), LaneTaskProgress::PrOpen);
+    let merged = store::LaneTaskRow {
+        pr_merged: true,
+        ..lane_task_row(true, false)
+    };
+    assert_eq!(progress(merged), LaneTaskProgress::Merged);
+    let closed = store::LaneTaskRow {
+        pr_merged: true,
+        ..lane_task_row(true, true)
+    };
+    assert_eq!(progress(closed), LaneTaskProgress::Closed);
 }

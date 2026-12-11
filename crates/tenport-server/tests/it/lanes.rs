@@ -4,6 +4,9 @@ use tenport_server::accounts::{Role, Token};
 use uuid::Uuid;
 
 use crate::github_webhooks::{events_of_type, post_webhook};
+use crate::pull_requests::{
+    HEAD, MERGE_COMMIT, PULL_REQUEST_WORKFLOW, REPO, post_pull_request, wanted,
+};
 use crate::server::TestServer;
 use crate::tracker::{post_task, with_clickup_tracker};
 
@@ -168,13 +171,13 @@ async fn a_lane_shows_its_phases_in_order_with_the_state_of_each_task() {
     assert_eq!(
         phases[0]["tasks"],
         json!([
-            { "project": org.project, "project_name": "Tenport", "task": "TEN-1", "title": "Make the lane readable", "url": "https://github.com/enojen/tenport/issues/1", "state": "started" },
-            { "project": org.project, "project_name": "Tenport", "task": "TEN-2", "title": null, "url": null, "state": "closed" },
+            { "project": org.project, "project_name": "Tenport", "task": "TEN-1", "title": "Make the lane readable", "url": "https://github.com/enojen/tenport/issues/1", "state": "started", "progress": "working" },
+            { "project": org.project, "project_name": "Tenport", "task": "TEN-2", "title": null, "url": null, "state": "closed", "progress": "closed" },
         ])
     );
     assert_eq!(
         phases[1]["tasks"],
-        json!([{ "project": org.project, "project_name": "Tenport", "task": "TEN-3", "title": null, "url": null, "state": "not_started" }])
+        json!([{ "project": org.project, "project_name": "Tenport", "task": "TEN-3", "title": null, "url": null, "state": "not_started", "progress": "not_started" }])
     );
 }
 
@@ -687,4 +690,90 @@ async fn a_task_started_after_post_tasks_keeps_its_title_and_url() {
     assert_eq!(task["state"], "started");
     assert_eq!(task["title"], "Made through Tenport");
     assert_eq!(task["url"], made["url"]);
+}
+
+fn started_with_branch(org: &Org, task: &str) -> Value {
+    let mut started = task_event(org, "task.started", task);
+    started["branch"] = json!(task);
+    started["base"] = json!("main");
+    started
+}
+
+fn check_finished(org: &Org, task: &str, tier: &str) -> Value {
+    let mut check = task_event(org, "check.finished", task);
+    check["tier"] = json!(tier);
+    check["ok"] = json!(true);
+    check["sha"] = json!(HEAD);
+    check["summary"] = json!("all check(s) pass");
+    check
+}
+
+fn card_opened(org: &Org, task: &str) -> Value {
+    let mut card = task_event(org, "card.opened", task);
+    card["question"] = json!("Which name?");
+    card["options"] = json!(["a", "b"]);
+    card
+}
+
+fn card_answered(org: &Org, task: &str, card: &Value) -> Value {
+    let mut answered = task_event(org, "card.answered", task);
+    answered["card"] = card["id"].clone();
+    answered["answer"] = json!("a");
+    answered
+}
+
+async fn progress_of_first_task(server: &TestServer, org: &Org) -> Value {
+    let lane = read_lane(server, org).await;
+    lane["phases"][0]["tasks"][0]["progress"].clone()
+}
+
+#[tokio::test]
+async fn the_progress_of_a_lane_task_follows_its_events_until_the_merge_closes_it() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let phase_started = lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        &server,
+        &org,
+        vec![opened(&org), planned(&org, 1), phase_started],
+    )
+    .await;
+    post_ok(&server, &org, vec![task_added(&org, 1, "TEN-301")]).await;
+    assert_eq!(progress_of_first_task(&server, &org).await, "not_started");
+
+    server.github.add_workflow("ci.yml", PULL_REQUEST_WORKFLOW);
+    server.github.install(REPO);
+    server.github.push_branch("TEN-301", HEAD);
+    let checks = vec![
+        started_with_branch(&org, "TEN-301"),
+        check_finished(&org, "TEN-301", "fast"),
+        check_finished(&org, "TEN-301", "full"),
+    ];
+    post_ok(&server, &org, checks).await;
+    assert_eq!(progress_of_first_task(&server, &org).await, "working");
+
+    let card = card_opened(&org, "TEN-301");
+    post_ok(&server, &org, vec![card.clone()]).await;
+    assert_eq!(progress_of_first_task(&server, &org).await, "asking");
+
+    post_ok(&server, &org, vec![card_answered(&org, "TEN-301", &card)]).await;
+    assert_eq!(progress_of_first_task(&server, &org).await, "working");
+
+    let wanted = wanted(&org.project, "Adds it.", false);
+    let response = post_pull_request(&server, &org.token, wanted).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(progress_of_first_task(&server, &org).await, "pr_open");
+
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+    server
+        .pull_requests
+        .refresh_open_pull_requests(&server.db)
+        .await
+        .unwrap();
+    let lane = read_lane(&server, &org).await;
+    let task = &lane["phases"][0]["tasks"][0];
+    assert_eq!(task["state"], "closed");
+    assert_eq!(task["progress"], "closed");
+    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
 }

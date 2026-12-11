@@ -49,6 +49,9 @@ pub struct LaneTaskRow {
     pub url: Option<TrackerUrl>,
     pub started: bool,
     pub closed: bool,
+    pub asking: bool,
+    pub pr_open: bool,
+    pub pr_merged: bool,
 }
 
 pub async fn insert_lane(
@@ -269,7 +272,23 @@ pub async fn list_tasks_of_lane(
                   tasks.title as "title: Name",
                   tasks.url as "url: TrackerUrl",
                   tasks.started_at is not null as "started!: bool",
-                  tasks.closed_at is not null as "closed!: bool"
+                  tasks.closed_at is not null as "closed!: bool",
+                  exists (select 1 from events as opened
+                          where opened.subject = 'task:' || lane_tasks.project_id || '/' || lane_tasks.task_id
+                            and opened.type = 'card.opened'
+                            and not exists (select 1 from events as answered
+                                            where answered.subject = opened.subject
+                                              and answered.type = 'card.answered'
+                                              and json_extract(answered.body, '$.card') = opened.id)
+                         ) as "asking!: bool",
+                  exists (select 1 from pull_requests
+                          where pull_requests.project_id = lane_tasks.project_id
+                            and pull_requests.task_id = lane_tasks.task_id
+                            and pull_requests.state = 'open') as "pr_open!: bool",
+                  exists (select 1 from pull_requests
+                          where pull_requests.project_id = lane_tasks.project_id
+                            and pull_requests.task_id = lane_tasks.task_id
+                            and pull_requests.state = 'merged') as "pr_merged!: bool"
            from lane_tasks
            join projects on projects.id = lane_tasks.project_id
            left join tasks on tasks.project_id = lane_tasks.project_id

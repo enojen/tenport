@@ -4,8 +4,8 @@ use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
 use crate::events::{self, Actor, Event};
 use crate::tasks::{
-    CommitSha, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged, PrMerged,
-    PrReadyForReview, PrSynchronized, TasksEvent,
+    self, CommitSha, PrCiFinished, PrClosed, PrConvertedToDraft, PrMergeableChanged, PrMerged,
+    PrReadyForReview, PrSynchronized, TaskClosed, TasksEvent,
 };
 
 impl PullRequests {
@@ -55,10 +55,20 @@ impl PullRequests {
         if !is_open(pr) {
             return Ok(pr.clone());
         }
-        let end = end_of(pulls, pr, pull).await?;
-        self.record_new_events(db, pr, |stored| {
-            is_open(stored).then_some(end).into_iter().collect()
-        })
+        let mut ends = vec![end_of(pulls, pr, pull).await?];
+        if is_merged(&ends[0]) && is_task_open(db, pr).await? {
+            ends.push(TasksEvent::TaskClosed(TaskClosed {
+                project: pr.project.clone(),
+                task: pr.task.clone(),
+            }));
+        }
+        self.record_new_events(
+            db,
+            pr,
+            |stored| {
+                if is_open(stored) { ends } else { Vec::new() }
+            },
+        )
         .await
     }
 
@@ -201,4 +211,13 @@ async fn merged(
         merge_commit_sha: commit_sha(merge_commit)?,
         head_in_base: pulls.is_in_base(&pull.base.name, &pull.head.sha).await?,
     })
+}
+
+fn is_merged(event: &TasksEvent) -> bool {
+    matches!(event, TasksEvent::PrMerged(_))
+}
+
+async fn is_task_open(db: &Db, pr: &PullRequest) -> Result<bool, PullRequestsError> {
+    let task = tasks::find_task(db, &pr.project, &pr.task).await?;
+    Ok(task.is_none_or(|task| task.in_progress))
 }

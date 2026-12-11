@@ -983,6 +983,9 @@
       },
       "LaneTask": {
         "properties": {
+          "progress": {
+            "$ref": "#/components/schemas/LaneTaskProgress"
+          },
           "project": {
             "type": "string"
           },
@@ -1013,7 +1016,8 @@
           "project",
           "project_name",
           "task",
-          "state"
+          "state",
+          "progress"
         ],
         "type": "object"
       },
@@ -1048,6 +1052,18 @@
           "task"
         ],
         "type": "object"
+      },
+      "LaneTaskProgress": {
+        "enum": [
+          "not_started",
+          "waiting",
+          "working",
+          "asking",
+          "pr_open",
+          "merged",
+          "closed"
+        ],
+        "type": "string"
       },
       "LaneTaskState": {
         "enum": [
@@ -4910,7 +4926,7 @@
                 }
               }
             },
-            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed"
+            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (never given yet: the task order does not exist); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
           },
           "400": {
             "content": {
