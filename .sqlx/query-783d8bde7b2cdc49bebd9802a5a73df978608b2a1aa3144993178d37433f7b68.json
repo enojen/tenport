@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select phase as \"phase: PhaseNumber\", name as \"name: _\", done_when as \"done_when: _\",\n                  state as \"state: PhaseState\", evidence as \"evidence: _\"\n           from lane_phases where organization_id = ? and lane_id = ?\n           order by phase",
+  "query": "select phase as \"phase: PhaseNumber\", name as \"name: _\", done_when as \"done_when: _\",\n                  state as \"state: PhaseState\", evidence as \"evidence: _\",\n                  skip_reason as \"skip_reason: _\"\n           from lane_phases where organization_id = ? and lane_id = ?\n           order by phase",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "evidence"
           }
         }
+      },
+      {
+        "name": "skip_reason: _",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_phases",
+            "name": "skip_reason"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,8 +78,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "bba52a6cc59f0f7ef95ac99239920218dcc28aa8f6ed4b49d72b9ed474ad214a"
+  "hash": "783d8bde7b2cdc49bebd9802a5a73df978608b2a1aa3144993178d37433f7b68"
 }
