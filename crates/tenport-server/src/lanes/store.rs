@@ -268,7 +268,7 @@ pub async fn list_tasks_of_lane(
                   lane_tasks.task_id as "task: TaskId",
                   tasks.title as "title: Name",
                   tasks.url as "url: TrackerUrl",
-                  tasks.id is not null as "started!: bool",
+                  tasks.started_at is not null as "started!: bool",
                   tasks.closed_at is not null as "closed!: bool"
            from lane_tasks
            join projects on projects.id = lane_tasks.project_id

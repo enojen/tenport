@@ -2,11 +2,32 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::model::{
-    StartedTask, TaskClosed, TaskDeleted, TaskId, TaskStarted, TrackerStatusChange,
+    StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskStarted, TrackerStatusChange,
     TrackerStatusChanged, TrackerTaskStatus,
 };
 use crate::events::{EventId, Stamp};
 use crate::projects::ProjectId;
+
+pub async fn insert_created_task(
+    conn: &mut SqliteConnection,
+    created: &TaskCreated,
+    stamp: &Stamp<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "insert into tasks (project_id, id, title, url, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?)
+         on conflict (project_id, id) do nothing",
+        created.project,
+        created.task,
+        created.title,
+        created.url,
+        stamp.at,
+        stamp.actor,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
 
 pub async fn insert_task(
     conn: &mut SqliteConnection,
@@ -14,13 +35,16 @@ pub async fn insert_task(
     stamp: &Stamp<'_>,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
-        "insert into tasks (project_id, id, title, url, branch, base, runs_on, created_at, created_by)
-         values (?, ?, ?, ?, ?, ?, coalesce(?, 'local'), ?, ?)
+        "insert into tasks (project_id, id, title, url, branch, base, runs_on, created_at, created_by, started_at)
+         values (?, ?, ?, ?, ?, ?, coalesce(?, 'local'), ?, ?, ?)
          on conflict (project_id, id) do update set closed_at = null, closed_by = null,
+             title = coalesce(excluded.title, tasks.title),
+             url = coalesce(excluded.url, tasks.url),
              branch = coalesce(excluded.branch, tasks.branch),
              base = coalesce(excluded.base, tasks.base),
-             runs_on = excluded.runs_on
-         where tasks.closed_at is not null",
+             runs_on = excluded.runs_on,
+             started_at = coalesce(tasks.started_at, excluded.started_at)
+         where tasks.closed_at is not null or tasks.started_at is null",
         started.project,
         started.task,
         started.title,
@@ -30,6 +54,7 @@ pub async fn insert_task(
         started.runs_on,
         stamp.at,
         stamp.actor,
+        stamp.at,
     )
     .execute(conn)
     .await?;
@@ -44,7 +69,7 @@ pub async fn find_task(
     sqlx::query_as!(
         StartedTask,
         r#"select title as "title: _", branch as "branch: _", base as "base: _",
-                  runs_on as "runs_on: _", closed_at is null as "in_progress!: bool"
+                  runs_on as "runs_on: _", closed_at is null and started_at is not null as "in_progress!: bool"
            from tasks where project_id = ? and id = ?"#,
         project,
         task,
@@ -77,8 +102,8 @@ pub async fn insert_or_close_task(
     stamp: &Stamp<'_>,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
-        "insert into tasks (project_id, id, created_at, created_by, closed_at, closed_by)
-         values (?, ?, ?, ?, ?, ?)
+        "insert into tasks (project_id, id, created_at, created_by, started_at, closed_at, closed_by)
+         values (?, ?, ?, ?, ?, ?, ?)
          on conflict (project_id, id) do update set closed_at = excluded.closed_at,
              closed_by = excluded.closed_by
          where tasks.closed_at is null",
@@ -86,6 +111,7 @@ pub async fn insert_or_close_task(
         closed.task,
         stamp.at,
         stamp.actor,
+        stamp.at,
         stamp.at,
         stamp.actor,
     )

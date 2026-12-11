@@ -19,10 +19,11 @@ use crate::projects::ProjectId;
 use crate::task_archives::TaskArchiveState;
 use crate::tasks::{
     self, CommitSha, GateGap, GateSender, LastCheck, NextStep, OpenCard, Reported, RunsOn,
-    StartedTask, TaskId, TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
+    StartedTask, TaskCreated, TaskId, TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
 };
 use crate::tracker::{
     CreatedTrackerTask, Label, NewTrackerTask, TrackerComment, TrackerError, TrackerTask,
+    TrackerUrl,
 };
 
 const MIXED_EVENTS: &str = "send task events and lane events in separate requests";
@@ -185,12 +186,29 @@ pub async fn create_task(
     Query(query): Query<TaskProject>,
     Json(body): Json<NewTask>,
 ) -> Result<(StatusCode, Json<CreatedTask>), HttpError> {
+    let title = body.title.clone();
     let task = NewTrackerTask::new(body.title, body.description, body.labels, body.from_agent);
     let created = state
         .trackers
         .create_task(&state.db, &user.id, &query.project, &task)
         .await?;
+    if let Some(written) = task_created(&query.project, title, &created) {
+        tasks::record_created(&state.db, &user.id, written).await?;
+    }
     Ok((StatusCode::CREATED, Json(created.into())))
+}
+
+fn task_created(
+    project: &ProjectId,
+    title: Name,
+    created: &CreatedTrackerTask,
+) -> Option<TaskCreated> {
+    Some(TaskCreated {
+        project: project.clone(),
+        task: TaskId::parse(&created.id).ok()?,
+        title,
+        url: TrackerUrl::parse(&created.url).ok()?,
+    })
 }
 
 #[derive(Serialize, ToSchema)]

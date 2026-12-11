@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select lane_tasks.phase as \"phase: PhaseNumber\",\n                  lane_tasks.project_id as \"project: ProjectId\",\n                  projects.name as \"project_name: Name\",\n                  lane_tasks.task_id as \"task: TaskId\",\n                  tasks.title as \"title: Name\",\n                  tasks.url as \"url: TrackerUrl\",\n                  tasks.id is not null as \"started!: bool\",\n                  tasks.closed_at is not null as \"closed!: bool\"\n           from lane_tasks\n           join projects on projects.id = lane_tasks.project_id\n           left join tasks on tasks.project_id = lane_tasks.project_id\n                          and tasks.id = lane_tasks.task_id\n           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n           order by lane_tasks.phase, lane_tasks.added_at, lane_tasks.task_id",
+  "query": "select lane_tasks.phase as \"phase: PhaseNumber\",\n                  lane_tasks.project_id as \"project: ProjectId\",\n                  projects.name as \"project_name: Name\",\n                  lane_tasks.task_id as \"task: TaskId\",\n                  tasks.title as \"title: Name\",\n                  tasks.url as \"url: TrackerUrl\",\n                  tasks.started_at is not null as \"started!: bool\",\n                  tasks.closed_at is not null as \"closed!: bool\"\n           from lane_tasks\n           join projects on projects.id = lane_tasks.project_id\n           left join tasks on tasks.project_id = lane_tasks.project_id\n                          and tasks.id = lane_tasks.task_id\n           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n           order by lane_tasks.phase, lane_tasks.added_at, lane_tasks.task_id",
   "describe": {
     "columns": [
       {
@@ -96,5 +96,5 @@
       false
     ]
   },
-  "hash": "af26d28ee451fd616f27de4ebc1725288126e50c2eac26519f9a0ccf6e2ab921"
+  "hash": "a784a6a0942d03791bada8cfb2fc27d1b7397fcdad4e85aaae6d0cedbcc7aef3"
 }

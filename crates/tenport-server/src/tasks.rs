@@ -25,8 +25,8 @@ use model::GatePassed;
 pub use model::{
     CheckFinished, CheckTier, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
     PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
-    RunsOn, StartedTask, TaskClosed, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent,
-    TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
+    RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError, TaskStarted,
+    TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
 };
 pub use state::{
     Card, Finding, GateGap, Intent, LastCheck, NewWord, NextStep, OpenCard, Proof, Review,
@@ -120,6 +120,16 @@ pub async fn delete_task(
     let event = Event::Tasks(TasksEvent::TaskDeleted(deleted));
     events::append(db, Actor::User(user.clone()), event).await?;
     Ok(archive)
+}
+
+pub async fn record_created(
+    db: &Db,
+    user: &UserId,
+    created: TaskCreated,
+) -> Result<(), TasksError> {
+    let event = Event::Tasks(TasksEvent::TaskCreated(created));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(())
 }
 
 pub async fn record_events(
@@ -407,6 +417,9 @@ pub(crate) async fn apply(
     stamp: &Stamp<'_>,
 ) -> Result<(), ApplyError> {
     match event {
+        TasksEvent::TaskCreated(created) => {
+            Ok(store::insert_created_task(conn, created, stamp).await?)
+        }
         TasksEvent::TaskStarted(started) => {
             refuse_unless(
                 store::insert_task(conn, started, stamp).await?,

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into tasks (project_id, id, title, url, branch, base, runs_on, created_at, created_by, started_at)\n         values (?, ?, ?, ?, ?, ?, coalesce(?, 'local'), ?, ?, ?)\n         on conflict (project_id, id) do update set closed_at = null, closed_by = null,\n             title = coalesce(excluded.title, tasks.title),\n             url = coalesce(excluded.url, tasks.url),\n             branch = coalesce(excluded.branch, tasks.branch),\n             base = coalesce(excluded.base, tasks.base),\n             runs_on = excluded.runs_on,\n             started_at = coalesce(tasks.started_at, excluded.started_at)\n         where tasks.closed_at is not null or tasks.started_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "d2988fd2c179f84000c188fcc0e37188ab767687b6f50e87df10ba1dab28c6a2"
+}
