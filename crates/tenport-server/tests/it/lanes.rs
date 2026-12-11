@@ -672,7 +672,7 @@ async fn a_task_made_with_post_tasks_shows_its_title_and_url_in_the_lane_before_
     let lane = read_lane(&server, &org).await;
     assert_eq!(
         lane["phases"][0]["tasks"],
-        json!([{ "project": org.project, "project_name": "Tenport", "task": id, "title": "Made through Tenport", "url": made["url"], "state": "not_started" }])
+        json!([{ "project": org.project, "project_name": "Tenport", "task": id, "title": "Made through Tenport", "url": made["url"], "state": "not_started", "progress": "not_started" }])
     );
 }
 
