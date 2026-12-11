@@ -17,8 +17,9 @@ use crate::events::{
 
 pub use model::{
     Lane, LaneDecisionMade, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseStarted, LaneSummary, LaneTask, LaneTaskAdded,
-    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
+    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
+    LaneTaskAdded, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
+    PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -138,6 +139,7 @@ fn phase_with_tasks(row: store::PhaseRow, tasks: &[store::LaneTaskRow]) -> Phase
         done_when: row.done_when,
         state: row.state,
         evidence: row.evidence,
+        skip_reason: row.skip_reason,
         tasks: tasks
             .iter()
             .filter(|task| task.phase == row.phase)
@@ -217,6 +219,10 @@ pub(crate) async fn apply(
         LanesEvent::PhaseStarted(started) => refuse_unless(
             store::update_phase_started(conn, started, stamp).await?,
             "the phase is not planned",
+        ),
+        LanesEvent::PhaseSkipped(skipped) => refuse_unless(
+            store::update_phase_skipped(conn, skipped, stamp).await?,
+            "the phase is not planned or started",
         ),
         LanesEvent::PhaseFinished(finished) => apply_phase_finished(conn, finished, stamp).await,
         LanesEvent::TaskAdded(added) => apply_task_added(conn, added, stamp).await,

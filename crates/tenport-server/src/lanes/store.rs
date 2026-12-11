@@ -2,8 +2,8 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::model::{
-    LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned, LanePhaseStarted, LaneTaskAdded,
-    LaneText, PhaseNumber, PhaseState,
+    LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted,
+    LaneTaskAdded, LaneText, PhaseNumber, PhaseState,
 };
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
@@ -37,6 +37,7 @@ pub struct PhaseRow {
     pub done_when: LaneText,
     pub state: PhaseState,
     pub evidence: Option<LaneText>,
+    pub skip_reason: Option<LaneText>,
 }
 
 pub struct LaneTaskRow {
@@ -182,6 +183,25 @@ pub async fn update_phase_finished(
     Ok(done.rows_affected() == 1)
 }
 
+pub async fn update_phase_skipped(
+    conn: &mut SqliteConnection,
+    skipped: &LanePhaseSkipped,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "update lane_phases set state = 'skipped', skipped_at = ?, skip_reason = ?
+         where organization_id = ? and lane_id = ? and phase = ? and state in ('planned', 'started')",
+        stamp.at,
+        skipped.reason,
+        skipped.organization,
+        skipped.lane,
+        skipped.phase,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 pub async fn find_organization_of_project(
     executor: impl SqliteExecutor<'_>,
     project: &ProjectId,
@@ -224,7 +244,8 @@ pub async fn list_phases_of_lane(
     sqlx::query_as!(
         PhaseRow,
         r#"select phase as "phase: PhaseNumber", name as "name: _", done_when as "done_when: _",
-                  state as "state: PhaseState", evidence as "evidence: _"
+                  state as "state: PhaseState", evidence as "evidence: _",
+                  skip_reason as "skip_reason: _"
            from lane_phases where organization_id = ? and lane_id = ?
            order by phase"#,
         organization,

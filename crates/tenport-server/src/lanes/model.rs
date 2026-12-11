@@ -116,6 +116,7 @@ pub enum PhaseState {
     Planned,
     Started,
     Finished,
+    Skipped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -141,6 +142,8 @@ pub enum LanesEvent {
     PhaseStarted(LanePhaseStarted),
     #[serde(rename = "lane.phase_finished")]
     PhaseFinished(LanePhaseFinished),
+    #[serde(rename = "lane.phase_skipped")]
+    PhaseSkipped(LanePhaseSkipped),
     #[serde(rename = "lane.task_added")]
     TaskAdded(LaneTaskAdded),
     #[serde(rename = "lane.decision_made")]
@@ -158,6 +161,7 @@ impl LanesEvent {
             Self::PhasePlanned(_) => "lane.phase_planned",
             Self::PhaseStarted(_) => "lane.phase_started",
             Self::PhaseFinished(_) => "lane.phase_finished",
+            Self::PhaseSkipped(_) => "lane.phase_skipped",
             Self::TaskAdded(_) => "lane.task_added",
             Self::DecisionMade(_) => "lane.decision_made",
             Self::NoteAdded(_) => "lane.note_added",
@@ -175,6 +179,7 @@ impl LanesEvent {
             | Self::PhasePlanned(LanePhasePlanned { organization, .. })
             | Self::PhaseStarted(LanePhaseStarted { organization, .. })
             | Self::PhaseFinished(LanePhaseFinished { organization, .. })
+            | Self::PhaseSkipped(LanePhaseSkipped { organization, .. })
             | Self::TaskAdded(LaneTaskAdded { organization, .. })
             | Self::DecisionMade(LaneDecisionMade { organization, .. })
             | Self::NoteAdded(LaneNoteAdded { organization, .. })
@@ -188,6 +193,7 @@ impl LanesEvent {
             | Self::PhasePlanned(LanePhasePlanned { lane, .. })
             | Self::PhaseStarted(LanePhaseStarted { lane, .. })
             | Self::PhaseFinished(LanePhaseFinished { lane, .. })
+            | Self::PhaseSkipped(LanePhaseSkipped { lane, .. })
             | Self::TaskAdded(LaneTaskAdded { lane, .. })
             | Self::DecisionMade(LaneDecisionMade { lane, .. })
             | Self::NoteAdded(LaneNoteAdded { lane, .. })
@@ -243,6 +249,18 @@ pub struct LanePhaseFinished {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LanePhaseSkipped {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = i64, example = 1)]
+    pub phase: PhaseNumber,
+    #[schema(value_type = String, example = "The work moved to another lane")]
+    pub reason: LaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct LaneTaskAdded {
     #[schema(value_type = String, example = "o-k3x9qa")]
     pub organization: OrganizationId,
@@ -290,6 +308,7 @@ pub struct Phase {
     pub done_when: LaneText,
     pub state: PhaseState,
     pub evidence: Option<LaneText>,
+    pub skip_reason: Option<LaneText>,
     pub tasks: Vec<LaneTask>,
 }
 
