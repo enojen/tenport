@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select title as \"title: _\", branch as \"branch: _\", base as \"base: _\",\n                  runs_on as \"runs_on: _\", closed_at is null as \"in_progress!: bool\"\n           from tasks where project_id = ? and id = ?",
+  "query": "select title as \"title: _\", branch as \"branch: _\", base as \"base: _\",\n                  runs_on as \"runs_on: _\", closed_at is null and started_at is not null as \"in_progress!: bool\"\n           from tasks where project_id = ? and id = ?",
   "describe": {
     "columns": [
       {
@@ -65,5 +65,5 @@
       false
     ]
   },
-  "hash": "c85f69e42e881f750d7918c0d89fb7f4a6dd120035271e828a226fd3b114c2fe"
+  "hash": "3b6d01bd41cfda8df694b084e30d590dceee582b6ce0ac27f447a75b205e3d76"
 }

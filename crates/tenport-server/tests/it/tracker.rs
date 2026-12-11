@@ -529,7 +529,12 @@ async fn a_closed_task_closes_its_github_issue() {
     assert_eq!(server.github.issue(7)["state"], "closed");
 }
 
-async fn post_task(server: &TestServer, token: &Token, project: &str, body: Value) -> Response {
+pub(crate) async fn post_task(
+    server: &TestServer,
+    token: &Token,
+    project: &str,
+    body: Value,
+) -> Response {
     reqwest::Client::new()
         .post(server.url(&format!("/tasks?project={project}")))
         .bearer_auth(token.expose())

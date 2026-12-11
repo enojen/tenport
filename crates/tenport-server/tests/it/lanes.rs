@@ -8,6 +8,7 @@ use crate::pull_requests::{
     HEAD, MERGE_COMMIT, PULL_REQUEST_WORKFLOW, REPO, post_pull_request, wanted,
 };
 use crate::server::TestServer;
+use crate::tracker::{post_task, with_clickup_tracker};
 
 const LANE: &str = "thin-tenbox";
 const AT: &str = "2026-12-08T10:00:00Z";
@@ -18,10 +19,8 @@ struct Org {
     project: String,
 }
 
-async fn org(server: &TestServer, name: &str, github: &str) -> Org {
-    let token = server.add_user(name, github, Role::Admin).await;
-    let client = reqwest::Client::new();
-    let me: Value = client
+async fn organization_of(server: &TestServer, token: &Token) -> String {
+    let me: Value = reqwest::Client::new()
         .get(server.url("/me"))
         .bearer_auth(token.expose())
         .send()
@@ -30,8 +29,13 @@ async fn org(server: &TestServer, name: &str, github: &str) -> Org {
         .json()
         .await
         .unwrap();
-    let organization = me["organizations"][0]["id"].as_str().unwrap().to_owned();
-    let project: Value = client
+    me["organizations"][0]["id"].as_str().unwrap().to_owned()
+}
+
+async fn org(server: &TestServer, name: &str, github: &str) -> Org {
+    let token = server.add_user(name, github, Role::Admin).await;
+    let organization = organization_of(server, &token).await;
+    let project: Value = reqwest::Client::new()
         .post(server.url("/projects"))
         .bearer_auth(token.expose())
         .json(&json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport" }))
@@ -636,6 +640,56 @@ async fn a_stranger_gets_the_same_answer_listing_lanes_as_reading_one() {
     assert_eq!(list.status(), StatusCode::FORBIDDEN);
     assert_eq!(list.status(), read.status());
     assert_eq!(list.text().await.unwrap(), read.text().await.unwrap());
+}
+
+async fn org_with_clickup_tracker(server: &TestServer) -> Org {
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_clickup_tracker(server, &token).await;
+    let organization = organization_of(server, &token).await;
+    server.clickup.add_list("901234567", &["to do"]);
+    Org {
+        token,
+        organization,
+        project,
+    }
+}
+
+async fn made_task(server: &TestServer, org: &Org) -> Value {
+    let body = json!({ "title": "Made through Tenport", "description": "Why" });
+    let response = post_task(server, &org.token, &org.project, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_task_made_with_post_tasks_shows_its_title_and_url_in_the_lane_before_it_starts() {
+    let server = TestServer::start().await;
+    let org = org_with_clickup_tracker(&server).await;
+    let made = made_task(&server, &org).await;
+    let id = made["id"].as_str().unwrap();
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    post_ok(&server, &org, vec![task_added(&org, 1, id)]).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(
+        lane["phases"][0]["tasks"],
+        json!([{ "project": org.project, "project_name": "Tenport", "task": id, "title": "Made through Tenport", "url": made["url"], "state": "not_started", "progress": "not_started" }])
+    );
+}
+
+#[tokio::test]
+async fn a_task_started_after_post_tasks_keeps_its_title_and_url() {
+    let server = TestServer::start().await;
+    let org = org_with_clickup_tracker(&server).await;
+    let made = made_task(&server, &org).await;
+    let id = made["id"].as_str().unwrap();
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    post_ok(&server, &org, vec![task_added(&org, 1, id)]).await;
+    post_ok(&server, &org, vec![task_event(&org, "task.started", id)]).await;
+    let lane = read_lane(&server, &org).await;
+    let task = &lane["phases"][0]["tasks"][0];
+    assert_eq!(task["state"], "started");
+    assert_eq!(task["title"], "Made through Tenport");
+    assert_eq!(task["url"], made["url"]);
 }
 
 fn started_with_branch(org: &Org, task: &str) -> Value {

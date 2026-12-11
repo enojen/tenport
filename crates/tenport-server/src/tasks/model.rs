@@ -45,6 +45,8 @@ parsed_text!(TaskId, TaskIdError);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type")]
 pub enum TasksEvent {
+    #[serde(rename = "task.created")]
+    TaskCreated(TaskCreated),
     #[serde(rename = "task.started")]
     TaskStarted(TaskStarted),
     #[serde(rename = "task.closed")]
@@ -118,6 +120,7 @@ impl TasksEvent {
 
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::TaskCreated(_) => "task.created",
             Self::TaskStarted(_) => "task.started",
             Self::TaskClosed(_) => "task.closed",
             Self::TaskDeleted(_) => "task.deleted",
@@ -159,6 +162,7 @@ impl TasksEvent {
 
     pub fn project(&self) -> &ProjectId {
         match self {
+            Self::TaskCreated(created) => &created.project,
             Self::TaskStarted(started) => &started.project,
             Self::TaskClosed(closed) => &closed.project,
             Self::TaskDeleted(deleted) => &deleted.project,
@@ -196,6 +200,7 @@ impl TasksEvent {
 
     pub fn task(&self) -> &TaskId {
         match self {
+            Self::TaskCreated(created) => &created.task,
             Self::TaskStarted(started) => &started.task,
             Self::TaskClosed(closed) => &closed.task,
             Self::TaskDeleted(deleted) => &deleted.task,
@@ -230,6 +235,18 @@ impl TasksEvent {
             Self::CommitStatusWritten(written) => &written.task,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TaskCreated {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = String)]
+    pub title: Name,
+    #[schema(value_type = String)]
+    pub url: TrackerUrl,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

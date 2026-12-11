@@ -3131,6 +3131,30 @@
         ],
         "type": "object"
       },
+      "TaskCreated": {
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "title",
+          "url"
+        ],
+        "type": "object"
+      },
       "TaskDeleted": {
         "properties": {
           "project": {
@@ -3337,6 +3361,27 @@
       },
       "TasksEvent": {
         "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskCreated"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "task.created"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           {
             "allOf": [
               {
