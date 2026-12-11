@@ -18,8 +18,8 @@ use crate::events::{
 pub use model::{
     Lane, LaneDecisionMade, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
     LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
-    LaneTaskAdded, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
-    PhaseSummary,
+    LaneTaskAdded, LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber,
+    PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -156,7 +156,27 @@ fn lane_task(row: &store::LaneTaskRow) -> LaneTask {
         title: row.title.clone(),
         url: row.url.clone(),
         state: lane_task_state(row),
+        progress: lane_task_progress(row),
     }
+}
+
+fn lane_task_progress(row: &store::LaneTaskRow) -> LaneTaskProgress {
+    if row.closed {
+        return LaneTaskProgress::Closed;
+    }
+    if row.pr_merged {
+        return LaneTaskProgress::Merged;
+    }
+    if row.asking {
+        return LaneTaskProgress::Asking;
+    }
+    if row.pr_open {
+        return LaneTaskProgress::PrOpen;
+    }
+    if row.started {
+        return LaneTaskProgress::Working;
+    }
+    LaneTaskProgress::NotStarted
 }
 
 fn lane_task_state(row: &store::LaneTaskRow) -> LaneTaskState {
