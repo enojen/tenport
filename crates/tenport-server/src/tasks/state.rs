@@ -594,15 +594,22 @@ impl TaskState {
     }
 
     pub fn gate_gaps(&self, worktree: &WorktreeHead) -> Vec<GateGap> {
+        self.gaps_at(Some(worktree))
+    }
+
+    pub fn gaps_at(&self, worktree: Option<&WorktreeHead>) -> Vec<GateGap> {
+        let at_head = |judge: fn(&Self, &CommitSha) -> bool| {
+            worktree.is_some_and(|worktree| judge(self, &worktree.head))
+        };
         let open = [
             (GateGap::Intent, self.intent.is_none()),
             (GateGap::Proof, !self.unproved_behaviours().is_empty()),
-            (GateGap::CleanWorktree, !worktree.clean),
             (
-                GateGap::FastCheck,
-                !self.has_green_fast_check_at(&worktree.head),
+                GateGap::CleanWorktree,
+                worktree.is_some_and(|worktree| !worktree.clean),
             ),
-            (GateGap::Review, !self.has_review_for(&worktree.head)),
+            (GateGap::FastCheck, !at_head(Self::has_green_fast_check_at)),
+            (GateGap::Review, !at_head(Self::has_review_for)),
             (GateGap::Try, self.try_record.is_none()),
             (GateGap::Note, self.last_note.is_none()),
         ];
@@ -730,20 +737,20 @@ impl TaskState {
         self.gates.last().filter(|_| works_on_gate)
     }
 
-    pub fn failed_full_check(&self, worktree: &WorktreeHead) -> Option<&LastCheck> {
+    pub fn failed_full_check(&self, worktree: Option<&WorktreeHead>) -> Option<&LastCheck> {
         let full = self.since_gate.full_check_since_gate.as_ref()?;
         let red_at_gate = !full.ok && Some(&full.sha) == self.gates.last();
         (red_at_gate && self.is_at_gate(worktree)).then_some(full)
     }
 
-    pub fn try_failure(&self, worktree: &WorktreeHead) -> Option<TryFailure> {
+    pub fn try_failure(&self, worktree: Option<&WorktreeHead>) -> Option<TryFailure> {
         if !self.is_at_gate(worktree) {
             return None;
         }
         self.try_failure_at_gate()
     }
 
-    fn is_at_gate(&self, worktree: &WorktreeHead) -> bool {
-        worktree.clean && self.gates.last() == Some(&worktree.head)
+    fn is_at_gate(&self, worktree: Option<&WorktreeHead>) -> bool {
+        worktree.is_some_and(|worktree| worktree.clean && self.gates.last() == Some(&worktree.head))
     }
 }

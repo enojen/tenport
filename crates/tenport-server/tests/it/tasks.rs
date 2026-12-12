@@ -723,10 +723,21 @@ async fn the_state_without_a_head_uses_the_head_of_the_last_event_that_has_one()
 }
 
 #[tokio::test]
-async fn the_state_without_a_head_is_refused_when_no_event_has_one() {
+async fn the_state_without_any_head_gives_the_step_and_misses_the_check_and_the_review() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
+    let check = json!({ "sha": HEAD, "tier": "fast", "ok": true, "summary": "s" });
+    let body = json!([task_event_with(
+        &event_id(1),
+        "check.finished",
+        &project,
+        check
+    )]);
+    assert_eq!(
+        post_events(&server, &token, body).await.status(),
+        StatusCode::OK
+    );
 
     let response = fold_task(
         &server,
@@ -735,9 +746,14 @@ async fn the_state_without_a_head_is_refused_when_no_event_has_one() {
     )
     .await;
 
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let problem: Value = response.json().await.unwrap();
-    assert_eq!(problem["code"], json!("no-worktree-head"));
+    assert_eq!(response.status(), StatusCode::OK);
+    let folded: Value = response.json().await.unwrap();
+    assert_eq!(folded["step"], json!("worker"));
+    assert_eq!(
+        folded["gaps"],
+        json!(["intent", "fast-check", "review", "try", "note"])
+    );
+    assert_eq!(folded["state"]["worktree"], Value::Null);
 }
 
 #[tokio::test]

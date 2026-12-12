@@ -7206,7 +7206,7 @@
     },
     "/tasks/{task}/state": {
       "get": {
-        "description": "Tenport folds the events of the task, in the order it stored them, and answers what they say now. The caller gives the HEAD of the task worktree, whether the worktree is clean, and whether the manifest has full checks. Without `head` and `clean`, as from a computer that has no worktree of the task, Tenport takes the `head` and `clean` of the last event that has both, and the fold shows them as `worktree`. An event without the fields of its type is left out of the fold",
+        "description": "Tenport folds the events of the task, in the order it stored them, and answers what they say now. The caller gives the HEAD of the task worktree, whether the worktree is clean, and whether the manifest has full checks. Without `head` and `clean`, as from a computer that has no worktree of the task, Tenport takes the `head` and `clean` of the last event that has both, and the fold shows them as `worktree`. With no head at all, the gaps miss `fast-check` and `review`, never `clean-worktree`, and `failed_full_check` and `try_failure` are null. An event without the fields of its type is left out of the fold",
         "operationId": "fold_task",
         "parameters": [
           {
@@ -7285,16 +7285,6 @@
               }
             },
             "description": "The user is not a member of the project, or a run token reads the state of another task or project"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "No head and clean are given and no event of the task has them (code no-worktree-head)"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
