@@ -140,8 +140,8 @@ pub async fn tick(
     security(("bearer" = [])),
     params(FakeRequestFilter),
     responses(
-        (status = OK, description = "The requests that Tenport sent to the fake GitHub, the fake ClickUp and the fake bucket, oldest first, with the status each fake answered. `service` gives only the requests to that fake. `body` is the JSON body, a string when the body is not JSON, or null when there is no body", body = Vec<FakeRequest>),
-        (status = BAD_REQUEST, description = "A service other than github, clickup or bucket", body = Problem, content_type = PROBLEM_JSON),
+        (status = OK, description = "The requests that Tenport sent to the fake GitHub and the fake ClickUp, oldest first, with the status each fake answered. `service` gives only the requests to that fake. `body` is the JSON body, a string when the body is not JSON, or null when there is no body", body = Vec<FakeRequest>),
+        (status = BAD_REQUEST, description = "A service other than github or clickup", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The server is not in try mode", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]

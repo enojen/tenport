@@ -198,7 +198,7 @@ Rules from the panel's RAM measurements (2026-11-15). Low browser RAM is the use
 Tenport takes over every job of the tenbox server, and every talk with the cluster, one PR at a
 time. In the end only Tenport talks to Kubernetes: the CLI on a computer and the session in a box
 send their requests to Tenport, and a computer keeps only `TENPORT_URL` and `TENPORT_TOKEN`; no
-kubeconfig, no bucket keys, no project secrets. Then `server/` and the CLI's Kubernetes code are
+kubeconfig, no project secrets. Then `server/` and the CLI's Kubernetes code are
 deleted from tenbox. The live server runs the image of tenbox commit `71dbd66`; no commit after it
 changes the server.
 
@@ -226,10 +226,10 @@ Decided (2026-11-17):
   step 6. A second proxy would keep the CLI's Jobs working only for that time. Every box pod has the label
   `box: "true"`, and Tetragon and the process metrics select it, so they see the boxes of both.
 - Tenport is open on the tailnet only, like Grafana. A public domain waits for more users.
-- The task home is a task archive in a bucket, no longer a volume (tenbox #313). The old volumes
-  move to the bucket outside this plan, so Tenport does not watch volumes.
+- The task home is no longer a volume: a worker agent starts from
+  git and from the events in Tenport, so Tenport does not watch volumes.
 - The box's directories come from the project id, not from its name (decided, 2026-11-18):
-  `~/wt/<project id>/main` and `~/wt/<project id>/<task>`, as the task archive key does. The
+  `~/wt/<project id>/main` and `~/wt/<project id>/<task>`. The
   CLI takes the name from `tenbox.yaml` or from the checkout's directory, which can change at
   any time, and Tenport from `POST /projects`; the two names can differ, and a run then clones
   again next to the home it restored. The id is the same in both and never changes. The box
@@ -250,7 +250,6 @@ What the tenbox server and the CLI do, and where Tenport is:
 | `POST /events`: takes the task events; an id that comes twice is stored once | Done; the CLI sends `task.started` and `task.closed` |
 | The CLI starts, follows, stops and deletes the Jobs with a kubeconfig | Steps 3 and 6 |
 | The CLI writes the Secret `project-<project id>` before each Job | Done as `PUT /projects/{project}/secrets/{name}`; the CLI stops in step 6 |
-| The CLI makes the presigned links of the task archive, with the bucket keys on the computer | Done: Tenport makes them for its own Jobs; the CLI stops in step 6 |
 | `POST /run-credentials`: the injector sends a Job's placeholder and gets the real GitHub token, good for one hour and only for that project's repository. This route needs the injector token, not a user token | Done |
 | A placeholder Secret for each new Job | Done |
 | `run.finished` when a box container ends, with the OOM count and the close output from the pod log | Done: with the exit code and the output of every command, not of `close` only |
@@ -269,8 +268,9 @@ The steps, in order:
    and a Tailscale node, in tenyard's manifests. It answers `/health` on the tailnet. The
    `user add` command comes here, so the first admin can be made in the pod. Done (2026-11-17):
    tenport #18 and tenyard #122; the first admin is made.
-3. Tenport starts the Jobs. The template comes from the ConfigMaps `run-template` and
-   `run-services` (tenyard #124). A run is one tenbox command in a box; its Kubernetes object is
+3. Tenport starts the Jobs. The template comes from the ConfigMap `run-template`
+   (tenyard #124). The backing services of a check run come from the `compose.yaml` of the
+   project. A run is one tenbox command in a box; its Kubernetes object is
    one Job with one pod, and the run has the Job's name. The run stays in Tenport after the Job
    is deleted. Its events are `run.started` and, in step 5, `run.finished`.
    Done (2026-11-17): the cluster client (tenport #20), `POST /runs` (tenport #21), the box
@@ -289,32 +289,21 @@ The steps, in order:
      The log does not wait. When the box container has not started, it answers 409 with the
      code `box-not-started`, the reason, and `Retry-After: 5`: the client asks again after 5
      seconds. When the Job is gone, 409 with the code `job-gone`: asking again does not help.
-   - Deleting a task moves to step 4: with no task volumes, a task has only its task archive
-     to delete, and that needs the bucket keys of step 4.
+   - Deleting a task moves to step 4.
 4. Done (2026-11-18); k3s has `secrets-encryption` (tenyard #127). What a run needs comes from Tenport: the
-   project secrets, the presigned links of the task archive (the bucket keys in Tenport's
-   env), the GitHub App token, the placeholder Secret and `POST /run-credentials`. Deleting a
-   task, which deletes its task archive (the CLI's `machine rm`). One PR for each, in this
-   order.
+   project secrets, the GitHub App token, the placeholder Secret and `POST /run-credentials`.
+   Deleting a task (the CLI's `machine rm`). One PR for each, in this order.
    - The project secrets: `PUT /projects/{project}/secrets/{name}` with `{"value": ...}`,
      `DELETE /projects/{project}/secrets/{name}`, and `GET /projects/{project}/secrets`, which
      gives each `name` and when it `changed`, never a value. A name is `tracker_api_key` or
      `ntfy_url`, the keys the Job template reads. Their events are `project.secret_changed` and
      `project.secret_deleted`, with the name only. Until step 6 the CLI still writes the whole
      Secret before each of its Jobs, with the values of the computer. Done: tenport #31.
-   - The task archive: Tenport reads its bucket from `TENPORT_TASK_ARCHIVE_BUCKET` (a URL
-     whose path is the bucket name), `TENPORT_TASK_ARCHIVE_BUCKET_REGION`,
-     `TENPORT_TASK_ARCHIVE_BUCKET_KEY_FILE` and `TENPORT_TASK_ARCHIVE_BUCKET_SECRET_FILE`, and
-     does not serve without them. Each Job gets a GET and a PUT link to
-     `tasks/<project id>/<task>.tar.zst`, good for 24 hours, the same object and the same time
-     as the CLI's; a Job ends after 8 hours at most. Done: tenport #32, tenyard #129.
    - Deleting a task: `DELETE /tasks/{task}?project=<id>`, with the event `task.deleted`. A
      member of the project's organization may delete, as with `machine rm`. It answers 409
-     `machine-busy` while a Job of the task runs, and deletes nothing. Else it deletes the task
-     archive and the task's row, and answers `archive`: `deleted`, or `missing` when the bucket
-     had none, so a second delete is safe. Only Tenport writes `task.deleted`: `POST /events`
-     refuses it with 400. Tenport sends the HEAD and the DELETE to the bucket itself, with
-     the Mozilla roots built in, as its image has no CA files. Done: tenport #34.
+     `machine-busy` while a Job of the task runs, and deletes nothing. Else it writes `task.deleted`
+     and answers `project` and `task`, so a second delete is safe. Only Tenport writes
+     `task.deleted`: `POST /events` refuses it with 400. Done: tenport #34.
    - The placeholder (4a): right after a Job is created, Tenport writes the Secret
      `<job>-placeholder` with the key `placeholder`: the prefix `tbxph_` and the base64url
      HMAC-SHA256 of the Job's uid under the key of `TENPORT_RUN_CREDENTIAL_KEY_FILE`, the same
@@ -357,19 +346,18 @@ The steps, in order:
    whose Job went before Tenport saw it end, as when Tenport is down for more than the 10
    minutes a Job is kept, ends `Unknown`, so the timer stops looking for it.
 6. The CLI stops talking to the cluster: `tenbox machine run/logs/wait/stop/ls` go to
-   Tenport. The kubeconfig and the bucket key file leave the computer.
+   Tenport. The kubeconfig leaves the computer.
    Done (2026-11-19, tenbox #318): `machine run` puts the project secrets
    (`PUT /projects/{id}/secrets/{name}`), then `POST /runs`; `--wait` reads
    `GET /runs/{name}` until `phase` is not `Running`, and never a log; `logs` reads
    `GET /runs/{name}/log`; `stop` deletes each `Running` run of the task. The CLI has no
-   Kubernetes or bucket code. Each request to Tenport is tried again, once a second for up to
+   Kubernetes code. Each request to Tenport is tried again, once a second for up to
    10 seconds, when Tenport does not answer or answers 502 or 503: the gap of a deploy.
    - `machine ls <id>...` took one or more task ids. Lanes became rows in Tenport's database
      (decided 2026-11-18, built 2026-12-07: section 4), so no session reads a lane from a
      markdown file. The machine commands left Tenbox with its new flow.
    - `machine rm` is gone (decided, 2026-11-18). A person deletes, never an agent: the panel
-     will call `DELETE /tasks/{task}`, and the bucket deletes an archive 30 days after its
-     last upload.
+     will call `DELETE /tasks/{task}`.
    - A 409 `box-not-started` whose reason does not go away alone, such as
      `CreateContainerConfigError` or `ErrImagePull`, stops `logs` and shows the reason.
    - One project, one id: Tenport's. `tenbox.yaml` takes the id that `POST /projects` gives
@@ -383,7 +371,7 @@ The steps, in order:
 7. A session in a box reaches Tenport from inside the cluster with a run token that starts runs
    in its own project only, with a limit on nested runs and on open runs at one time.
 8. The cluster watch: nodes, with their Hetzner type and price.
-9. Costs: `GET /costs`, the `costs` command and `GET /metrics`, with the workers and the bucket.
+9. Costs: `GET /costs`, the `costs` command and `GET /metrics`, with the workers.
 10. The `backup` command and `/docs`.
 11. The tenbox server stops: copy its data into Tenport, then delete `server/` and the CLI's
     Kubernetes code from tenbox. Tenport's Jobs go back to the label `app: tenyard`, and the

@@ -71,12 +71,6 @@ impl ClassName {
 
 const CHECK_RUN_CLASS: &str = "build";
 
-dns_label!(
-    ServiceName,
-    ServiceNameError,
-    "a service is lower-case letters, digits and -, as its file in services/"
-);
-
 fn is_dns_label(raw: &str) -> bool {
     let starts_well = raw.chars().next().is_some_and(|c| c.is_ascii_lowercase());
     starts_well

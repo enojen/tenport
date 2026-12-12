@@ -1,4 +1,3 @@
-mod bucket;
 mod clickup;
 mod github;
 mod requests;
@@ -10,7 +9,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use tokio::net::TcpListener;
 
-pub use bucket::{BUCKET_NAME, FakeBucket};
 pub use clickup::FakeClickUp;
 pub use github::{FakeGithub, INSTALLATION};
 pub use requests::{FakeRequest, FakeRequests, FakeService};

@@ -11,10 +11,6 @@ const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const SECOND_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
 const THIRD_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f42";
 
-fn archive_key(project: &str) -> String {
-    format!("tasks/{project}/TEN-301.tar.zst")
-}
-
 async fn delete_task(server: &TestServer, token: &Token, project: &str) -> Response {
     reqwest::Client::new()
         .delete(server.url(&format!("/tasks/TEN-301?project={project}")))
@@ -52,7 +48,7 @@ async fn event_types(server: &TestServer) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_member_deletes_a_task_and_its_archive_and_a_second_delete_finds_it_missing() {
+async fn a_member_deletes_a_task_and_a_second_delete_is_safe() {
     let server = TestServer::start().await;
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Member)
@@ -61,7 +57,6 @@ async fn a_member_deletes_a_task_and_its_archive_and_a_second_delete_finds_it_mi
         .add_user_with_agent("Wegobi", "veli", Role::Admin)
         .await;
     let project = project_of(&server, &admin).await;
-    server.bucket.put(&archive_key(&project));
 
     let first = delete_task(&server, &token, &project).await;
     let second = delete_task(&server, &token, &project).await;
@@ -69,11 +64,9 @@ async fn a_member_deletes_a_task_and_its_archive_and_a_second_delete_finds_it_mi
     assert_eq!(first.status(), StatusCode::OK);
     assert_eq!(
         first.json::<Value>().await.unwrap(),
-        json!({ "project": project, "task": "TEN-301", "archive": "deleted" })
+        json!({ "project": project, "task": "TEN-301" })
     );
-    assert!(!server.bucket.has(&archive_key(&project)));
     assert_eq!(second.status(), StatusCode::OK);
-    assert_eq!(second.json::<Value>().await.unwrap()["archive"], "missing");
     let deleted = event_types(&server)
         .await
         .into_iter()
@@ -83,13 +76,12 @@ async fn a_member_deletes_a_task_and_its_archive_and_a_second_delete_finds_it_mi
 }
 
 #[tokio::test]
-async fn a_task_with_a_running_job_is_machine_busy_and_keeps_its_archive() {
+async fn a_task_with_a_running_job_is_machine_busy() {
     let server = TestServer::start().await;
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    server.bucket.put(&archive_key(&project));
     let run = post_run(&server, &token, &build(&project)).await;
     assert_eq!(run.status(), StatusCode::CREATED);
 
@@ -100,7 +92,6 @@ async fn a_task_with_a_running_job_is_machine_busy_and_keeps_its_archive() {
         response.json::<Value>().await.unwrap()["code"],
         "machine-busy"
     );
-    assert!(server.bucket.has(&archive_key(&project)));
     assert!(
         !event_types(&server)
             .await
@@ -109,7 +100,7 @@ async fn a_task_with_a_running_job_is_machine_busy_and_keeps_its_archive() {
 }
 
 #[tokio::test]
-async fn a_user_of_another_organization_is_forbidden_and_the_archive_stays() {
+async fn a_user_of_another_organization_is_forbidden() {
     let server = TestServer::start().await;
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
@@ -118,12 +109,10 @@ async fn a_user_of_another_organization_is_forbidden_and_the_archive_stays() {
         .add_user_with_agent("Other", "veli", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    server.bucket.put(&archive_key(&project));
 
     let response = delete_task(&server, &stranger, &project).await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(server.bucket.has(&archive_key(&project)));
 }
 
 #[tokio::test]

@@ -7,9 +7,9 @@ use anyhow::Context;
 use tenport_server::accounts::{GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{Cluster, FakeCluster, KubeCluster, StatefulSetRef};
 use tenport_server::command::{self, Command, USAGE};
-use tenport_server::config::{Config, Mode, TaskArchiveBucketConfig};
+use tenport_server::config::{Config, Mode};
 use tenport_server::events::Actor;
-use tenport_server::fakes::{FakeBucket, FakeClickUp, FakeGithub, FakeRequests};
+use tenport_server::fakes::{FakeClickUp, FakeGithub, FakeRequests};
 use tenport_server::github::{GITHUB_API, GithubApp};
 use tenport_server::http::{self, AppState, Limiter, Limits};
 use tenport_server::name::Name;
@@ -17,7 +17,6 @@ use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{Buildkit, RunTemplate, Runs};
-use tenport_server::task_archives::TaskArchiveBucket;
 use tenport_server::tracker::{CLICKUP_API, Trackers};
 use tenport_server::{accounts, db, github_webhooks, logs};
 use tokio::net::TcpListener;
@@ -66,10 +65,6 @@ async fn add_user(new_user: accounts::NewUser) -> anyhow::Result<()> {
 async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let fakes = start_fakes(&config).await?;
-    let bucket = config.task_archive_bucket.as_ref().context(
-        "TENPORT_TASK_ARCHIVE_BUCKET is not set: runs need the bucket of the task archives",
-    )?;
-    let task_archives = TaskArchiveBucket::open(&bucket_of(bucket, fakes.as_ref()))?;
     let key_file = config
         .run_credential_key_file
         .as_ref()
@@ -110,9 +105,7 @@ async fn serve() -> anyhow::Result<()> {
     let buildkit_statefulset = buildkit_statefulset(&config);
     let template = RunTemplate {
         dir: config.run_template,
-        services_dir: config.run_services,
     };
-    let task_archives = Arc::new(task_archives);
     let run_credentials = Arc::new(RunCredentials::new(
         cluster.clone(),
         run_credential_key,
@@ -139,7 +132,6 @@ async fn serve() -> anyhow::Result<()> {
         cluster.clone(),
         template,
         config.box_image,
-        task_archives.clone(),
         run_credentials.clone(),
         pull_requests.clone(),
         buildkit,
@@ -177,7 +169,6 @@ async fn serve() -> anyhow::Result<()> {
         cluster,
         runs,
         run_credentials,
-        task_archives,
         trackers,
         pull_requests,
         injector_token: Arc::new(injector_token),
@@ -213,7 +204,6 @@ struct Fakes {
     requests: FakeRequests,
     github: FakeGithub,
     clickup: FakeClickUp,
-    bucket: FakeBucket,
 }
 
 async fn start_fakes(config: &Config) -> anyhow::Result<Option<Fakes>> {
@@ -228,24 +218,12 @@ async fn start_fakes(config: &Config) -> anyhow::Result<Option<Fakes>> {
     let clickup = FakeClickUp::start(&requests)
         .await
         .context("cannot start the fake ClickUp")?;
-    let bucket = FakeBucket::start(&requests)
-        .await
-        .context("cannot start the fake bucket")?;
-    tracing::info!("TENPORT_MODE is try: GitHub, ClickUp and the bucket are fakes");
+    tracing::info!("TENPORT_MODE is try: GitHub and ClickUp are fakes");
     Ok(Some(Fakes {
         requests,
         github,
         clickup,
-        bucket,
     }))
-}
-
-fn bucket_of(config: &TaskArchiveBucketConfig, fakes: Option<&Fakes>) -> TaskArchiveBucketConfig {
-    let mut config = config.clone();
-    if let Some(fakes) = fakes {
-        config.url.clone_from(&fakes.bucket.url);
-    }
-    config
 }
 
 fn buildkit_statefulset(config: &Config) -> StatefulSetRef {
