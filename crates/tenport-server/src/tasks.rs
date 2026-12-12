@@ -19,7 +19,6 @@ use crate::events::{
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::pull_requests;
 use crate::runs::{Branch, RunCaller, Runs, RunsError};
-use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
 use model::GatePassed;
 pub use model::{
@@ -82,8 +81,6 @@ pub enum TasksError {
     #[error(transparent)]
     Runs(#[from] RunsError),
     #[error(transparent)]
-    TaskArchives(#[from] TaskArchivesError),
-    #[error(transparent)]
     Events(#[from] EventsError),
     #[error("cannot read the tasks: {0}")]
     Database(#[from] sqlx::Error),
@@ -105,21 +102,19 @@ pub struct Recorded {
 pub async fn delete_task(
     db: &Db,
     runs: &Runs,
-    task_archives: &TaskArchiveBucket,
     user: &UserId,
     project: &ProjectId,
     task: &TaskId,
-) -> Result<TaskArchiveState, TasksError> {
+) -> Result<(), TasksError> {
     let project = projects::require_member(db, user, project).await?;
     let _idle = runs.lock_idle_task(&project, task, None).await?;
-    let archive = task_archives.delete(&project.id, task).await?;
     let deleted = TaskDeleted {
         project: project.id,
         task: task.clone(),
     };
     let event = Event::Tasks(TasksEvent::TaskDeleted(deleted));
     events::append(db, Actor::User(user.clone()), event).await?;
-    Ok(archive)
+    Ok(())
 }
 
 pub async fn record_created(

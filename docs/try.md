@@ -10,7 +10,7 @@ With `TENPORT_MODE=try` the server:
 
 - sends the runs to a fake cluster, not to Kubernetes: a run is made, but no job runs; the
   run template is the one of the HTTP tests (`crates/tenport-server/tests/run-template`);
-- sends its calls to GitHub, ClickUp and the task archive bucket to fakes inside the server,
+- sends its calls to GitHub and ClickUp to fakes inside the server,
   not to the real services, and keeps each request for `GET /try/requests`;
 - adds the try user at the start, an admin of the organization `Try`, with the token of
   `TENPORT_TRY_TOKEN`;
@@ -26,7 +26,6 @@ Every other setting points to a fake file in the image (`/etc/tenport/try/`).
   `POST /pull-requests`.
 - The fake ClickUp starts empty: it has no task and no list, so a flow that reads a ClickUp task
   cannot be tried yet.
-- The fake bucket answers the deletes of task archives. Tenport only signs the other URLs.
 - Each fake starts empty when the server starts.
 
 ## The keys a scenario can use
@@ -57,7 +56,7 @@ tick, as it does every minute on Kubernetes.
 | --- | --- |
 | `POST /try/jobs/{name}` | Ends the job of the run `{name}`: `{"phase": "Succeeded"}`, or `{"phase": "Failed", "reason": "DeadlineExceeded"}`. Answers 204 |
 | `POST /try/tick` | Runs the background work once: records the finished runs, writes the commit statuses, sends the tracker status changes, scales buildkitd down when idle. Answers `{"finished_runs": 1, "buildkit_scaled_down": false}` |
-| `GET /try/requests` | The requests Tenport sent to the fakes, oldest first: `service` (`github`, `clickup` or `bucket`), `method`, `path`, `body`, the `status` the fake answered, and `at`. `?service=github` gives the requests to one fake |
+| `GET /try/requests` | The requests Tenport sent to the fakes, oldest first: `service` (`github` or `clickup`), `method`, `path`, `body`, the `status` the fake answered, and `at`. `?service=github` gives the requests to one fake |
 | `PUT /try/github/branches/{branch}` | Pushes the branch to the fake GitHub: `{"sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"}`. A slash in the name is written `%2F`: `feat%2F99`. Answers 204 |
 | `POST /try/github/pulls/{number}/merge` | Merges the pull request on the fake GitHub with a merge commit: `{"merge_commit_sha": "7d1f0c2b3a4e5f60718293a4b5c6d7e8f9a0b1c2"}`. Answers 204. Tenport sees the merge on the next `pull_request` webhook |
 
@@ -80,8 +79,8 @@ A pull request that is merged:
 ## What the try agent can see
 
 - The answer of each call, and the API at `/openapi.json`.
-- The side effects: `GET /try/requests` gives each request Tenport sent to GitHub, ClickUp and
-  the bucket.
+- The side effects: `GET /try/requests` gives each request Tenport sent to GitHub and
+  ClickUp.
 - The database: `/data/tenport.db`, SQLite. Every change is an event in the table `events`,
   and the tables of each topic show the result. `EXPLAIN QUERY PLAN <query>` shows whether a
   query uses an index: `SEARCH ... USING INDEX` does, `SCAN <table>` reads the whole table.

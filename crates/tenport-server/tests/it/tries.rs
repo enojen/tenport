@@ -206,12 +206,12 @@ async fn the_requests_show_what_tenport_sent_to_the_fakes() {
             .iter()
             .all(|request| request["service"] == "github")
     );
-    let bucket: Vec<Value> = get(&server, &token, "/try/requests?service=bucket")
+    let clickup: Vec<Value> = get(&server, &token, "/try/requests?service=clickup")
         .await
         .json()
         .await
         .unwrap();
-    assert_eq!(bucket, Vec::<Value>::new());
+    assert_eq!(clickup, Vec::<Value>::new());
 }
 
 #[tokio::test]

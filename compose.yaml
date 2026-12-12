@@ -13,7 +13,3 @@ services:
       TENPORT_GITHUB_APP_ID: "1"
       TENPORT_GITHUB_APP_KEY_FILE: /etc/tenport/try/github-app-key.pem
       TENPORT_GITHUB_WEBHOOK_SECRET_FILE: /etc/tenport/try/github-webhook-secret
-      TENPORT_TASK_ARCHIVE_BUCKET: http://bucket.invalid/tenport-try
-      TENPORT_TASK_ARCHIVE_BUCKET_REGION: us-east-1
-      TENPORT_TASK_ARCHIVE_BUCKET_KEY_FILE: /etc/tenport/try/bucket-key
-      TENPORT_TASK_ARCHIVE_BUCKET_SECRET_FILE: /etc/tenport/try/bucket-secret

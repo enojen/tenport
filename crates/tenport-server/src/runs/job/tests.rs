@@ -11,7 +11,6 @@ fn template() -> RunTemplate {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     RunTemplate {
         dir: tests.join("run-template"),
-        services_dir: tests.join("run-services"),
     }
 }
 
@@ -32,17 +31,11 @@ fn fields(class: &str) -> TemplateFields {
         cmd: "tenbox build TEN-301".to_owned(),
         env: BTreeMap::from([("TEST_PG_URL".to_owned(), "from-project".to_owned())]),
         class: ClassName::parse(class).unwrap(),
-        archive_get: String::new(),
-        archive_put: String::new(),
         setup: "bun install".to_owned(),
         sha: String::new(),
         checks: String::new(),
         build_image: String::new(),
     }
-}
-
-fn service(name: &str) -> ServiceName {
-    ServiceName::parse(name).unwrap()
 }
 
 fn pod(job: &Job) -> &PodSpec {
@@ -64,7 +57,7 @@ fn env_value<'a>(container: &'a Container, name: &str) -> Option<&'a str> {
 
 #[tokio::test]
 async fn the_fields_and_the_class_fill_the_job() {
-    let job = template().job(&fields("build"), &[]).await.unwrap();
+    let job = template().job(&fields("build")).await.unwrap();
     assert_eq!(
         job.metadata.name.as_deref(),
         Some("task-ten-301-1117-101500")
@@ -91,7 +84,7 @@ async fn the_fields_and_the_class_fill_the_job() {
 
 #[tokio::test]
 async fn tenport_manages_the_job_and_the_tenbox_server_does_not_see_it() {
-    let job = template().job(&fields("build"), &[]).await.unwrap();
+    let job = template().job(&fields("build")).await.unwrap();
     let pod_labels = job
         .spec
         .as_ref()
@@ -118,53 +111,16 @@ fn box_env_of(job: &Job) -> BTreeMap<String, String> {
 }
 
 #[tokio::test]
-async fn a_service_adds_its_sidecar_volume_and_env() {
-    let mut without_project_env = fields("build");
-    without_project_env.env.clear();
-    let job = template()
-        .job(&without_project_env, &[service("postgres")])
-        .await
-        .unwrap();
-    let sidecars: Vec<&str> = pod(&job)
-        .init_containers
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|c| c.name.as_str())
-        .collect();
-    assert_eq!(sidecars, ["processes", "postgres"]);
-    let volumes: Vec<&str> = pod(&job)
-        .volumes
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|v| v.name.as_str())
-        .collect();
-    assert!(volumes.contains(&"pgdata"));
-    assert_eq!(
-        box_env_of(&job)["TEST_PG_URL"],
-        "postgres://test:test@127.0.0.1:5432"
-    );
-}
-
-#[tokio::test]
-async fn the_projects_env_wins_over_a_services_env() {
-    let job = template()
-        .job(&fields("build"), &[service("postgres")])
-        .await
-        .unwrap();
+async fn the_env_of_the_project_fills_the_env_of_the_box() {
+    let job = template().job(&fields("build")).await.unwrap();
     assert_eq!(box_env_of(&job)["TEST_PG_URL"], "from-project");
 }
 
 #[tokio::test]
-async fn an_unknown_class_or_service_is_named() {
+async fn an_unknown_class_is_named() {
     assert!(matches!(
-        template().job(&fields("huge"), &[]).await,
+        template().job(&fields("huge")).await,
         Err(TemplateError::NoClass { class, .. }) if class.as_str() == "huge"
-    ));
-    assert!(matches!(
-        template().job(&fields("build"), &[service("redis")]).await,
-        Err(TemplateError::NoService { service }) if service.as_str() == "redis"
     ));
 }
 

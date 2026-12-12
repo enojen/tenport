@@ -415,9 +415,6 @@
       },
       "DeletedTask": {
         "properties": {
-          "archive": {
-            "$ref": "#/components/schemas/TaskArchiveState"
-          },
           "project": {
             "type": "string"
           },
@@ -428,8 +425,7 @@
         },
         "required": [
           "project",
-          "task",
-          "archive"
+          "task"
         ],
         "type": "object"
       },
@@ -494,8 +490,7 @@
       "FakeService": {
         "enum": [
           "github",
-          "clickup",
-          "bucket"
+          "clickup"
         ],
         "type": "string"
       },
@@ -1521,6 +1516,7 @@
         "type": "object"
       },
       "NewRun": {
+        "additionalProperties": false,
         "properties": {
           "agent": {
             "example": "a-k3x9qa",
@@ -1666,15 +1662,6 @@
           },
           "project": {
             "type": "string"
-          },
-          "services": {
-            "example": [
-              "postgres"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           },
           "setup": {
             "type": "string"
@@ -3107,13 +3094,6 @@
           "comments"
         ],
         "type": "object"
-      },
-      "TaskArchiveState": {
-        "enum": [
-          "deleted",
-          "missing"
-        ],
-        "type": "string"
       },
       "TaskClosed": {
         "properties": {
@@ -6853,7 +6833,7 @@
                 }
               }
             },
-            "description": "The task is deleted. `archive` is `deleted`, or `missing` when the bucket had no task archive, so a second delete is safe"
+            "description": "The task is deleted. A second delete is safe"
           },
           "400": {
             "content": {
@@ -7505,7 +7485,7 @@
                 }
               }
             },
-            "description": "The requests that Tenport sent to the fake GitHub, the fake ClickUp and the fake bucket, oldest first, with the status each fake answered. `service` gives only the requests to that fake. `body` is the JSON body, a string when the body is not JSON, or null when there is no body"
+            "description": "The requests that Tenport sent to the fake GitHub and the fake ClickUp, oldest first, with the status each fake answered. `service` gives only the requests to that fake. `body` is the JSON body, a string when the body is not JSON, or null when there is no body"
           },
           "400": {
             "content": {
@@ -7515,7 +7495,7 @@
                 }
               }
             },
-            "description": "A service other than github, clickup or bucket"
+            "description": "A service other than github or clickup"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
