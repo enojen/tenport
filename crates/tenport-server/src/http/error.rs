@@ -71,8 +71,6 @@ pub enum HttpError {
         branch: Option<String>,
     },
     #[error("{0}")]
-    NoWorktreeHead(String),
-    #[error("{0}")]
     NoAgent(String),
     #[error("{0}")]
     MachineBusy(String),
@@ -115,7 +113,6 @@ impl HttpError {
             | Self::UnreportedScenarios { .. }
             | Self::TryFinished(_)
             | Self::TaskInProgress { .. }
-            | Self::NoWorktreeHead(_)
             | Self::MachineBusy(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
@@ -191,7 +188,6 @@ impl HttpError {
             Self::UnreportedScenarios { .. } => "unreported-scenarios",
             Self::TryFinished(_) => "try-finished",
             Self::TaskInProgress { .. } => "task-in-progress",
-            Self::NoWorktreeHead(_) => "no-worktree-head",
             Self::MachineBusy(_) => "machine-busy",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",

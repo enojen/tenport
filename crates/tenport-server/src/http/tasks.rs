@@ -444,12 +444,12 @@ pub struct FoldedTask {
 }
 
 impl FoldedTask {
-    fn of(state: TaskState, worktree: &WorktreeHead, full_checks: bool) -> Self {
+    fn of(state: TaskState, worktree: Option<&WorktreeHead>, full_checks: bool) -> Self {
         let step = state.next_step(full_checks);
         Self {
             step,
             sha: state.step_sha(step).cloned(),
-            gaps: state.gate_gaps(worktree),
+            gaps: state.gaps_at(worktree),
             unproved: state.unproved_behaviours(),
             card: state.open_card(),
             failed_full_check: state.failed_full_check(worktree).cloned(),
@@ -462,14 +462,13 @@ impl FoldedTask {
 #[utoipa::path(
     get,
     path = "/tasks/{task}/state",
-    description = "Tenport folds the events of the task, in the order it stored them, and answers what they say now. The caller gives the HEAD of the task worktree, whether the worktree is clean, and whether the manifest has full checks. Without `head` and `clean`, as from a computer that has no worktree of the task, Tenport takes the `head` and `clean` of the last event that has both, and the fold shows them as `worktree`. An event without the fields of its type is left out of the fold",
+    description = "Tenport folds the events of the task, in the order it stored them, and answers what they say now. The caller gives the HEAD of the task worktree, whether the worktree is clean, and whether the manifest has full checks. Without `head` and `clean`, as from a computer that has no worktree of the task, Tenport takes the `head` and `clean` of the last event that has both, and the fold shows them as `worktree`. With no head at all, the gaps miss `fast-check` and `review`, never `clean-worktree`, and `failed_full_check` and `try_failure` are null. An event without the fields of its type is left out of the fold",
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskWorktree),
     responses(
         (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events", body = FoldedTask),
         (status = BAD_REQUEST, description = "Not a task id, a project id or a commit sha, clean or full_checks is not true or false, or only one of head and clean is given", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the state of another task or project", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "No head and clean are given and no event of the task has them (code no-worktree-head)", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn fold_task(
@@ -483,8 +482,12 @@ pub async fn fold_task(
     }
     let given = query.given()?;
     let folded = tasks::fold_task(&state.db, caller.user_id(), &query.project, &task).await?;
-    let worktree = tasks::worktree_of(&folded, &task, given)?;
-    Ok(Json(FoldedTask::of(folded, &worktree, query.full_checks)))
+    let worktree = tasks::worktree_of(&folded, given);
+    Ok(Json(FoldedTask::of(
+        folded,
+        worktree.as_ref(),
+        query.full_checks,
+    )))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -541,7 +544,7 @@ pub async fn pass_gate(
     let passed = tasks::pass_gate(&state.db, sender, &query.project, &task, &worktree).await?;
     Ok(Json(PassedGate {
         warnings: passed.warnings,
-        task: FoldedTask::of(passed.state, &worktree, body.full_checks),
+        task: FoldedTask::of(passed.state, Some(&worktree), body.full_checks),
     }))
 }
 
@@ -585,7 +588,6 @@ impl From<TasksError> for HttpError {
                 scenarios: scenarios.clone(),
             },
             TasksError::TryFinished { .. } => Self::TryFinished(error.to_string()),
-            TasksError::NoWorktreeHead { .. } => Self::NoWorktreeHead(error.to_string()),
             TasksError::TaskInProgress { ref branch, .. } => Self::TaskInProgress {
                 detail: error.to_string(),
                 branch: branch.as_ref().map(ToString::to_string),

@@ -479,18 +479,24 @@ fn a_green_full_check_before_the_gate_still_skips_check_a_red_one_before_the_gat
 #[test]
 fn a_red_full_check_is_the_failed_full_check_only_after_the_last_gate_at_a_clean_head() {
     let failed = fold(&[gate(SHA), full_check(false, SHA)]);
-    let found = failed.failed_full_check(&worktree(SHA, true)).unwrap();
+    let found = failed
+        .failed_full_check(Some(&worktree(SHA, true)))
+        .unwrap();
     assert_eq!((found.sha.as_str(), found.ok), (SHA, false));
-    assert!(failed.failed_full_check(&worktree(SHA, false)).is_none());
     assert!(
         failed
-            .failed_full_check(&worktree(NEW_COMMIT, true))
+            .failed_full_check(Some(&worktree(SHA, false)))
+            .is_none()
+    );
+    assert!(
+        failed
+            .failed_full_check(Some(&worktree(NEW_COMMIT, true)))
             .is_none()
     );
     let gated_again = fold(&[gate(SHA), full_check(false, SHA), gate(SHA)]);
     assert!(
         gated_again
-            .failed_full_check(&worktree(SHA, true))
+            .failed_full_check(Some(&worktree(SHA, true)))
             .is_none()
     );
 }
@@ -793,14 +799,14 @@ fn the_try_failure_is_the_errors_of_a_red_try_run_or_the_reason_of_a_runtime_fai
         try_run(SHA, false, &["e1"]),
     ]);
     assert_eq!(
-        serde_json::to_value(red.try_failure(&worktree(SHA, true))).unwrap(),
+        serde_json::to_value(red.try_failure(Some(&worktree(SHA, true)))).unwrap(),
         json!({ "errors": ["e1"] })
     );
-    assert_eq!(red.try_failure(&worktree(SHA, false)), None);
-    assert_eq!(red.try_failure(&worktree(NEW_COMMIT, true)), None);
+    assert_eq!(red.try_failure(Some(&worktree(SHA, false))), None);
+    assert_eq!(red.try_failure(Some(&worktree(NEW_COMMIT, true))), None);
     let failed = fold(&[gate(SHA), runtime_failure(SHA, "docker is not running")]);
     assert_eq!(
-        serde_json::to_value(failed.try_failure(&worktree(SHA, true))).unwrap(),
+        serde_json::to_value(failed.try_failure(Some(&worktree(SHA, true)))).unwrap(),
         json!({ "reason": "docker is not running" })
     );
 }
