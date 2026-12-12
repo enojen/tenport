@@ -16,6 +16,7 @@ use crate::db::Db;
 use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
+use crate::lanes;
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::pull_requests;
 use crate::runs::{Branch, RunCaller, Runs, RunsError};
@@ -186,10 +187,9 @@ async fn record_events_of(
         })
         .collect();
     let appended = match events::append_entries(db, &entries).await {
-        Err(EventsError::Refused {
-            id,
-            reason: TASK_IN_PROGRESS,
-        }) => return Err(task_in_progress(db, &entries, id).await),
+        Err(EventsError::Refused { id, reason }) if reason == TASK_IN_PROGRESS => {
+            return Err(task_in_progress(db, &entries, id).await);
+        }
         appended => appended?,
     };
     let stored = appended.iter().filter(|a| **a == Appended::New).count();
@@ -207,7 +207,7 @@ async fn task_in_progress(db: &Db, entries: &[Entry], id: EventId) -> TasksError
     let Some(started) = started else {
         return TasksError::Events(EventsError::Refused {
             id,
-            reason: TASK_IN_PROGRESS,
+            reason: TASK_IN_PROGRESS.to_owned(),
         });
     };
     match store::find_task(db, &started.project, &started.task).await {
@@ -435,6 +435,7 @@ pub(crate) async fn apply(
             Ok(store::insert_created_task(conn, created, stamp).await?)
         }
         TasksEvent::TaskStarted(started) => {
+            lanes::refuse_task_waiting(conn, &started.project, &started.task).await?;
             refuse_unless(
                 store::insert_task(conn, started, stamp).await?,
                 TASK_IN_PROGRESS,
@@ -606,6 +607,6 @@ fn refuse_unless(done: bool, reason: &'static str) -> Result<(), ApplyError> {
     if done {
         Ok(())
     } else {
-        Err(ApplyError::Refused(reason))
+        Err(ApplyError::Refused(reason.to_owned()))
     }
 }

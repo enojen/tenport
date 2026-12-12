@@ -380,8 +380,9 @@ pub(crate) async fn apply_opened(
     opened: &PrOpened,
     stamp: &Stamp<'_>,
 ) -> Result<(), ApplyError> {
-    let pull_request = opened_pull_request(opened)
-        .ok_or(ApplyError::Refused("pr.opened needs number, url and draft"))?;
+    let pull_request = opened_pull_request(opened).ok_or(ApplyError::Refused(
+        "pr.opened needs number, url and draft".to_owned(),
+    ))?;
     Ok(store::insert_pull_request(conn, &pull_request, stamp).await?)
 }
 

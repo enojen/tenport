@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "with recursive reached (project_id, task_id) as (\n               select ?, ?\n               union\n               select lane_task_after.on_project_id, lane_task_after.on_task_id\n               from lane_task_after\n               join reached on reached.project_id = lane_task_after.project_id\n                           and reached.task_id = lane_task_after.task_id\n           )\n           select exists (select 1 from reached where project_id = ? and task_id = ?) as \"found!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5b0cdc59d3f4c162d30ab36ca296860fda0e9da0c993476460c525250b7c5b76"
+}

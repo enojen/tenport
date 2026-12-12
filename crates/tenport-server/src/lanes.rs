@@ -14,12 +14,14 @@ use crate::db::Db;
 use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
+use crate::projects::ProjectId;
+use crate::tasks::TaskId;
 
 pub use model::{
     Lane, LaneDecisionMade, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
     LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
-    LaneTaskAdded, LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber,
-    PhaseState, PhaseSummary,
+    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
+    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -87,6 +89,7 @@ pub async fn find(
         .ok_or_else(|| not_found(organization, lane))?;
     let phases = store::list_phases_of_lane(db, organization, lane).await?;
     let tasks = store::list_tasks_of_lane(db, organization, lane).await?;
+    let orders = store::list_task_after_of_lane(db, organization, lane).await?;
     Ok(Lane {
         organization: organization.clone(),
         id: lane.clone(),
@@ -94,7 +97,7 @@ pub async fn find(
         opened_at: found.opened_at,
         phases: phases
             .into_iter()
-            .map(|phase| phase_with_tasks(phase, &tasks))
+            .map(|phase| phase_with_tasks(phase, &tasks, &orders))
             .collect(),
     })
 }
@@ -132,7 +135,11 @@ fn lane_summary(row: store::LaneSummaryRow, phases: &[store::PhaseSummaryRow]) -
     }
 }
 
-fn phase_with_tasks(row: store::PhaseRow, tasks: &[store::LaneTaskRow]) -> Phase {
+fn phase_with_tasks(
+    row: store::PhaseRow,
+    tasks: &[store::LaneTaskRow],
+    orders: &[store::TaskAfterRow],
+) -> Phase {
     Phase {
         phase: row.phase,
         name: row.name,
@@ -143,12 +150,12 @@ fn phase_with_tasks(row: store::PhaseRow, tasks: &[store::LaneTaskRow]) -> Phase
         tasks: tasks
             .iter()
             .filter(|task| task.phase == row.phase)
-            .map(lane_task)
+            .map(|task| lane_task(task, orders))
             .collect(),
     }
 }
 
-fn lane_task(row: &store::LaneTaskRow) -> LaneTask {
+fn lane_task(row: &store::LaneTaskRow, orders: &[store::TaskAfterRow]) -> LaneTask {
     LaneTask {
         project: row.project.clone(),
         project_name: row.project_name.clone(),
@@ -157,6 +164,14 @@ fn lane_task(row: &store::LaneTaskRow) -> LaneTask {
         url: row.url.clone(),
         state: lane_task_state(row),
         progress: lane_task_progress(row),
+        after: orders
+            .iter()
+            .filter(|order| order.project == row.project && order.task == row.task)
+            .map(|order| LaneTaskAfter {
+                project: order.on_project.clone(),
+                task: order.on_task.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -175,6 +190,9 @@ fn lane_task_progress(row: &store::LaneTaskRow) -> LaneTaskProgress {
     }
     if row.started {
         return LaneTaskProgress::Working;
+    }
+    if row.waiting {
+        return LaneTaskProgress::Waiting;
     }
     LaneTaskProgress::NotStarted
 }
@@ -246,6 +264,8 @@ pub(crate) async fn apply(
         ),
         LanesEvent::PhaseFinished(finished) => apply_phase_finished(conn, finished, stamp).await,
         LanesEvent::TaskAdded(added) => apply_task_added(conn, added, stamp).await,
+        LanesEvent::TaskAfterAdded(added) => apply_task_after_added(conn, added, stamp).await,
+        LanesEvent::TaskAfterRemoved(removed) => apply_task_after_removed(conn, removed).await,
         LanesEvent::DecisionMade(_) | LanesEvent::NoteAdded(_) | LanesEvent::HandoffWritten(_) => {
             Ok(())
         }
@@ -285,6 +305,84 @@ async fn apply_task_added(
     )
 }
 
+async fn apply_task_after_added(
+    conn: &mut SqliteConnection,
+    added: &LaneTaskAfterAdded,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    refuse_unless_both_in_lane(
+        conn,
+        &added.organization,
+        &added.lane,
+        [
+            (&added.project, &added.task),
+            (&added.on_project, &added.on_task),
+        ],
+    )
+    .await?;
+    let waiting = store::WaitedForRow {
+        project: added.project.clone(),
+        task: added.task.clone(),
+    };
+    let waited_for = store::WaitedForRow {
+        project: added.on_project.clone(),
+        task: added.on_task.clone(),
+    };
+    let cycle = store::exists_waiting_path(&mut *conn, &waited_for, &waiting).await?;
+    refuse_unless(!cycle, "the order makes a cycle")?;
+    refuse_unless(
+        store::insert_task_after(conn, added, stamp).await?,
+        "the task waits for that task already",
+    )
+}
+
+async fn apply_task_after_removed(
+    conn: &mut SqliteConnection,
+    removed: &LaneTaskAfterRemoved,
+) -> Result<(), ApplyError> {
+    refuse_unless_both_in_lane(
+        conn,
+        &removed.organization,
+        &removed.lane,
+        [
+            (&removed.project, &removed.task),
+            (&removed.on_project, &removed.on_task),
+        ],
+    )
+    .await?;
+    refuse_unless(
+        store::delete_task_after(conn, removed).await?,
+        "the task does not wait for that task",
+    )
+}
+
+async fn refuse_unless_both_in_lane(
+    conn: &mut SqliteConnection,
+    organization: &OrganizationId,
+    lane: &LaneId,
+    tasks: [(&ProjectId, &TaskId); 2],
+) -> Result<(), ApplyError> {
+    for (project, task) in tasks {
+        let found = store::exists_lane_task(&mut *conn, organization, lane, project, task).await?;
+        refuse_unless(found, "a task is not in the lane")?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn refuse_task_waiting(
+    conn: &mut SqliteConnection,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<(), ApplyError> {
+    match store::find_open_task_waited_for(conn, project, task).await? {
+        Some(waited_for) => Err(ApplyError::Refused(format!(
+            "the task waits for {}/{}",
+            waited_for.project, waited_for.task
+        ))),
+        None => Ok(()),
+    }
+}
+
 async fn require_member_of_all(
     db: &Db,
     user: &UserId,
@@ -322,6 +420,6 @@ fn refuse_unless(done: bool, reason: &'static str) -> Result<(), ApplyError> {
     if done {
         Ok(())
     } else {
-        Err(ApplyError::Refused(reason))
+        Err(ApplyError::Refused(reason.to_owned()))
     }
 }

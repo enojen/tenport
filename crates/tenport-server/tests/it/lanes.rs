@@ -171,13 +171,13 @@ async fn a_lane_shows_its_phases_in_order_with_the_state_of_each_task() {
     assert_eq!(
         phases[0]["tasks"],
         json!([
-            { "project": org.project, "project_name": "Tenport", "task": "TEN-1", "title": "Make the lane readable", "url": "https://github.com/enojen/tenport/issues/1", "state": "started", "progress": "working" },
-            { "project": org.project, "project_name": "Tenport", "task": "TEN-2", "title": null, "url": null, "state": "closed", "progress": "closed" },
+            { "project": org.project, "project_name": "Tenport", "task": "TEN-1", "title": "Make the lane readable", "url": "https://github.com/enojen/tenport/issues/1", "state": "started", "progress": "working", "after": [] },
+            { "project": org.project, "project_name": "Tenport", "task": "TEN-2", "title": null, "url": null, "state": "closed", "progress": "closed", "after": [] },
         ])
     );
     assert_eq!(
         phases[1]["tasks"],
-        json!([{ "project": org.project, "project_name": "Tenport", "task": "TEN-3", "title": null, "url": null, "state": "not_started", "progress": "not_started" }])
+        json!([{ "project": org.project, "project_name": "Tenport", "task": "TEN-3", "title": null, "url": null, "state": "not_started", "progress": "not_started", "after": [] }])
     );
 }
 
@@ -672,7 +672,7 @@ async fn a_task_made_with_post_tasks_shows_its_title_and_url_in_the_lane_before_
     let lane = read_lane(&server, &org).await;
     assert_eq!(
         lane["phases"][0]["tasks"],
-        json!([{ "project": org.project, "project_name": "Tenport", "task": id, "title": "Made through Tenport", "url": made["url"], "state": "not_started", "progress": "not_started" }])
+        json!([{ "project": org.project, "project_name": "Tenport", "task": id, "title": "Made through Tenport", "url": made["url"], "state": "not_started", "progress": "not_started", "after": [] }])
     );
 }
 
@@ -776,4 +776,165 @@ async fn the_progress_of_a_lane_task_follows_its_events_until_the_merge_closes_i
     assert_eq!(task["state"], "closed");
     assert_eq!(task["progress"], "closed");
     assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+}
+
+fn after_event(org: &Org, kind: &str, task: &str, on_task: &str) -> Value {
+    lane_event(
+        org,
+        kind,
+        json!({
+            "project": org.project,
+            "task": task,
+            "on_project": org.project,
+            "on_task": on_task,
+        }),
+    )
+}
+
+fn after_added(org: &Org, task: &str, on_task: &str) -> Value {
+    after_event(org, "lane.task_after_added", task, on_task)
+}
+
+fn after_removed(org: &Org, task: &str, on_task: &str) -> Value {
+    after_event(org, "lane.task_after_removed", task, on_task)
+}
+
+async fn lane_of_tasks(server: &TestServer, org: &Org, tasks: &[&str]) {
+    let phase_started = lane_event(org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        server,
+        org,
+        vec![opened(org), planned(org, 1), phase_started],
+    )
+    .await;
+    let added = tasks.iter().map(|task| task_added(org, 1, task)).collect();
+    post_ok(server, org, added).await;
+}
+
+async fn refusal_of(server: &TestServer, org: &Org, events: Vec<Value>) -> Value {
+    let response = post(server, &org.token, events).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    response.json().await.unwrap()
+}
+
+fn task_of<'a>(lane: &'a Value, task: &str) -> &'a Value {
+    lane["phases"][0]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["task"] == task)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_task_that_waits_shows_after_and_the_progress_waiting() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_of_tasks(&server, &org, &["TEN-1", "TEN-2"]).await;
+    assert_eq!(
+        task_of(&read_lane(&server, &org).await, "TEN-2")["after"],
+        json!([])
+    );
+
+    post_ok(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+    let lane = read_lane(&server, &org).await;
+    let waiting = task_of(&lane, "TEN-2");
+    assert_eq!(
+        waiting["after"],
+        json!([{ "project": org.project, "task": "TEN-1" }])
+    );
+    assert_eq!(waiting["progress"], "waiting");
+    assert_eq!(task_of(&lane, "TEN-1")["progress"], "not_started");
+}
+
+#[tokio::test]
+async fn an_order_is_refused_for_a_task_outside_the_lane_and_for_a_pair_that_exists() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_of_tasks(&server, &org, &["TEN-1", "TEN-2"]).await;
+    let outside = refusal_of(&server, &org, vec![after_added(&org, "TEN-2", "TEN-9")]).await;
+    assert_eq!(outside["code"], "event-refused");
+    let outside = refusal_of(&server, &org, vec![after_added(&org, "TEN-9", "TEN-1")]).await;
+    assert_eq!(outside["code"], "event-refused");
+
+    post_ok(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+    let twice = refusal_of(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+    assert_eq!(twice["code"], "event-refused");
+}
+
+#[tokio::test]
+async fn an_order_that_makes_a_cycle_is_refused() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_of_tasks(&server, &org, &["TEN-1", "TEN-2", "TEN-3"]).await;
+    let chain = vec![
+        after_added(&org, "TEN-2", "TEN-1"),
+        after_added(&org, "TEN-3", "TEN-2"),
+    ];
+    post_ok(&server, &org, chain).await;
+    let own = refusal_of(&server, &org, vec![after_added(&org, "TEN-1", "TEN-1")]).await;
+    assert_eq!(own["code"], "event-refused");
+    let direct = refusal_of(&server, &org, vec![after_added(&org, "TEN-1", "TEN-2")]).await;
+    assert_eq!(direct["code"], "event-refused");
+    let long = refusal_of(&server, &org, vec![after_added(&org, "TEN-1", "TEN-3")]).await;
+    assert_eq!(long["code"], "event-refused");
+}
+
+#[tokio::test]
+async fn task_started_is_refused_while_a_task_it_waits_for_is_open_and_accepted_after_it_closes() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_of_tasks(&server, &org, &["TEN-1", "TEN-2"]).await;
+    post_ok(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+
+    let started = task_event(&org, "task.started", "TEN-2");
+    let refused = refusal_of(&server, &org, vec![started.clone()]).await;
+    assert_eq!(refused["code"], "event-refused");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(&format!("the task waits for {}/TEN-1", org.project)),
+        "{detail}"
+    );
+
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.started", "TEN-1")],
+    )
+    .await;
+    let still = refusal_of(&server, &org, vec![started.clone()]).await;
+    assert_eq!(still["code"], "event-refused");
+
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-1")],
+    )
+    .await;
+    post_ok(&server, &org, vec![started]).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(task_of(&lane, "TEN-2")["progress"], "working");
+}
+
+#[tokio::test]
+async fn an_order_is_removed_once_and_the_task_starts_after_it() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_of_tasks(&server, &org, &["TEN-1", "TEN-2"]).await;
+    let missing = refusal_of(&server, &org, vec![after_removed(&org, "TEN-2", "TEN-1")]).await;
+    assert_eq!(missing["code"], "event-refused");
+
+    post_ok(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+    post_ok(&server, &org, vec![after_removed(&org, "TEN-2", "TEN-1")]).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(task_of(&lane, "TEN-2")["after"], json!([]));
+    assert_eq!(task_of(&lane, "TEN-2")["progress"], "not_started");
+    let again = refusal_of(&server, &org, vec![after_removed(&org, "TEN-2", "TEN-1")]).await;
+    assert_eq!(again["code"], "event-refused");
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.started", "TEN-2")],
+    )
+    .await;
 }

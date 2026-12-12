@@ -40,6 +40,7 @@ fn lane_task_row(started: bool, closed: bool) -> store::LaneTaskRow {
         asking: false,
         pr_open: false,
         pr_merged: false,
+        waiting: false,
     }
 }
 
@@ -64,6 +65,16 @@ fn the_progress_of_a_task_is_the_furthest_of_its_events() {
         LaneTaskProgress::Closed
     );
     assert_eq!(progress(started), LaneTaskProgress::Working);
+    let waiting = store::LaneTaskRow {
+        waiting: true,
+        ..lane_task_row(false, false)
+    };
+    assert_eq!(progress(waiting), LaneTaskProgress::Waiting);
+    let waiting_but_started = store::LaneTaskRow {
+        waiting: true,
+        ..lane_task_row(true, false)
+    };
+    assert_eq!(progress(waiting_but_started), LaneTaskProgress::Working);
     let asking = store::LaneTaskRow {
         asking: true,
         ..lane_task_row(true, false)

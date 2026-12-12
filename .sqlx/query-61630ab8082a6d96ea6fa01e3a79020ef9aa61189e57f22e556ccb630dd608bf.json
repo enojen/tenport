@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "select lane_task_after.project_id as \"project: ProjectId\",\n                  lane_task_after.task_id as \"task: TaskId\",\n                  lane_task_after.on_project_id as \"on_project: ProjectId\",\n                  lane_task_after.on_task_id as \"on_task: TaskId\"\n           from lane_task_after\n           join lane_tasks on lane_tasks.project_id = lane_task_after.project_id\n                          and lane_tasks.task_id = lane_task_after.task_id\n           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n           order by lane_task_after.added_at, lane_task_after.on_task_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: ProjectId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task: TaskId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "on_project: ProjectId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "on_project_id"
+          }
+        }
+      },
+      {
+        "name": "on_task: TaskId",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "on_task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "61630ab8082a6d96ea6fa01e3a79020ef9aa61189e57f22e556ccb630dd608bf"
+}

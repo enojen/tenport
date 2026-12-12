@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select exists (select 1 from lane_tasks\n                          where organization_id = ? and lane_id = ?\n                            and project_id = ? and task_id = ?) as \"found!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "452a9e001b0dadd9babd2e077d438e1d435f412c94a080472bf84d4b4463e2aa"
+}

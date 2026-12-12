@@ -88,6 +88,15 @@ pub struct LaneTask {
     url: Option<String>,
     state: LaneTaskState,
     progress: LaneTaskProgress,
+    #[doc = "The tasks this task waits for, from lane.task_after_added; empty when it waits for none"]
+    after: Vec<LaneTaskAfter>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LaneTaskAfter {
+    project: String,
+    #[schema(example = "TEN-301")]
+    task: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -129,7 +138,7 @@ pub async fn list_lanes(
     security(("bearer" = [])),
     params(("lane" = String, Path, description = "The lane id, such as thin-tenbox"), LaneOrganization),
     responses(
-        (status = OK, description = "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (never given yet: the task order does not exist); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`", body = Lane),
+        (status = OK, description = "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`", body = Lane),
         (status = BAD_REQUEST, description = "Not a lane id or an organization id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
@@ -240,6 +249,16 @@ impl From<lanes::LaneTask> for LaneTask {
             url: task.url.map(String::from),
             state: task.state,
             progress: task.progress,
+            after: task.after.into_iter().map(LaneTaskAfter::from).collect(),
+        }
+    }
+}
+
+impl From<lanes::LaneTaskAfter> for LaneTaskAfter {
+    fn from(after: lanes::LaneTaskAfter) -> Self {
+        Self {
+            project: after.project.into(),
+            task: after.task.into(),
         }
     }
 }
