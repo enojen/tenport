@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from lane_task_after\n         where project_id = ? and task_id = ? and on_project_id = ? and on_task_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "1c0bd9922729fd5249cdfd88591e76c6117b221f7b38b763e53b00f3415ab276"
+}

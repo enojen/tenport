@@ -46,7 +46,7 @@ impl Stamp<'_> {
 #[derive(Debug, thiserror::Error)]
 pub enum ApplyError {
     #[error("{0}")]
-    Refused(&'static str),
+    Refused(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -56,7 +56,7 @@ pub enum EventsError {
     #[error("the event {id} was recorded before with other content")]
     Conflict { id: EventId },
     #[error("the event {id} is refused: {reason}")]
-    Refused { id: EventId, reason: &'static str },
+    Refused { id: EventId, reason: String },
     #[error("cannot encode the event: {0}")]
     Encode(#[from] serde_json::Error),
     #[error("cannot write the time of the event: {0}")]

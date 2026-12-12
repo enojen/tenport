@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "select lane_task_after.on_project_id as \"project: ProjectId\",\n                  lane_task_after.on_task_id as \"task: TaskId\"\n           from lane_task_after\n           left join tasks as waited_for\n                  on waited_for.project_id = lane_task_after.on_project_id\n                 and waited_for.id = lane_task_after.on_task_id\n           where lane_task_after.project_id = ? and lane_task_after.task_id = ?\n             and waited_for.closed_at is null\n           order by lane_task_after.added_at, lane_task_after.on_task_id\n           limit 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: ProjectId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "on_project_id"
+          }
+        }
+      },
+      {
+        "name": "task: TaskId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "on_task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e4e4ddcc4f2ed94e0ab9f6d8128e37b2ea1f7ce14b7e16fe7be34fa71de7bbc9"
+}

@@ -564,7 +564,7 @@ pub(crate) async fn apply(
         RunsEvent::RunFinished(finished) => {
             if !store::update_run_finish(conn, finished, stamp).await? {
                 return Err(ApplyError::Refused(
-                    "the run has finished already, or Tenport does not know it",
+                    "the run has finished already, or Tenport does not know it".to_owned(),
                 ));
             }
         }

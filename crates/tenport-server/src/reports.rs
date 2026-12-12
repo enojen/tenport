@@ -208,6 +208,6 @@ fn refuse_unless_new(changed: bool) -> Result<(), ApplyError> {
     if changed {
         Ok(())
     } else {
-        Err(ApplyError::Refused("the report is not new"))
+        Err(ApplyError::Refused("the report is not new".to_owned()))
     }
 }

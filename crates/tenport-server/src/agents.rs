@@ -121,7 +121,7 @@ pub(crate) async fn apply(
         AgentsEvent::AgentAdded(added) => store::insert_agent(conn, added, stamp).await?,
         AgentsEvent::LoginChanged(changed) => {
             if !store::update_agent_login(conn, changed, stamp).await? {
-                return Err(ApplyError::Refused("the agent is not known"));
+                return Err(ApplyError::Refused("the agent is not known".to_owned()));
             }
         }
     }

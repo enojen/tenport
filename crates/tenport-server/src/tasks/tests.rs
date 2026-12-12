@@ -89,10 +89,8 @@ async fn closing_a_task_that_never_started_is_refused() {
     assert!(
         matches!(
             error,
-            TasksError::Events(EventsError::Refused {
-                reason: "the task is not open",
-                ..
-            })
+            TasksError::Events(EventsError::Refused { ref reason, .. })
+                if reason == "the task is not open"
         ),
         "{error}"
     );

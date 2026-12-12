@@ -983,6 +983,13 @@
       },
       "LaneTask": {
         "properties": {
+          "after": {
+            "description": "The tasks this task waits for, from lane.task_after_added; empty when it waits for none",
+            "items": {
+              "$ref": "#/components/schemas/LaneTaskAfter"
+            },
+            "type": "array"
+          },
           "progress": {
             "$ref": "#/components/schemas/LaneTaskProgress"
           },
@@ -1017,7 +1024,8 @@
           "project_name",
           "task",
           "state",
-          "progress"
+          "progress",
+          "after"
         ],
         "type": "object"
       },
@@ -1050,6 +1058,100 @@
           "phase",
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "LaneTaskAfter": {
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task"
+        ],
+        "type": "object"
+      },
+      "LaneTaskAfterAdded": {
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "on_project": {
+            "description": "The project of the task that is waited for",
+            "type": "string"
+          },
+          "on_task": {
+            "description": "The task that is waited for",
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "project": {
+            "description": "The project of the task that waits",
+            "type": "string"
+          },
+          "task": {
+            "description": "The task that waits",
+            "example": "TEN-302",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "project",
+          "task",
+          "on_project",
+          "on_task"
+        ],
+        "type": "object"
+      },
+      "LaneTaskAfterRemoved": {
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "on_project": {
+            "description": "The project of the task that is waited for",
+            "type": "string"
+          },
+          "on_task": {
+            "description": "The task that is waited for",
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "project": {
+            "description": "The project of the task that waits",
+            "type": "string"
+          },
+          "task": {
+            "description": "The task that waits",
+            "example": "TEN-302",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "project",
+          "task",
+          "on_project",
+          "on_task"
         ],
         "type": "object"
       },
@@ -1190,6 +1292,48 @@
                   "type": {
                     "enum": [
                       "lane.task_added"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneTaskAfterAdded"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.task_after_added"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneTaskAfterRemoved"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.task_after_removed"
                     ],
                     "type": "string"
                   }
@@ -4951,7 +5095,7 @@
                 }
               }
             },
-            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (never given yet: the task order does not exist); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
+            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
           },
           "400": {
             "content": {

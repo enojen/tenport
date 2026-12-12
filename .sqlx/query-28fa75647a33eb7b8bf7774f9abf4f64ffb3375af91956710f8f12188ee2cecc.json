@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into lane_task_after (project_id, task_id, on_project_id, on_task_id, added_at, added_by)\n         values (?, ?, ?, ?, ?, ?)\n         on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "28fa75647a33eb7b8bf7774f9abf4f64ffb3375af91956710f8f12188ee2cecc"
+}

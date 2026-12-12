@@ -158,6 +158,10 @@ pub enum LanesEvent {
     PhaseSkipped(LanePhaseSkipped),
     #[serde(rename = "lane.task_added")]
     TaskAdded(LaneTaskAdded),
+    #[serde(rename = "lane.task_after_added")]
+    TaskAfterAdded(LaneTaskAfterAdded),
+    #[serde(rename = "lane.task_after_removed")]
+    TaskAfterRemoved(LaneTaskAfterRemoved),
     #[serde(rename = "lane.decision_made")]
     DecisionMade(LaneDecisionMade),
     #[serde(rename = "lane.note_added")]
@@ -175,6 +179,8 @@ impl LanesEvent {
             Self::PhaseFinished(_) => "lane.phase_finished",
             Self::PhaseSkipped(_) => "lane.phase_skipped",
             Self::TaskAdded(_) => "lane.task_added",
+            Self::TaskAfterAdded(_) => "lane.task_after_added",
+            Self::TaskAfterRemoved(_) => "lane.task_after_removed",
             Self::DecisionMade(_) => "lane.decision_made",
             Self::NoteAdded(_) => "lane.note_added",
             Self::HandoffWritten(_) => "lane.handoff_written",
@@ -193,6 +199,8 @@ impl LanesEvent {
             | Self::PhaseFinished(LanePhaseFinished { organization, .. })
             | Self::PhaseSkipped(LanePhaseSkipped { organization, .. })
             | Self::TaskAdded(LaneTaskAdded { organization, .. })
+            | Self::TaskAfterAdded(LaneTaskAfterAdded { organization, .. })
+            | Self::TaskAfterRemoved(LaneTaskAfterRemoved { organization, .. })
             | Self::DecisionMade(LaneDecisionMade { organization, .. })
             | Self::NoteAdded(LaneNoteAdded { organization, .. })
             | Self::HandoffWritten(LaneHandoffWritten { organization, .. }) => organization,
@@ -207,6 +215,8 @@ impl LanesEvent {
             | Self::PhaseFinished(LanePhaseFinished { lane, .. })
             | Self::PhaseSkipped(LanePhaseSkipped { lane, .. })
             | Self::TaskAdded(LaneTaskAdded { lane, .. })
+            | Self::TaskAfterAdded(LaneTaskAfterAdded { lane, .. })
+            | Self::TaskAfterRemoved(LaneTaskAfterRemoved { lane, .. })
             | Self::DecisionMade(LaneDecisionMade { lane, .. })
             | Self::NoteAdded(LaneNoteAdded { lane, .. })
             | Self::HandoffWritten(LaneHandoffWritten { lane, .. }) => lane,
@@ -286,6 +296,34 @@ pub struct LaneTaskAdded {
     pub task: TaskId,
 }
 
+macro_rules! lane_task_after_event {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+            pub struct $name {
+                #[schema(value_type = String, example = "o-k3x9qa")]
+                pub organization: OrganizationId,
+                #[schema(value_type = String, example = "thin-tenbox")]
+                pub lane: LaneId,
+                #[doc = "The project of the task that waits"]
+                #[schema(value_type = String)]
+                pub project: ProjectId,
+                #[doc = "The task that waits"]
+                #[schema(value_type = String, example = "TEN-302")]
+                pub task: TaskId,
+                #[doc = "The project of the task that is waited for"]
+                #[schema(value_type = String)]
+                pub on_project: ProjectId,
+                #[doc = "The task that is waited for"]
+                #[schema(value_type = String, example = "TEN-301")]
+                pub on_task: TaskId,
+            }
+        )+
+    };
+}
+
+lane_task_after_event!(LaneTaskAfterAdded, LaneTaskAfterRemoved);
+
 macro_rules! lane_event_with_fields {
     ($($name:ident),+ $(,)?) => {
         $(
@@ -349,4 +387,11 @@ pub struct LaneTask {
     pub url: Option<TrackerUrl>,
     pub state: LaneTaskState,
     pub progress: LaneTaskProgress,
+    pub after: Vec<LaneTaskAfter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneTaskAfter {
+    pub project: ProjectId,
+    pub task: TaskId,
 }
