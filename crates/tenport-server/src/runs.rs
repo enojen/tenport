@@ -5,7 +5,9 @@ mod finish;
 mod job;
 mod manifest;
 mod model;
+mod project_runtime;
 mod run_token;
+mod runtime;
 mod store;
 
 #[cfg(test)]
@@ -68,6 +70,10 @@ pub enum RunsError {
     JobGone { run: RunName },
     #[error("the run token of {run} reaches only the events and the runs of its own task")]
     NotOwnTask { run: RunName },
+    #[error("the run {run} is not a project runtime: a run token reaches only those")]
+    NotProjectRuntime { run: RunName },
+    #[error("Tenport has no {name} set, so it cannot start a project runtime")]
+    NotConfigured { name: &'static str },
     #[error("task {task} still runs on the cluster: {}; wait until it ends", jobs.join(", "))]
     Busy { task: TaskId, jobs: Vec<String> },
     #[error(transparent)]
@@ -107,6 +113,7 @@ pub struct Author {
 pub enum NewRun {
     WorkerAgent(NewWorkerAgent),
     CheckRun(NewCheckRun),
+    ProjectRuntime(NewProjectRuntime),
 }
 
 impl NewRun {
@@ -114,6 +121,7 @@ impl NewRun {
         match self {
             Self::WorkerAgent(new) => &new.project,
             Self::CheckRun(new) => &new.project,
+            Self::ProjectRuntime(new) => &new.project,
         }
     }
 
@@ -121,6 +129,7 @@ impl NewRun {
         match self {
             Self::WorkerAgent(new) => &new.task,
             Self::CheckRun(new) => &new.task,
+            Self::ProjectRuntime(new) => &new.task,
         }
     }
 }
@@ -133,6 +142,26 @@ pub struct NewCheckRun {
     pub sha: CommitSha,
     pub build_image: bool,
     pub author: Option<Author>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewProjectRuntime {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub class: ClassName,
+    pub sha: CommitSha,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProjectRuntimeSettings {
+    pub registry: Option<String>,
+    pub sidecar_image: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectRuntimeImages {
+    pub registry: String,
+    pub sidecar: String,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +205,7 @@ pub struct Runs {
     run_credentials: Arc<RunCredentials>,
     pull_requests: Arc<PullRequests>,
     buildkit: Buildkit,
+    project_runtime: ProjectRuntimeSettings,
     start_lock: Mutex<()>,
 }
 
@@ -187,6 +217,7 @@ impl Runs {
         run_credentials: Arc<RunCredentials>,
         pull_requests: Arc<PullRequests>,
         buildkit: Buildkit,
+        project_runtime: ProjectRuntimeSettings,
     ) -> Self {
         Self {
             cluster,
@@ -195,6 +226,7 @@ impl Runs {
             run_credentials,
             pull_requests,
             buildkit,
+            project_runtime,
             start_lock: Mutex::new(()),
         }
     }
@@ -235,6 +267,11 @@ impl Runs {
                     .await?
             }
             NewRun::CheckRun(new) => self.launch_check_run(&project, new).await?,
+            NewRun::ProjectRuntime(new) => {
+                return self
+                    .start_project_runtime(db, starter.user, &project, new)
+                    .await;
+            }
         };
         let start = Start {
             project: &project,
@@ -398,7 +435,7 @@ impl Runs {
         let jobs = self.list_jobs_of_task(project, task).await?;
         let states = runs.into_iter().map(|run| {
             let job = find_job_in(&jobs, &run);
-            self.run_state(db, run, job)
+            self.state_of_run_in(db, run, job)
         });
         try_join_all(states).await
     }
@@ -410,8 +447,27 @@ impl Runs {
         name: &RunName,
     ) -> Result<RunState, RunsError> {
         let run = find_run_for_member(db, user, name).await?;
+        self.state_of_run(db, run).await
+    }
+
+    async fn state_of_run(&self, db: &Db, run: Run) -> Result<RunState, RunsError> {
+        if run.kind == RunKind::ProjectRuntime {
+            return self.project_runtime_state(db, run).await;
+        }
         let job = self.find_job(&run).await?;
         self.run_state(db, run, job.as_ref()).await
+    }
+
+    async fn state_of_run_in(
+        &self,
+        db: &Db,
+        run: Run,
+        job: Option<&JobState>,
+    ) -> Result<RunState, RunsError> {
+        if run.kind == RunKind::ProjectRuntime {
+            return self.project_runtime_state(db, run).await;
+        }
+        self.run_state(db, run, job).await
     }
 
     pub async fn open_log(
@@ -431,6 +487,13 @@ impl Runs {
 
     pub async fn stop(&self, db: &Db, user: &UserId, name: &RunName) -> Result<(), RunsError> {
         let run = find_run_for_member(db, user, name).await?;
+        self.stop_found(db, run).await
+    }
+
+    async fn stop_found(&self, db: &Db, run: Run) -> Result<(), RunsError> {
+        if run.kind == RunKind::ProjectRuntime {
+            return self.stop_project_runtime(db, run).await;
+        }
         let job = self.find_job(&run).await?;
         let running = job.as_ref().is_some_and(JobState::is_running);
         if !running {

@@ -84,6 +84,7 @@ impl RunCredentials {
         let token = match kind {
             RunKind::WorkerAgent => self.github.repo_token(&project.repo, now).await?,
             RunKind::CheckRun => self.github.read_only_repo_token(&project.repo, now).await?,
+            RunKind::ProjectRuntime => return Err(none()),
         };
         Ok(token.token)
     }

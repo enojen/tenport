@@ -55,6 +55,7 @@ pub(super) fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
             statefulset: buildkitd(),
             idle: BUILDKIT_IDLE,
         },
+        ProjectRuntimeSettings::default(),
     )
 }
 

@@ -32,6 +32,31 @@ pub enum ManifestError {
     Multiline { name: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TryDatabase {
+    pub service: String,
+    pub path: String,
+}
+
+#[derive(Deserialize)]
+struct TryFile {
+    #[serde(rename = "try")]
+    try_section: Option<TrySection>,
+}
+
+#[derive(Deserialize)]
+struct TrySection {
+    database: Option<TryDatabase>,
+}
+
+impl TryDatabase {
+    pub fn parse(manifest: &str) -> Result<Option<Self>, ManifestError> {
+        let file: TryFile = serde_saphyr::from_str(manifest)
+            .map_err(|error| ManifestError::Invalid(error.to_string()))?;
+        Ok(file.try_section.and_then(|section| section.database))
+    }
+}
+
 #[derive(Deserialize)]
 struct File {
     #[serde(default)]

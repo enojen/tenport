@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use super::compose::{BackingService, Healthcheck};
 use super::manifest::Manifest;
 use super::model::{ClassName, RunKind};
-use super::{NewCheckRun, NewWorkerAgent};
+use super::{NewCheckRun, NewProjectRuntime, NewWorkerAgent, ProjectRuntimeImages};
 use crate::agents::AgentId;
 use crate::cluster::{KIND_LABEL, MANAGED_BY_LABEL, MANAGER};
 use crate::projects::Project;
@@ -21,14 +21,14 @@ const GITHUB: &str = "https://github.com";
 const LABEL_VALUE_MAX: usize = 63;
 const JOB_FILE: &str = "job.yaml";
 const CHECK_RUN_FILE: &str = "check-run.yaml";
-const NO_ENV: &str = "{}";
+pub(super) const NO_ENV: &str = "{}";
 const CLASSES_FILE: &str = "classes.yaml";
 const APP_LABEL: &str = "app";
 const LABEL_POINTERS: [&str; 2] = ["/metadata/labels", "/spec/template/metadata/labels"];
 const POD_SPEC_POINTER: &str = "/spec/template/spec";
-const INIT_CONTAINERS: &str = "initContainers";
-const CONTAINERS: &str = "containers";
-const NAME_KEY: &str = "name";
+pub(super) const INIT_CONTAINERS: &str = "initContainers";
+pub(super) const CONTAINERS: &str = "containers";
+pub(super) const NAME_KEY: &str = "name";
 const BACKING_SERVICE_CPU_REQUEST: &str = "100m";
 const BACKING_SERVICE_MEMORY_REQUEST: &str = "128Mi";
 const BACKING_SERVICE_MEMORY_LIMIT: &str = "512Mi";
@@ -59,6 +59,8 @@ pub struct TemplateFields {
     pub sha: String,
     pub checks: String,
     pub build_image: String,
+    pub sidecar_image: String,
+    pub project_port: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,11 +76,15 @@ pub enum TemplateError {
     NoClass { path: PathBuf, class: ClassName },
     #[error("the service {service} of compose.yaml has the name of a container of the pod")]
     BackingServiceNameTaken { service: String },
+    #[error("try.database of tenbox.yaml names the service {service}, which compose.yaml has not")]
+    TryDatabaseServiceUnknown { service: String },
+    #[error("try.database of tenbox.yaml has the path {path}: use the absolute path of a file")]
+    TryDatabasePathUnusable { path: String },
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Resources {
+pub(super) struct Resources {
     cpu: String,
     memory: String,
 }
@@ -107,7 +113,7 @@ impl RunTemplate {
         serde_json::from_value(job).map_err(|error| invalid(&path, error))
     }
 
-    async fn resources(&self, class: &ClassName) -> Result<Resources, TemplateError> {
+    pub(super) async fn resources(&self, class: &ClassName) -> Result<Resources, TemplateError> {
         let path = self.dir.join(CLASSES_FILE);
         let mut classes: BTreeMap<String, Resources> = read_yaml(&path).await?;
         classes
@@ -129,7 +135,7 @@ async fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, TemplateError>
     serde_saphyr::from_str(&text).map_err(|error| invalid(path, error))
 }
 
-fn invalid(path: &Path, error: impl std::fmt::Display) -> TemplateError {
+pub(super) fn invalid(path: &Path, error: impl std::fmt::Display) -> TemplateError {
     TemplateError::Invalid {
         path: path.to_owned(),
         detail: error.to_string(),
@@ -146,7 +152,7 @@ fn box_env(fields: &TemplateFields) -> String {
     .to_string()
 }
 
-fn placeholders(
+pub(super) fn placeholders(
     fields: &TemplateFields,
     resources: &Resources,
     env: &str,
@@ -173,10 +179,12 @@ fn placeholders(
         ("__SHA__", fields.sha.clone()),
         ("__CHECKS__", fields.checks.clone()),
         ("__BUILD_IMAGE__", fields.build_image.clone()),
+        ("__SIDECAR_IMAGE__", fields.sidecar_image.clone()),
+        ("__PROJECT_PORT__", fields.project_port.clone()),
     ]
 }
 
-fn fill(value: Value, pairs: &[(&str, String)]) -> Value {
+pub(super) fn fill(value: Value, pairs: &[(&str, String)]) -> Value {
     match value {
         Value::String(text) => Value::String(fill_text(text, pairs)),
         Value::Array(items) => {
@@ -199,12 +207,19 @@ fn add_backing_services(
     job: &mut Value,
     backing_services: &[BackingService],
 ) -> Result<(), TemplateError> {
-    let Some(pod) = job
+    match job
         .pointer_mut(POD_SPEC_POINTER)
         .and_then(Value::as_object_mut)
-    else {
-        return Ok(());
-    };
+    {
+        Some(pod) => add_backing_services_to_pod(pod, backing_services),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn add_backing_services_to_pod(
+    pod: &mut Map<String, Value>,
+    backing_services: &[BackingService],
+) -> Result<(), TemplateError> {
     let taken = container_names(pod);
     if let Some(service) = backing_services
         .iter()
@@ -219,7 +234,7 @@ fn add_backing_services(
     Ok(())
 }
 
-fn container_names(pod: &Map<String, Value>) -> Vec<String> {
+pub(super) fn container_names(pod: &Map<String, Value>) -> Vec<String> {
     [INIT_CONTAINERS, CONTAINERS]
         .iter()
         .filter_map(|key| pod.get(*key).and_then(Value::as_array))
@@ -229,7 +244,7 @@ fn container_names(pod: &Map<String, Value>) -> Vec<String> {
         .collect()
 }
 
-fn backing_service_sidecar(service: &BackingService) -> Map<String, Value> {
+pub(super) fn backing_service_sidecar(service: &BackingService) -> Map<String, Value> {
     let env: Vec<Value> = service
         .environment
         .iter()
@@ -262,7 +277,7 @@ fn backing_service_sidecar(service: &BackingService) -> Map<String, Value> {
     sidecar
 }
 
-fn startup_probe(healthcheck: &Healthcheck) -> Value {
+pub(super) fn startup_probe(healthcheck: &Healthcheck) -> Value {
     json!({
         "exec": { "command": healthcheck.command },
         "periodSeconds": healthcheck.interval_seconds,
@@ -283,7 +298,7 @@ fn replace_by_name(pod: &mut Map<String, Value>, key: &str, added: Vec<Map<Strin
     }
 }
 
-fn mark_managed(job: &mut Value, kind: RunKind) {
+pub(super) fn mark_managed(job: &mut Value, kind: RunKind) {
     for pointer in LABEL_POINTERS {
         if let Some(labels) = job.pointer_mut(pointer).and_then(Value::as_object_mut) {
             labels.remove(APP_LABEL);
@@ -339,6 +354,27 @@ pub fn check_run_fields(
     }
 }
 
+pub fn project_runtime_fields(
+    project: &Project,
+    new: &NewProjectRuntime,
+    runtime: &ProjectRuntimeImages,
+    project_port: u16,
+    now: OffsetDateTime,
+) -> TemplateFields {
+    let image = format!(
+        "{}/{}:{}",
+        runtime.registry,
+        project_label(project),
+        new.sha.as_str()
+    );
+    TemplateFields {
+        sha: new.sha.as_str().to_owned(),
+        sidecar_image: runtime.sidecar.clone(),
+        project_port: project_port.to_string(),
+        ..common_fields(project, &new.task, &new.class, &image, now)
+    }
+}
+
 fn common_fields(
     project: &Project,
     task: &TaskId,
@@ -366,6 +402,8 @@ fn common_fields(
         sha: String::new(),
         checks: String::new(),
         build_image: String::new(),
+        sidecar_image: String::new(),
+        project_port: String::new(),
     }
 }
 

@@ -2871,7 +2871,8 @@
       "RunKind": {
         "enum": [
           "worker-agent",
-          "check-run"
+          "check-run",
+          "project-runtime"
         ],
         "type": "string"
       },
@@ -2886,6 +2887,14 @@
       },
       "RunState": {
         "properties": {
+          "address": {
+            "description": "Only a project runtime whose pod is ready: the URL of its proxy port, with the full cluster name.",
+            "example": "http://project-runtime-ten-301-1213-101500.tenbox.svc.cluster.local:7700",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "agent": {
             "example": "a-k3x9qa",
             "type": [
@@ -2946,6 +2955,14 @@
           },
           "reason": {
             "example": "OOMKilled",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sidecar": {
+            "description": "Only a project runtime whose pod is ready: the URL of the own paths of its try sidecar.",
+            "example": "http://project-runtime-ten-301-1213-101500.tenbox.svc.cluster.local:7701",
             "type": [
               "string",
               "null"
@@ -6690,7 +6707,7 @@
               }
             }
           },
-          "description": "One tenbox command to run in a box (kind worker-agent, the default), or the full tier of the checks of one commit (kind check-run)",
+          "description": "One tenbox command to run in a box (kind worker-agent, the default), the full tier of the checks of one commit (kind check-run), or the running project of one commit with its Pod and Service (kind project-runtime; the run token of a run of the same task may start it)",
           "required": true
         },
         "responses": {
@@ -6712,7 +6729,7 @@
                 }
               }
             },
-            "description": "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent)"
+            "description": "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent); for a project runtime also a compose.yaml outside the supported subset or with no project, or a Tenport without TENPORT_REGISTRY or TENPORT_TRY_SIDECAR_IMAGE"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

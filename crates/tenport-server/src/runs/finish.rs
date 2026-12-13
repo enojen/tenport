@@ -4,7 +4,9 @@ use std::time::Duration;
 use futures::AsyncReadExt;
 use serde_json::Value;
 
-use super::model::{Finish, FinishedPhase, Run, RunFinished, RunPhase, RunState, RunsEvent};
+use super::model::{
+    Finish, FinishedPhase, Run, RunFinished, RunKind, RunPhase, RunState, RunsEvent,
+};
 use super::{Runs, RunsError, find_job_in, find_run, store};
 use crate::cluster::{ClusterError, JobPhase, JobState, PodName, PodState, TENPORT_JOB_LABELS};
 use crate::db::Db;
@@ -39,14 +41,29 @@ impl Runs {
                 continue;
             }
             let name = run.name.clone();
-            match self.run_state(db, run, job).await {
-                Ok(_) => recorded += 1,
+            match self.record_finish(db, run, job).await {
+                Ok(true) => recorded += 1,
+                Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(run = %name, %error, "cannot record the finish of the run")
                 }
             }
         }
         Ok(recorded)
+    }
+
+    async fn record_finish(
+        &self,
+        db: &Db,
+        run: Run,
+        job: Option<&JobState>,
+    ) -> Result<bool, RunsError> {
+        if run.kind != RunKind::ProjectRuntime {
+            self.run_state(db, run, job).await?;
+            return Ok(true);
+        }
+        let state = self.project_runtime_state(db, run).await?;
+        Ok(state.phase != RunPhase::Running)
     }
 
     pub(super) async fn run_state(
@@ -103,6 +120,8 @@ impl Runs {
             exit_code: None,
             oom_kill: None,
             output: None,
+            address: None,
+            sidecar: None,
         })
     }
 
@@ -154,13 +173,15 @@ async fn list_unfinished_runs(db: &Db) -> Result<Vec<Run>, RunsError> {
     Ok(store::list_unfinished_runs(db).await?)
 }
 
-fn finished_state(run: Run, finish: Finish) -> RunState {
+pub(super) fn finished_state(run: Run, finish: Finish) -> RunState {
     RunState {
         phase: finish.phase.into(),
         reason: finish.reason,
         exit_code: finish.exit_code,
         oom_kill: finish.oom_kill,
         output: finish.output,
+        address: None,
+        sidecar: None,
         run,
     }
 }

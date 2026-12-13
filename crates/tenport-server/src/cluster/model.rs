@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::pin::Pin;
 
 use futures::AsyncBufRead;
+use k8s_openapi::api::core::v1::{Pod, Service};
+use k8s_openapi::api::networking::v1::NetworkPolicy;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct JobName(String);
@@ -16,7 +18,7 @@ impl JobName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PodName(String);
 
 impl PodName {
@@ -98,6 +100,22 @@ pub struct PodState {
     pub pod_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectRuntimeObjects {
+    pub pod: Pod,
+    pub service: Service,
+    pub network_policy: NetworkPolicy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRuntimeState {
+    pub name: PodName,
+    pub phase: JobPhase,
+    pub ready: bool,
+    pub reason: Option<String>,
+    pub host: String,
+}
+
 pub type LogReader = Pin<Box<dyn AsyncBufRead + Send>>;
 
 #[derive(Debug, thiserror::Error)]
@@ -114,6 +132,10 @@ pub enum ClusterError {
     NotText(SecretName),
     #[error("the StatefulSet {}/{} is gone", .0.namespace, .0.name)]
     NoStatefulSet(StatefulSetRef),
+    #[error("the Pod {} exists", .0.as_str())]
+    PodExists(PodName),
+    #[error("the Pod {} came back without a uid", .0.as_str())]
+    NoPodUid(PodName),
     #[error("kubernetes: {0}")]
     Kube(#[source] kube::Error),
 }

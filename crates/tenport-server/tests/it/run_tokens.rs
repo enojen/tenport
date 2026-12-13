@@ -246,9 +246,8 @@ async fn a_run_token_is_refused_on_every_other_endpoint_as_no_token_is() {
     let server = TestServer::start().await;
     let (_, started) = start_run(&server).await;
     let path = format!("/runs?project={}&task=TEN-301", started.project);
-    let run_path = format!("/runs/{}", started.run);
 
-    for path in ["/me", path.as_str(), run_path.as_str()] {
+    for path in ["/me", path.as_str()] {
         let with_token = send(&server, &started.run_token, "GET", path, &json!(null)).await;
         let without = reqwest::get(server.url(path)).await.unwrap();
         assert_eq!(with_token.status(), StatusCode::UNAUTHORIZED, "{path}");

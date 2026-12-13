@@ -8,6 +8,7 @@ mod health;
 mod http;
 mod lanes;
 mod openapi;
+mod project_runtimes;
 mod projects;
 mod pull_requests;
 mod reports;
