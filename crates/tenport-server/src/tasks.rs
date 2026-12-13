@@ -1,4 +1,6 @@
+mod check_outcomes;
 mod model;
+mod review_messages;
 mod state;
 mod store;
 mod try_rules;
@@ -177,7 +179,7 @@ async fn record_events_of(
             id: reported.id,
             at: reported.at,
             actor: sender.actor.clone(),
-            event: Event::Tasks(reported.event),
+            event: Event::Tasks(judged(reported.event)),
         })
         .collect();
     let appended = match events::append_entries(db, &entries).await {
@@ -191,6 +193,18 @@ async fn record_events_of(
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+fn judged(event: TasksEvent) -> TasksEvent {
+    match event {
+        TasksEvent::CheckFinished(check) => {
+            TasksEvent::CheckFinished(check_outcomes::judged(check))
+        }
+        TasksEvent::ReviewFinished(review) => {
+            TasksEvent::ReviewFinished(review_messages::parsed(review))
+        }
+        other => other,
+    }
 }
 
 async fn task_in_progress(db: &Db, entries: &[Entry], id: EventId) -> TasksError {
@@ -570,8 +584,12 @@ fn require_output_within_limit(
     kind: &'static str,
     check: &CheckFinished,
 ) -> Result<(), TasksError> {
-    let length = check.output.as_deref().map_or(0, str::len);
-    if length > CHECK_OUTPUT_LIMIT_BYTES {
+    let raw_lengths = check.checks.iter().flatten().map(|raw| raw.output.len());
+    let longest = raw_lengths
+        .chain(check.output.as_deref().map(str::len))
+        .max()
+        .unwrap_or(0);
+    if longest > CHECK_OUTPUT_LIMIT_BYTES {
         return Err(TasksError::OutputTooLong {
             kind,
             limit: CHECK_OUTPUT_LIMIT_BYTES,

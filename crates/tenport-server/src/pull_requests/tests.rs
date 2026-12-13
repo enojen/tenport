@@ -13,6 +13,7 @@ fn check(tier: CheckTier, summary: &str) -> CheckFinished {
         ok: Some(true),
         summary: Some(summary.to_owned()),
         output: None,
+        checks: None,
         fields: Map::new(),
     }
 }
@@ -69,6 +70,7 @@ fn without_summary(ok: Option<bool>) -> LastChecks {
         fast: Some(CheckFinished {
             summary: None,
             output: None,
+            checks: None,
             ok,
             ..check(CheckTier::Fast, "")
         }),
