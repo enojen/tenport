@@ -703,3 +703,34 @@ async fn a_new_task_needs_a_member_and_valid_labels() {
     let refused = post_task(&server, &admin, &project, bad).await;
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_github_task_that_was_written_can_be_read_back() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    server.github.add_label("tenport");
+    let written: Value = post_task(&server, &admin, &project, new_task(true))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = written["id"].as_str().unwrap();
+    let read = get(&server, &admin, &format!("/tasks/{id}?project={project}")).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let task: Value = read.json().await.unwrap();
+    assert_eq!(task["title"], "Read a task through Tenport");
+    assert_eq!(task["description"], "**Why**\n\nTenbox needs it.");
+    assert_eq!(task["url"], written["url"]);
+}
+
+#[tokio::test]
+async fn a_github_task_that_was_never_written_is_not_found() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = with_github_tracker(&server, &admin).await;
+    server.github.install("enojen/tenport");
+    let read = get(&server, &admin, &format!("/tasks/999999?project={project}")).await;
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+}
