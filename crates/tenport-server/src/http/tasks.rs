@@ -365,7 +365,7 @@ fn split_events(body: Vec<ReportedEvent>) -> (Vec<Reported>, Vec<ReportedLaneEve
             headers(("Link" = String, description = "The next page, when there is one; not with follow=true"))),
         (status = BAD_REQUEST, description = "Not a task id or a project id, a limit out of 1 to 100, or an after that is not a position", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the events of another task or project", body = Problem, content_type = PROBLEM_JSON),
-        (status = TOO_MANY_REQUESTS, description = "With follow=true: the user follows as many event lists as there may be (code too-many-event-streams)", body = Problem, content_type = PROBLEM_JSON,
+        (status = TOO_MANY_REQUESTS, description = "The user sent too many requests (code too-many-requests), or with follow=true follows as many event lists as there may be (code too-many-event-streams)", body = Problem, content_type = PROBLEM_JSON,
             headers(("Retry-After" = u32, description = "Seconds to wait before asking again"))),
     ),
 )]

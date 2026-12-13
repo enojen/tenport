@@ -7318,7 +7318,7 @@
                 }
               }
             },
-            "description": "With follow=true: the user follows as many event lists as there may be (code too-many-event-streams)",
+            "description": "The user sent too many requests (code too-many-requests), or with follow=true follows as many event lists as there may be (code too-many-event-streams)",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before asking again",
