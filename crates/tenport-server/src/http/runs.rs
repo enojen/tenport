@@ -15,7 +15,7 @@ use super::AppState;
 use super::auth::{Caller, CurrentUser};
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem, RunNotFound};
 use super::extract::{Json, Path, Query};
-use super::limits::LogStreamPermit;
+use super::limits::StreamPermit;
 use super::page::{Page, PageQuery, Paged};
 use crate::accounts::Email;
 use crate::agents::AgentId;
@@ -272,7 +272,7 @@ const TEXT_PLAIN: &str = "text/plain; charset=utf-8";
 
 fn log_chunks(
     reader: LogReader,
-    permit: LogStreamPermit,
+    permit: StreamPermit,
 ) -> impl Stream<Item = std::io::Result<Bytes>> {
     stream::try_unfold((reader, permit), |(mut reader, permit)| async move {
         let chunk = Bytes::copy_from_slice(reader.fill_buf().await?);

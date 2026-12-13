@@ -398,3 +398,82 @@ async fn a_check_finished_with_a_wrong_tier_or_ok_is_a_bad_request() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{wrong}");
     }
 }
+
+const SECOND_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
+
+async fn follow_ten_1(server: &TestServer, token: &Token, query: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(server.url(&format!("/tasks/TEN-1/events?follow=true&{query}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn read_until(response: &mut reqwest::Response, wanted: &str) -> String {
+    let mut text = String::new();
+    let read = async {
+        while !text.contains(wanted) {
+            let chunk = response.chunk().await.unwrap().unwrap();
+            text.push_str(std::str::from_utf8(&chunk).unwrap());
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), read)
+        .await
+        .unwrap_or_else(|_| panic!("no {wanted:?} in the stream"));
+    text
+}
+
+#[tokio::test]
+async fn a_followed_event_list_sends_the_stored_events_then_each_new_one_over_sse() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    post_events(&server, &token, json!([check_finished(FIRST_ID, &project)])).await;
+
+    let mut stream = follow_ten_1(&server, &token, &format!("project={project}")).await;
+
+    assert_eq!(stream.status(), StatusCode::OK);
+    assert_eq!(stream.headers()["content-type"], "text/event-stream");
+    let first = read_until(&mut stream, "\n\n").await;
+    assert!(first.starts_with("id: 1\ndata: {"), "{first}");
+    assert!(first.contains(&format!("\"id\":\"{FIRST_ID}\"")), "{first}");
+    post_events(
+        &server,
+        &token,
+        json!([check_finished(SECOND_ID, &project)]),
+    )
+    .await;
+    let second = read_until(&mut stream, SECOND_ID).await;
+    assert!(second.contains("id: 2\ndata: {"), "{second}");
+}
+
+#[tokio::test]
+async fn a_followed_event_list_starts_after_the_given_position() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let both = json!([
+        check_finished(FIRST_ID, &project),
+        check_finished(SECOND_ID, &project)
+    ]);
+    post_events(&server, &token, both).await;
+
+    let mut stream = follow_ten_1(&server, &token, &format!("project={project}&after=1")).await;
+
+    let first = read_until(&mut stream, "\n\n").await;
+    assert!(first.starts_with("id: 2\n"), "{first}");
+    assert!(!first.contains(FIRST_ID), "{first}");
+}
+
+#[tokio::test]
+async fn a_followed_event_list_of_a_project_the_user_is_not_in_is_forbidden() {
+    let server = TestServer::start().await;
+    let owner = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &owner).await;
+    let other = server.add_user("Other", "someone", Role::Admin).await;
+
+    let response = follow_ten_1(&server, &other, &format!("project={project}")).await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

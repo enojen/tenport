@@ -7255,6 +7255,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -7269,10 +7277,10 @@
                 }
               }
             },
-            "description": "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page",
+            "description": "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page. With follow=true the answer is text/event-stream and stays open: each event of the task, the stored ones after `after` and then each new one, is an SSE event with the position as its id and the event as its data; a comment comes every 15 seconds while no event does",
             "headers": {
               "Link": {
-                "description": "The next page, when there is one",
+                "description": "The next page, when there is one; not with follow=true",
                 "schema": {
                   "type": "string"
                 }
@@ -7303,7 +7311,24 @@
             "description": "The user is not a member of the project, or a run token reads the events of another task or project"
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user sent too many requests (code too-many-requests), or with follow=true follows as many event lists as there may be (code too-many-event-streams)",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again",
+                "schema": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"

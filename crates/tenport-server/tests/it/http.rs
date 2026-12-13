@@ -169,6 +169,36 @@ async fn a_user_opens_five_followed_logs_at_most() {
     assert_eq!(problem(refused).await["code"], "too-many-log-streams");
 }
 
+#[tokio::test]
+async fn a_user_follows_five_event_lists_at_most() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let organization = organization_of(&server, &token).await;
+    add_project(&server, &token, &organization, "Alpha").await;
+    let projects: Value = get(&server, &token, "/projects")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let project = projects[0]["id"].as_str().unwrap();
+    let path = format!("/tasks/TEN-1/events?project={project}&follow=true");
+    let mut open = Vec::new();
+    for _ in 0..5 {
+        let response = get(&server, &token, &path).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        open.push(response);
+    }
+    let refused = get(&server, &token, &path).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key(RETRY_AFTER));
+    assert_eq!(problem(refused).await["code"], "too-many-event-streams");
+    let list_path = format!("/tasks/TEN-1/events?project={project}");
+    assert_eq!(
+        get(&server, &token, &list_path).await.status(),
+        StatusCode::OK
+    );
+}
+
 async fn add_project(server: &TestServer, token: &Token, organization: &str, name: &str) {
     let response = reqwest::Client::new()
         .post(server.url("/projects"))

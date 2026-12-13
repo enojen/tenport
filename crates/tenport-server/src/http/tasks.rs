@@ -1,5 +1,6 @@
 use axum::extract::{OriginalUri, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
@@ -11,6 +12,7 @@ use super::auth::{Caller, CurrentUser};
 use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
+use super::sse::{self, FollowedTask};
 use crate::events::{Actor, EventId, EventsError, Positioned};
 use crate::github::GithubError;
 use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
@@ -263,7 +265,7 @@ pub enum ReportedBody {
 #[derive(Serialize, ToSchema)]
 pub struct StoredEvent {
     #[schema(example = 3)]
-    position: i64,
+    pub(super) position: i64,
     #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
     id: EventId,
     #[serde(with = "time::serde::rfc3339")]
@@ -357,12 +359,14 @@ fn split_events(body: Vec<ReportedEvent>) -> (Vec<Reported>, Vec<ReportedLaneEve
     get,
     path = "/tasks/{task}/events",
     security(("bearer" = [])),
-    params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject, PageQuery),
+    params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject, PageQuery, Follow),
     responses(
-        (status = OK, description = "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page", body = Vec<StoredEvent>,
-            headers(("Link" = String, description = "The next page, when there is one"))),
+        (status = OK, description = "The events of the task in the order Tenport stored them: by position, 1, 2, 3 within the task. `after` takes a position and gives only the events stored after it. A Link header with rel=\"next\" gives the next page. With follow=true the answer is text/event-stream and stays open: each event of the task, the stored ones after `after` and then each new one, is an SSE event with the position as its id and the event as its data; a comment comes every 15 seconds while no event does", body = Vec<StoredEvent>,
+            headers(("Link" = String, description = "The next page, when there is one; not with follow=true"))),
         (status = BAD_REQUEST, description = "Not a task id or a project id, a limit out of 1 to 100, or an after that is not a position", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the events of another task or project", body = Problem, content_type = PROBLEM_JSON),
+        (status = TOO_MANY_REQUESTS, description = "The user sent too many requests (code too-many-requests), or with follow=true follows as many event lists as there may be (code too-many-event-streams)", body = Problem, content_type = PROBLEM_JSON,
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again"))),
     ),
 )]
 pub async fn list_task_events(
@@ -372,25 +376,43 @@ pub async fn list_task_events(
     Path(task): Path<TaskId>,
     Query(query): Query<TaskProject>,
     Query(page): Query<PageQuery>,
-) -> Result<Paged<StoredEvent>, HttpError> {
+    Query(follow): Query<Follow>,
+) -> Result<Response, HttpError> {
     if let Caller::Run(run) = &caller {
         run.require_task(&query.project, &task)?;
     }
     let page = Page::try_from(page)?;
     let after = page.parse_after(str::parse::<i64>)?;
+    let user = caller.user_id();
     let found = tasks::list_events(
         &state.db,
-        caller.user_id(),
+        user,
         &query.project,
         &task,
         after,
         page.rows_to_read(),
     )
     .await?;
-    let events = found.into_iter().map(StoredEvent::from).collect();
-    Ok(Paged::new(events, &page, &uri, |event| {
-        event.position.to_string()
-    }))
+    let events: Vec<StoredEvent> = found.into_iter().map(StoredEvent::from).collect();
+    if !follow.follow {
+        let paged = Paged::new(events, &page, &uri, |event| event.position.to_string());
+        return Ok(paged.into_response());
+    }
+    let permit = state.limiter.open_event_stream(user)?;
+    let followed = FollowedTask {
+        db: state.db.clone(),
+        user: user.clone(),
+        project: query.project,
+        task,
+    };
+    Ok(sse::task_events(followed, permit, after, events).into_response())
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Follow {
+    #[serde(default)]
+    follow: bool,
 }
 
 #[derive(Deserialize, IntoParams)]

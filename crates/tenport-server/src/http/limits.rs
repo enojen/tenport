@@ -21,6 +21,7 @@ pub struct Limits {
     pub requests_per_second: u32,
     pub request_burst: u32,
     pub log_streams_per_user: usize,
+    pub event_streams_per_user: usize,
     pub body_bytes: usize,
 }
 
@@ -32,6 +33,7 @@ impl Default for Limits {
             requests_per_second: 10,
             request_burst: 20,
             log_streams_per_user: 5,
+            event_streams_per_user: 5,
             body_bytes: 2 * 1024 * 1024,
         }
     }
@@ -41,16 +43,19 @@ pub struct Limiter {
     limits: Limits,
     requests: Semaphore,
     buckets: Mutex<HashMap<UserId, Bucket>>,
-    log_streams: Arc<Mutex<HashMap<UserId, usize>>>,
+    log_streams: OpenStreams,
+    event_streams: OpenStreams,
 }
+
+type OpenStreams = Arc<Mutex<HashMap<UserId, usize>>>;
 
 struct Bucket {
     tokens: f64,
     filled_at: Instant,
 }
 
-pub struct LogStreamPermit {
-    log_streams: Arc<Mutex<HashMap<UserId, usize>>>,
+pub struct StreamPermit {
+    streams: OpenStreams,
     user: UserId,
 }
 
@@ -60,7 +65,8 @@ impl Limiter {
             limits,
             requests: Semaphore::new(limits.concurrent_requests),
             buckets: Mutex::new(HashMap::new()),
-            log_streams: Arc::new(Mutex::new(HashMap::new())),
+            log_streams: OpenStreams::default(),
+            event_streams: OpenStreams::default(),
         }
     }
 
@@ -90,24 +96,34 @@ impl Limiter {
         })
     }
 
-    pub fn open_log_stream(&self, user: &UserId) -> Result<LogStreamPermit, HttpError> {
+    pub fn open_log_stream(&self, user: &UserId) -> Result<StreamPermit, HttpError> {
         let limit = self.limits.log_streams_per_user;
-        let mut streams = lock(&self.log_streams);
-        let open = streams.entry(user.clone()).or_insert(0);
-        if *open >= limit {
-            return Err(HttpError::TooManyLogStreams { limit });
-        }
-        *open += 1;
-        Ok(LogStreamPermit {
-            log_streams: self.log_streams.clone(),
-            user: user.clone(),
-        })
+        open_stream(&self.log_streams, user, limit).ok_or(HttpError::TooManyLogStreams { limit })
+    }
+
+    pub fn open_event_stream(&self, user: &UserId) -> Result<StreamPermit, HttpError> {
+        let limit = self.limits.event_streams_per_user;
+        open_stream(&self.event_streams, user, limit)
+            .ok_or(HttpError::TooManyEventStreams { limit })
     }
 }
 
-impl Drop for LogStreamPermit {
+fn open_stream(streams: &OpenStreams, user: &UserId, limit: usize) -> Option<StreamPermit> {
+    let mut open_streams = lock(streams);
+    let open = open_streams.entry(user.clone()).or_insert(0);
+    if *open >= limit {
+        return None;
+    }
+    *open += 1;
+    Some(StreamPermit {
+        streams: streams.clone(),
+        user: user.clone(),
+    })
+}
+
+impl Drop for StreamPermit {
     fn drop(&mut self) {
-        let mut streams = lock(&self.log_streams);
+        let mut streams = lock(&self.streams);
         if let Some(open) = streams.get_mut(&self.user) {
             *open = open.saturating_sub(1);
             if *open == 0 {
