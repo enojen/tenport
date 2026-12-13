@@ -1004,3 +1004,29 @@ async fn the_lane_lists_its_decisions_in_time_order() {
         ]
     );
 }
+
+#[tokio::test]
+async fn decisions_with_fractions_of_different_lengths_are_listed_in_time_order() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let decision = |text: &str, time: &str| {
+        at(
+            lane_event(&org, "lane.decision_made", json!({ "text": text })),
+            time,
+        )
+    };
+    let events = vec![
+        opened(&org),
+        decision("later", "2026-12-08T10:06:00.5Z"),
+        decision("earlier", "2026-12-08T10:06:00Z"),
+    ];
+    post_ok(&server, &org, events).await;
+    let lane = read_lane(&server, &org).await;
+    let texts: Vec<&str> = lane["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["earlier", "later"]);
+}

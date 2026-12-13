@@ -537,7 +537,7 @@ pub async fn list_decisions_of_lane(
                  and lane_tasks.organization_id = ? and lane_tasks.lane_id = ?
            )
            where text is not null
-           order by at, id"#,
+           order by julianday(at), id"#,
         subject,
         organization,
         lane,
