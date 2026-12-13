@@ -743,6 +743,21 @@
       },
       "Lane": {
         "properties": {
+          "close_reason": {
+            "description": "Why the lane was closed, from lane.closed; none while the lane is open",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed_at": {
+            "description": "When the lane was closed, from lane.closed; none while the lane is open",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "decisions": {
             "description": "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane",
             "items": {
@@ -779,6 +794,28 @@
           "opened_at",
           "phases",
           "decisions"
+        ],
+        "type": "object"
+      },
+      "LaneClosed": {
+        "properties": {
+          "lane": {
+            "example": "thin-tenbox",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "reason": {
+            "example": "All the work is merged",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "lane",
+          "reason"
         ],
         "type": "object"
       },
@@ -1030,6 +1067,21 @@
       },
       "LaneSummary": {
         "properties": {
+          "close_reason": {
+            "description": "Why the lane was closed, from lane.closed; none while the lane is open",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed_at": {
+            "description": "When the lane was closed, from lane.closed; none while the lane is open",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "goal": {
             "type": "string"
           },
@@ -1267,6 +1319,27 @@
                   "type": {
                     "enum": [
                       "lane.opened"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneClosed"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "lane.closed"
                     ],
                     "type": "string"
                   }

@@ -1,0 +1,81 @@
+{
+  "db_name": "SQLite",
+  "query": "select lanes.id as \"lane: LaneId\", lanes.goal as \"goal: LaneText\",\n                  lanes.opened_at as \"opened_at: OffsetDateTime\",\n                  lanes.closed_at as \"closed_at: OffsetDateTime\",\n                  lanes.close_reason as \"close_reason: LaneText\",\n                  coalesce((select max(events.at) from events\n                            where events.subject = 'lane:' || lanes.organization_id || '/' || lanes.id),\n                           lanes.opened_at) as \"last_event_at!: OffsetDateTime\"\n           from lanes where lanes.organization_id = ?\n           order by lanes.opened_at desc, lanes.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "lane: LaneId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "goal: LaneText",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "goal"
+          }
+        }
+      },
+      {
+        "name": "opened_at: OffsetDateTime",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "opened_at"
+          }
+        }
+      },
+      {
+        "name": "closed_at: OffsetDateTime",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "closed_at"
+          }
+        }
+      },
+      {
+        "name": "close_reason: LaneText",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "close_reason"
+          }
+        }
+      },
+      {
+        "name": "last_event_at!: OffsetDateTime",
+        "ordinal": 5,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "ffdc1111d76f33e90b0c274907302e49896590353864cfae2d542406dbc0168b"
+}

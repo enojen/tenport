@@ -18,11 +18,11 @@ use crate::projects::ProjectId;
 use crate::tasks::TaskId;
 
 pub use model::{
-    DecisionLevel, DecisionSource, Lane, LaneDecision, LaneDecisionMade, LaneDecisionTask,
-    LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened, LanePhaseFinished,
-    LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask, LaneTaskAdded,
-    LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress, LaneTaskState,
-    LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
+    DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
+    LaneDecisionTask, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
+    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
+    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
+    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -97,6 +97,8 @@ pub async fn find(
         id: lane.clone(),
         goal: found.goal,
         opened_at: found.opened_at,
+        closed_at: found.closed_at,
+        close_reason: found.close_reason,
         phases: phases
             .into_iter()
             .map(|phase| phase_with_tasks(phase, &tasks, &orders))
@@ -148,6 +150,8 @@ fn lane_summary(row: store::LaneSummaryRow, phases: &[store::PhaseSummaryRow]) -
         goal: row.goal,
         opened_at: row.opened_at,
         last_event_at: row.last_event_at,
+        closed_at: row.closed_at,
+        close_reason: row.close_reason,
         phases: own_phases,
     }
 }
@@ -264,9 +268,11 @@ pub(crate) async fn apply(
         return refuse_unless(inserted, "the lane exists already");
     }
     let lane = store::find_lane(&mut *conn, event.organization(), event.lane()).await?;
-    refuse_unless(lane.is_some(), "the organization has no such lane")?;
+    let lane = lane.ok_or_else(|| refused("the organization has no such lane"))?;
+    refuse_unless(lane.closed_at.is_none(), "the lane is closed")?;
     match event {
         LanesEvent::LaneOpened(_) => Ok(()),
+        LanesEvent::LaneClosed(closed) => apply_lane_closed(conn, closed, stamp).await,
         LanesEvent::PhasePlanned(planned) => refuse_unless(
             store::insert_phase(conn, planned, stamp).await?,
             "the phase is not the next number of the lane",
@@ -287,6 +293,24 @@ pub(crate) async fn apply(
             Ok(())
         }
     }
+}
+
+async fn apply_lane_closed(
+    conn: &mut SqliteConnection,
+    closed: &LaneClosed,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    if let Some(phase) = store::find_first_phase_not_finished_or_skipped(&mut *conn, closed).await?
+    {
+        return Err(ApplyError::Refused(format!(
+            "phase {} is not finished or skipped",
+            phase.get()
+        )));
+    }
+    refuse_unless(
+        store::update_lane_closed(conn, closed, stamp).await?,
+        "the lane is closed",
+    )
 }
 
 async fn apply_phase_finished(
@@ -434,9 +458,9 @@ fn not_found(organization: &OrganizationId, lane: &LaneId) -> LanesError {
 }
 
 fn refuse_unless(done: bool, reason: &'static str) -> Result<(), ApplyError> {
-    if done {
-        Ok(())
-    } else {
-        Err(ApplyError::Refused(reason.to_owned()))
-    }
+    if done { Ok(()) } else { Err(refused(reason)) }
+}
+
+fn refused(reason: &'static str) -> ApplyError {
+    ApplyError::Refused(reason.to_owned())
 }

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select min(phase) as \"phase: PhaseNumber\" from lane_phases\n           where organization_id = ? and lane_id = ? and state in ('planned', 'started')",
+  "describe": {
+    "columns": [
+      {
+        "name": "phase: PhaseNumber",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b753cff8133e0fe94d7e73322560bce60d4982a50f9f8b301ab5f533af4b7e6b"
+}

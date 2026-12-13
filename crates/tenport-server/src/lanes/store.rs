@@ -2,9 +2,9 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::model::{
-    DecisionSource, LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped,
-    LanePhaseStarted, LaneTaskAdded, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneText,
-    PhaseNumber, PhaseState,
+    DecisionSource, LaneClosed, LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned,
+    LanePhaseSkipped, LanePhaseStarted, LaneTaskAdded, LaneTaskAfterAdded, LaneTaskAfterRemoved,
+    LaneText, PhaseNumber, PhaseState,
 };
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
@@ -16,6 +16,8 @@ use crate::tracker::TrackerUrl;
 pub struct LaneRow {
     pub goal: LaneText,
     pub opened_at: OffsetDateTime,
+    pub closed_at: Option<OffsetDateTime>,
+    pub close_reason: Option<LaneText>,
 }
 
 pub struct LaneSummaryRow {
@@ -23,6 +25,8 @@ pub struct LaneSummaryRow {
     pub goal: LaneText,
     pub opened_at: OffsetDateTime,
     pub last_event_at: OffsetDateTime,
+    pub closed_at: Option<OffsetDateTime>,
+    pub close_reason: Option<LaneText>,
 }
 
 pub struct PhaseSummaryRow {
@@ -94,12 +98,45 @@ pub async fn find_lane(
 ) -> Result<Option<LaneRow>, sqlx::Error> {
     sqlx::query_as!(
         LaneRow,
-        r#"select goal as "goal: _", opened_at as "opened_at: OffsetDateTime"
+        r#"select goal as "goal: _", opened_at as "opened_at: OffsetDateTime",
+                  closed_at as "closed_at: OffsetDateTime", close_reason as "close_reason: _"
            from lanes where organization_id = ? and id = ?"#,
         organization,
         lane,
     )
     .fetch_optional(executor)
+    .await
+}
+
+pub async fn update_lane_closed(
+    conn: &mut SqliteConnection,
+    closed: &LaneClosed,
+    stamp: &Stamp<'_>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "update lanes set closed_at = ?, close_reason = ?
+         where organization_id = ? and id = ? and closed_at is null",
+        stamp.at,
+        closed.reason,
+        closed.organization,
+        closed.lane,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn find_first_phase_not_finished_or_skipped(
+    executor: impl SqliteExecutor<'_>,
+    closed: &LaneClosed,
+) -> Result<Option<PhaseNumber>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select min(phase) as "phase: PhaseNumber" from lane_phases
+           where organization_id = ? and lane_id = ? and state in ('planned', 'started')"#,
+        closed.organization,
+        closed.lane,
+    )
+    .fetch_one(executor)
     .await
 }
 
@@ -331,6 +368,8 @@ pub async fn list_lanes_of_organization(
         LaneSummaryRow,
         r#"select lanes.id as "lane: LaneId", lanes.goal as "goal: LaneText",
                   lanes.opened_at as "opened_at: OffsetDateTime",
+                  lanes.closed_at as "closed_at: OffsetDateTime",
+                  lanes.close_reason as "close_reason: LaneText",
                   coalesce((select max(events.at) from events
                             where events.subject = 'lane:' || lanes.organization_id || '/' || lanes.id),
                            lanes.opened_at) as "last_event_at!: OffsetDateTime"

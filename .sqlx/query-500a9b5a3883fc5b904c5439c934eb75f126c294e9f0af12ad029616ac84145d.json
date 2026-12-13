@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update lanes set closed_at = ?, close_reason = ?\n         where organization_id = ? and id = ? and closed_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "500a9b5a3883fc5b904c5439c934eb75f126c294e9f0af12ad029616ac84145d"
+}
