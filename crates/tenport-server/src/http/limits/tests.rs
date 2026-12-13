@@ -5,6 +5,7 @@ fn limiter() -> Limiter {
         requests_per_second: 10,
         request_burst: 2,
         log_streams_per_user: 2,
+        event_streams_per_user: 1,
         ..Limits::default()
     })
 }
@@ -53,5 +54,17 @@ fn a_closed_log_stream_gives_its_place_back() {
         Err(HttpError::TooManyLogStreams { limit: 2 })
     ));
     drop(first);
+    assert!(limiter.open_log_stream(&enes).is_ok());
+}
+
+#[test]
+fn event_streams_and_log_streams_have_their_own_limits() {
+    let limiter = limiter();
+    let enes = user("u-aaaaaa");
+    let _event = limiter.open_event_stream(&enes).unwrap();
+    assert!(matches!(
+        limiter.open_event_stream(&enes),
+        Err(HttpError::TooManyEventStreams { limit: 1 })
+    ));
     assert!(limiter.open_log_stream(&enes).is_ok());
 }

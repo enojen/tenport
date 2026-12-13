@@ -18,7 +18,7 @@ mod tests;
 pub const PROBLEM_JSON: &str = "application/problem+json";
 const BLANK_TYPE: &str = "about:blank";
 const BOX_START_RETRY_SECONDS: u64 = 5;
-const LOG_STREAM_RETRY_SECONDS: u64 = 5;
+const STREAM_RETRY_SECONDS: u64 = 5;
 const QUERY_PREFIX: &str = "Failed to deserialize query string: ";
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +33,8 @@ pub enum HttpError {
     TooManyRequests { retry_after: u64 },
     #[error("the user has {limit} followed logs open, the most there may be; close one first")]
     TooManyLogStreams { limit: usize },
+    #[error("the user follows {limit} event lists, the most there may be; close one first")]
+    TooManyEventStreams { limit: usize },
     #[error("the request did not end in {seconds} seconds")]
     Timeout { seconds: u64 },
     #[error("the database does not answer")]
@@ -96,9 +98,9 @@ impl HttpError {
             Self::NoRoute { .. } | Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed { .. } => StatusCode::METHOD_NOT_ALLOWED,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::TooManyRequests { .. } | Self::TooManyLogStreams { .. } => {
-                StatusCode::TOO_MANY_REQUESTS
-            }
+            Self::TooManyRequests { .. }
+            | Self::TooManyLogStreams { .. }
+            | Self::TooManyEventStreams { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::DatabaseDown(_) | Self::Timeout { .. } | Self::GithubRateLimited { .. } => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -127,7 +129,9 @@ impl HttpError {
             Self::TooManyRequests { retry_after } | Self::GithubRateLimited { retry_after } => {
                 Some(*retry_after)
             }
-            Self::TooManyLogStreams { .. } => Some(LOG_STREAM_RETRY_SECONDS),
+            Self::TooManyLogStreams { .. } | Self::TooManyEventStreams { .. } => {
+                Some(STREAM_RETRY_SECONDS)
+            }
             _ => None,
         }
     }
@@ -174,6 +178,7 @@ impl HttpError {
             Self::PayloadTooLarge(_) => "payload-too-large",
             Self::TooManyRequests { .. } => "too-many-requests",
             Self::TooManyLogStreams { .. } => "too-many-log-streams",
+            Self::TooManyEventStreams { .. } => "too-many-event-streams",
             Self::Timeout { .. } => "timeout",
             Self::DatabaseDown(_) => "database-down",
             Self::BadRequest(_) => "bad-request",
