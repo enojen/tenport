@@ -11,8 +11,8 @@ One static Rust binary on `scratch`.
 
 | Flag | What it is |
 |---|---|
-| `--proxy-listen` | The proxy port: every path goes on to the project as it is |
-| `--listen` | The sidecar's own port, with only the paths below |
+| `--proxy-listen` | The proxy port: every path goes on to the project as it is. Default `0.0.0.0:7700` |
+| `--listen` | The sidecar's own port, with only the paths below. Default `0.0.0.0:7701` |
 | `--project` | The project's address, such as `127.0.0.1:8080` |
 | `--database` | Optional: the project's database as a `sqlx` URL, such as `sqlite:///data/tenport.db` |
 

@@ -29,4 +29,5 @@ FROM scratch
 COPY --from=build /src/target/release/try-sidecar /try-sidecar
 COPY --from=build --chmod=1777 /tmp-for-scratch /tmp
 USER 65534:65534
+EXPOSE 7700 7701
 ENTRYPOINT ["/try-sidecar"]

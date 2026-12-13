@@ -1,5 +1,8 @@
 use std::env;
 
+const DEFAULT_PROXY_LISTEN: &str = "0.0.0.0:7700";
+const DEFAULT_LISTEN: &str = "0.0.0.0:7701";
+
 pub struct Options {
     pub listen: String,
     pub proxy_listen: String,
@@ -13,8 +16,8 @@ pub fn options() -> Result<Options, String> {
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
-        listen: String::new(),
-        proxy_listen: String::new(),
+        listen: DEFAULT_LISTEN.to_string(),
+        proxy_listen: DEFAULT_PROXY_LISTEN.to_string(),
         project: String::new(),
         database: None,
     };
@@ -29,15 +32,10 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    let missing = [
-        ("--listen", o.listen.is_empty()),
-        ("--proxy-listen", o.proxy_listen.is_empty()),
-        ("--project", o.project.is_empty()),
-    ];
-    match missing.iter().find(|(_, empty)| *empty) {
-        Some((flag, _)) => Err(format!("{flag} is needed")),
-        None => Ok(o),
+    if o.project.is_empty() {
+        return Err("--project is needed".to_string());
     }
+    Ok(o)
 }
 
 #[cfg(test)]
