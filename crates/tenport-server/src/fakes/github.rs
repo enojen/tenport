@@ -343,8 +343,10 @@ async fn create_issue(
         "title": body["title"],
         "body": body["body"],
         "html_url": format!("https://github.com/enojen/tenport/issues/{number}"),
-        "state": "open"
+        "state": "open",
+        "labels": body["labels"]
     });
+    seen.issues.insert(number as u64, issue.clone());
     (StatusCode::CREATED, Json(issue))
 }
 

@@ -31,6 +31,8 @@ Every other setting points to a fake file in the image (`/etc/tenport/try/`).
 - The fake GitHub answers `GET /repos/{repo}/contents/tenbox.yaml` for every repo and every sha with one fixed `tenbox.yaml`
   that has one full check (`test: "true"`), and answers 404 for `compose.yaml`, so a check run in
   try mode has no backing service. No Try path sets these files.
+- The fake GitHub keeps each issue that `POST /tasks` makes, so `GET /tasks/{id}` reads it back with
+  its title and description until the server stops. A task that was never made answers 404.
 - The fake ClickUp starts empty: it has no task and no list, so a flow that reads a ClickUp task
   cannot be tried yet.
 - Each fake starts empty when the server starts.
