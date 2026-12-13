@@ -29,6 +29,8 @@ pub struct TaskState {
     pub last_note: Option<String>,
     pub try_record: Option<TryRecord>,
     pub try_runs: Vec<TryRun>,
+    #[serde(skip)]
+    pub try_written_since_last_run: bool,
     pub runtime_failures: Vec<RuntimeFailure>,
     pub reviews: Vec<Review>,
     #[schema(value_type = Vec<String>)]
@@ -433,6 +435,7 @@ impl TaskState {
     fn write_try(&mut self, written: WrittenTry) {
         if let Some(record) = written.record() {
             self.try_record = Some(record);
+            self.try_written_since_last_run = true;
         }
     }
 
@@ -446,6 +449,7 @@ impl TaskState {
             warnings: finished.warnings,
         };
         self.try_runs.push(run.clone());
+        self.try_written_since_last_run = false;
         self.since_gate.try_runs_since_gate.push(run);
     }
 
@@ -710,8 +714,9 @@ impl TaskState {
             .since_gate
             .try_runs_since_gate
             .iter()
+            .rev()
             .find(|run| Some(&run.sha) == gate)?;
-        if run.ok || self.try_runs.len() >= MAX_TRY_RUNS {
+        if self.try_written_since_last_run || run.ok || self.try_runs.len() >= MAX_TRY_RUNS {
             return None;
         }
         Some(TryFailure::Run {
@@ -724,11 +729,12 @@ impl TaskState {
             &self.try_record,
             Some(TryRecord::Scenarios { scenarios }) if !scenarios.is_empty()
         );
-        let ran_at_gate = self
-            .since_gate
-            .try_runs_since_gate
-            .iter()
-            .any(|run| run.sha == *gate);
+        let ran_at_gate = !self.try_written_since_last_run
+            && self
+                .since_gate
+                .try_runs_since_gate
+                .iter()
+                .any(|run| run.sha == *gate);
         has_scenarios && self.try_runs.len() < MAX_TRY_RUNS && !ran_at_gate
     }
 
