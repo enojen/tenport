@@ -2,8 +2,9 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::model::{
-    LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted,
-    LaneTaskAdded, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneText, PhaseNumber, PhaseState,
+    DecisionSource, LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped,
+    LanePhaseStarted, LaneTaskAdded, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneText,
+    PhaseNumber, PhaseState,
 };
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
@@ -479,6 +480,67 @@ pub async fn list_task_after_of_lane(
                           and lane_tasks.task_id = lane_task_after.task_id
            where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?
            order by lane_task_after.added_at, lane_task_after.on_task_id"#,
+        organization,
+        lane,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub struct DecisionRow {
+    pub at: OffsetDateTime,
+    pub text: String,
+    pub phase: Option<PhaseNumber>,
+    pub project: Option<ProjectId>,
+    pub task: Option<TaskId>,
+    pub source: DecisionSource,
+}
+
+pub async fn list_decisions_of_lane(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<Vec<DecisionRow>, sqlx::Error> {
+    let subject = super::model::lane_subject(organization, lane);
+    sqlx::query_as!(
+        DecisionRow,
+        r#"select at as "at!: OffsetDateTime", text as "text!: String",
+                  phase as "phase?: PhaseNumber", project as "project?: ProjectId",
+                  task as "task?: TaskId", source as "source!: DecisionSource"
+           from (
+               select events.at, events.id, events.type as source,
+                      json_extract(events.body, '$.text') as text,
+                      json_extract(events.body, '$.phase') as phase,
+                      cast(null as text) as project, cast(null as text) as task
+               from events
+               where events.subject = ? and events.type = 'lane.decision_made'
+               union all
+               select events.at, events.id, events.type,
+                      json_extract(events.body, '$.text'),
+                      null, lane_tasks.project_id, lane_tasks.task_id
+               from events
+               join lane_tasks on lane_tasks.project_id = json_extract(events.body, '$.project')
+                              and lane_tasks.task_id = json_extract(events.body, '$.task')
+               where events.type = 'decision.made'
+                 and lane_tasks.organization_id = ? and lane_tasks.lane_id = ?
+               union all
+               select answered.at, answered.id, answered.type,
+                      'Question: ' || json_extract(opened.body, '$.question')
+                          || char(10) || 'Answer: ' || json_extract(answered.body, '$.answer'),
+                      null, lane_tasks.project_id, lane_tasks.task_id
+               from events as answered
+               join events as opened on opened.id = json_extract(answered.body, '$.card')
+                                    and opened.type = 'card.opened'
+               join lane_tasks on lane_tasks.project_id = json_extract(answered.body, '$.project')
+                              and lane_tasks.task_id = json_extract(answered.body, '$.task')
+               where answered.type = 'card.answered'
+                 and lane_tasks.organization_id = ? and lane_tasks.lane_id = ?
+           )
+           where text is not null
+           order by at, id"#,
+        subject,
+        organization,
+        lane,
         organization,
         lane,
     )

@@ -340,7 +340,21 @@ macro_rules! lane_event_with_fields {
     };
 }
 
-lane_event_with_fields!(LaneDecisionMade, LaneNoteAdded, LaneHandoffWritten);
+lane_event_with_fields!(LaneNoteAdded, LaneHandoffWritten);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LaneDecisionMade {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[doc = "The phase the decision is about; none for a decision of the whole lane"]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<i64>, example = 1)]
+    pub phase: Option<PhaseNumber>,
+    #[serde(flatten)]
+    pub fields: Map<String, Value>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lane {
@@ -349,6 +363,7 @@ pub struct Lane {
     pub goal: LaneText,
     pub opened_at: OffsetDateTime,
     pub phases: Vec<Phase>,
+    pub decisions: Vec<LaneDecision>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,4 +409,51 @@ pub struct LaneTask {
 pub struct LaneTaskAfter {
     pub project: ProjectId,
     pub task: TaskId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[sqlx(type_name = "text")]
+pub enum DecisionSource {
+    #[serde(rename = "lane.decision_made")]
+    #[sqlx(rename = "lane.decision_made")]
+    LaneDecisionMade,
+    #[serde(rename = "decision.made")]
+    #[sqlx(rename = "decision.made")]
+    DecisionMade,
+    #[serde(rename = "card.answered")]
+    #[sqlx(rename = "card.answered")]
+    CardAnswered,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionLevel {
+    Lane,
+    Phase,
+    Task,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneDecision {
+    pub at: OffsetDateTime,
+    pub text: String,
+    pub phase: Option<PhaseNumber>,
+    pub task: Option<LaneDecisionTask>,
+    pub source: DecisionSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneDecisionTask {
+    pub project: ProjectId,
+    pub task: TaskId,
+}
+
+impl LaneDecision {
+    pub fn level(&self) -> DecisionLevel {
+        match (&self.task, self.phase) {
+            (Some(_), _) => DecisionLevel::Task,
+            (None, Some(_)) => DecisionLevel::Phase,
+            (None, None) => DecisionLevel::Lane,
+        }
+    }
 }
