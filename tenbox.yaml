@@ -13,3 +13,15 @@ try:
   database:
     service: tenport
     path: /data/tenport.db
+  code:
+    - Cargo.toml
+    - Cargo.lock
+    - rust-toolchain.toml
+    - Dockerfile
+    - compose.yaml
+    - LICENSE
+    - .sqlx/**
+    - crates/*/Cargo.toml
+    - crates/*/src/**
+    - crates/tenport-server/migrations/**
+    - crates/tenport-server/tests/run-template/**
