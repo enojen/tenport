@@ -567,6 +567,7 @@ impl From<TasksError> for HttpError {
             TasksError::EventNotAllowed { .. }
             | TasksError::TrackerEventNotAllowed { .. }
             | TasksError::PullRequestEventNotAllowed { .. }
+            | TasksError::GateEventNotAllowed { .. }
             | TasksError::ServerEventNotAllowed { .. }
             | TasksError::CommitStatusEventNotAllowed { .. }
             | TasksError::OutputTooLong { .. } => Self::BadRequest(error.to_string()),

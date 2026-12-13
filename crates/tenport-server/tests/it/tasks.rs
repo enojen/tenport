@@ -1,7 +1,10 @@
 use reqwest::header::LINK;
 use reqwest::{Response, StatusCode};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tenport_server::accounts::{Role, Token};
+use tenport_server::events::{self, Actor, Event};
+use tenport_server::projects::ProjectId;
+use tenport_server::tasks::{CommitSha, GatePassed, TaskId, TasksEvent};
 
 use crate::runs::{build, post_run, project_of};
 use crate::server::TestServer;
@@ -22,6 +25,19 @@ async fn delete_task(server: &TestServer, token: &Token, project: &str) -> Respo
         .send()
         .await
         .unwrap()
+}
+
+pub(crate) async fn write_gate_passed(server: &TestServer, project: &str, sha: &str) {
+    let passed = GatePassed {
+        project: ProjectId::parse(project).unwrap(),
+        task: TaskId::parse("TEN-301").unwrap(),
+        sha: Some(CommitSha::parse(sha).unwrap()),
+        fields: Map::new(),
+    };
+    let event = Event::Tasks(TasksEvent::GatePassed(passed));
+    events::append(&server.db, Actor::Server, event)
+        .await
+        .unwrap();
 }
 
 pub(crate) async fn post_events(server: &TestServer, token: &Token, body: Value) -> Response {
@@ -191,6 +207,29 @@ async fn a_client_cannot_send_pr_opened_as_an_event() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(!event_types(&server).await.contains(&"pr.opened".to_owned()));
+}
+
+#[tokio::test]
+async fn a_client_cannot_send_gate_passed_as_an_event() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let mut passed = task_event(THIRD_ID, "gate.passed", &project);
+    passed["sha"] = json!(HEAD);
+
+    let response = post_events(&server, &token, json!([passed])).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(
+        problem["detail"],
+        "only Tenport writes gate.passed: send POST /tasks/{task}/gate"
+    );
+    assert!(
+        !event_types(&server)
+            .await
+            .contains(&"gate.passed".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -580,7 +619,7 @@ async fn the_state_of_a_task_is_the_fold_of_its_events_with_the_next_step_and_th
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
     let full_check = json!({ "sha": HEAD, "tier": "full", "ok": true, "summary": "s" });
-    let body = json!([
+    let before_gate = json!([
         task_event_with(
             &event_id(1),
             "task.started",
@@ -593,12 +632,13 @@ async fn the_state_of_a_task_is_the_fold_of_its_events_with_the_next_step_and_th
             &project,
             json!({ "scenarios": ["list the items"] })
         ),
-        task_event_with(
-            &event_id(3),
-            "gate.passed",
-            &project,
-            json!({ "sha": HEAD })
-        ),
+    ]);
+    assert_eq!(
+        post_events(&server, &token, before_gate).await.status(),
+        StatusCode::OK
+    );
+    write_gate_passed(&server, &project, HEAD).await;
+    let body = json!([
         task_event_with(&event_id(4), "check.finished", &project, full_check),
         task_event_with(
             &event_id(5),

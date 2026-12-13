@@ -22,12 +22,11 @@ use crate::pull_requests;
 use crate::runs::{Branch, RunCaller, Runs, RunsError};
 use crate::task_archives::{TaskArchiveBucket, TaskArchiveState, TaskArchivesError};
 
-use model::GatePassed;
 pub use model::{
-    CheckFinished, CheckTier, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
-    PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
-    RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError, TaskStarted,
-    TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
+    CheckFinished, CheckTier, CommitSha, CommitStatusWritten, GatePassed, LastChecks, PrCiFinished,
+    PrClosed, PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview,
+    PrSynchronized, RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError,
+    TaskStarted, TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
 };
 pub use state::{
     Card, Finding, GateGap, Intent, LastCheck, NewWord, NextStep, OpenCard, Proof, Review,
@@ -49,6 +48,8 @@ pub enum TasksError {
     TrackerEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}: send POST /pull-requests")]
     PullRequestEventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}: send POST /tasks/{{task}}/gate")]
+    GateEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it reads the pull request on GitHub")]
     ServerEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it writes the commit status on GitHub")]
@@ -556,6 +557,7 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         TasksEvent::PrOpened(_) | TasksEvent::PrReadyForReview(_) => {
             Err(TasksError::PullRequestEventNotAllowed { kind })
         }
+        TasksEvent::GatePassed(_) => Err(TasksError::GateEventNotAllowed { kind }),
         TasksEvent::PrCiFinished(_)
         | TasksEvent::PrMerged(_)
         | TasksEvent::PrClosed(_)
