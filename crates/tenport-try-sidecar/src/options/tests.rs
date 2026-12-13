@@ -53,3 +53,17 @@ fn refuses_an_unknown_flag() {
     let error = parse(args(&["--port", "1"])).err().unwrap();
     assert_eq!(error, "unknown flag --port");
 }
+
+#[test]
+fn listens_on_the_default_ports_without_flags() {
+    let o = parse(args(&["--project", "c"])).unwrap();
+    assert_eq!(o.proxy_listen, "0.0.0.0:7700");
+    assert_eq!(o.listen, "0.0.0.0:7701");
+}
+
+#[test]
+fn a_flag_overrides_a_default_port() {
+    let o = parse(args(&["--project", "c", "--listen", "a"])).unwrap();
+    assert_eq!(o.listen, "a");
+    assert_eq!(o.proxy_listen, "0.0.0.0:7700");
+}
