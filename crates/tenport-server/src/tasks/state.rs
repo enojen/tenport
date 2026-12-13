@@ -436,6 +436,7 @@ impl TaskState {
         if let Some(record) = written.record() {
             self.try_record = Some(record);
             self.try_written_since_last_run = true;
+            self.since_gate.scenario_reports_since_gate.clear();
         }
     }
 

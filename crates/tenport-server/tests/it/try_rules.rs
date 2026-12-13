@@ -255,13 +255,25 @@ async fn a_try_record_after_a_finished_try_run_opens_a_new_try_run_at_the_same_s
     assert_eq!(rewritten.status(), StatusCode::OK);
     assert_eq!(step_of(&server, &token, &project).await, json!("try"));
 
-    let passing = send(&server, &token, vec![try_finished(11, &project)]).await;
+    let stale = send(&server, &token, vec![try_finished(11, &project)]).await;
+    let problem = refused(stale, "unreported-scenarios").await;
+    assert_eq!(problem["scenarios"], json!([1, 2]));
+
+    let new_reports = vec![
+        scenario_finished(12, &project, 1),
+        scenario_finished(13, &project, 2),
+    ];
+    assert_eq!(
+        send(&server, &token, new_reports).await.status(),
+        StatusCode::OK
+    );
+    let passing = send(&server, &token, vec![try_finished(14, &project)]).await;
     assert_eq!(passing.status(), StatusCode::OK);
     let state = folded_state(&server, &token, &project).await;
     assert_eq!(state["try_runs"].as_array().unwrap().len(), 2);
     assert_eq!(state["try_runs"][1]["ok"], json!(true));
     assert_eq!(step_of(&server, &token, &project).await, json!("pr-worker"));
 
-    let again = send(&server, &token, vec![try_finished(12, &project)]).await;
+    let again = send(&server, &token, vec![try_finished(15, &project)]).await;
     refused(again, "try-finished").await;
 }
