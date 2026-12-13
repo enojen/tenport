@@ -166,7 +166,7 @@ async fn a_second_try_run_for_one_sha_is_refused_and_the_same_event_again_is_ski
     assert_eq!(
         problem["detail"],
         json!(format!(
-            "TEN-301 has a Try run at {SHA} already; a sha has one Try run"
+            "TEN-301 has a Try run at {SHA} for its last Try record already; write a new Try record or make a new commit"
         ))
     );
 }
@@ -211,4 +211,69 @@ async fn the_rules_read_the_events_before_them_in_one_request_and_the_state_take
     let response = send(&server, &token, report_before_its_call).await;
 
     refused(response, "scenario-without-records").await;
+}
+
+async fn step_of(server: &TestServer, token: &Token, project: &str) -> Value {
+    let query = format!("project={project}&head={SHA}&clean=true&full_checks=true");
+    let response = reqwest::Client::new()
+        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap();
+    let folded: Value = response.json().await.unwrap();
+    folded["step"].clone()
+}
+
+#[tokio::test]
+async fn a_try_record_after_a_finished_try_run_opens_a_new_try_run_at_the_same_sha() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let written = send(&server, &token, vec![scenarios_written(1, &project)]).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
+    let full_check = json!({ "sha": SHA, "tier": "full", "ok": true, "summary": "s" });
+    let failed_run = task_event(
+        9,
+        "try.finished",
+        &project,
+        json!({ "sha": SHA, "ok": false, "errors": ["the scenario was vague"] }),
+    );
+    let first = vec![
+        task_event(4, "check.finished", &project, full_check),
+        call_made(5, &project, 1, &[]),
+        scenario_finished(6, &project, 1),
+        call_made(7, &project, 2, &[]),
+        scenario_finished(8, &project, 2),
+        failed_run,
+    ];
+    assert_eq!(send(&server, &token, first).await.status(), StatusCode::OK);
+    assert_eq!(step_of(&server, &token, &project).await, json!("worker"));
+
+    let rewritten = send(&server, &token, vec![scenarios_written(10, &project)]).await;
+    assert_eq!(rewritten.status(), StatusCode::OK);
+    assert_eq!(step_of(&server, &token, &project).await, json!("try"));
+
+    let stale = send(&server, &token, vec![try_finished(11, &project)]).await;
+    let problem = refused(stale, "unreported-scenarios").await;
+    assert_eq!(problem["scenarios"], json!([1, 2]));
+
+    let new_reports = vec![
+        scenario_finished(12, &project, 1),
+        scenario_finished(13, &project, 2),
+    ];
+    assert_eq!(
+        send(&server, &token, new_reports).await.status(),
+        StatusCode::OK
+    );
+    let passing = send(&server, &token, vec![try_finished(14, &project)]).await;
+    assert_eq!(passing.status(), StatusCode::OK);
+    let state = folded_state(&server, &token, &project).await;
+    assert_eq!(state["try_runs"].as_array().unwrap().len(), 2);
+    assert_eq!(state["try_runs"][1]["ok"], json!(true));
+    assert_eq!(step_of(&server, &token, &project).await, json!("pr-worker"));
+
+    let again = send(&server, &token, vec![try_finished(15, &project)]).await;
+    refused(again, "try-finished").await;
 }

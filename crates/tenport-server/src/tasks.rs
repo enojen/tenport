@@ -69,7 +69,9 @@ pub enum TasksError {
         sha: CommitSha,
         scenarios: Vec<i64>,
     },
-    #[error("{task} has a Try run at {sha} already; a sha has one Try run")]
+    #[error(
+        "{task} has a Try run at {sha} for its last Try record already; write a new Try record or make a new commit"
+    )]
     TryFinished { task: TaskId, sha: CommitSha },
     #[error("{task} is in progress: it has a task.started and no task.closed after it")]
     TaskInProgress {

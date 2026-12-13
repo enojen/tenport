@@ -113,7 +113,7 @@ impl TaskState {
     }
 
     fn run_refusal(&self, sha: &CommitSha) -> Option<TryRefusal> {
-        if self.try_runs.iter().any(|run| run.sha == *sha) {
+        if !self.try_written_since_last_run && self.try_runs.iter().any(|run| run.sha == *sha) {
             return Some(TryRefusal::TryFinished { sha: sha.clone() });
         }
         let unreported = self.scenario_outcome(sha).unreported;
