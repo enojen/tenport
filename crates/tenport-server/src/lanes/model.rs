@@ -148,6 +148,8 @@ pub fn lane_subject(organization: &OrganizationId, lane: &LaneId) -> String {
 pub enum LanesEvent {
     #[serde(rename = "lane.opened")]
     LaneOpened(LaneOpened),
+    #[serde(rename = "lane.closed")]
+    LaneClosed(LaneClosed),
     #[serde(rename = "lane.phase_planned")]
     PhasePlanned(LanePhasePlanned),
     #[serde(rename = "lane.phase_started")]
@@ -174,6 +176,7 @@ impl LanesEvent {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::LaneOpened(_) => "lane.opened",
+            Self::LaneClosed(_) => "lane.closed",
             Self::PhasePlanned(_) => "lane.phase_planned",
             Self::PhaseStarted(_) => "lane.phase_started",
             Self::PhaseFinished(_) => "lane.phase_finished",
@@ -194,6 +197,7 @@ impl LanesEvent {
     pub fn organization(&self) -> &OrganizationId {
         match self {
             Self::LaneOpened(LaneOpened { organization, .. })
+            | Self::LaneClosed(LaneClosed { organization, .. })
             | Self::PhasePlanned(LanePhasePlanned { organization, .. })
             | Self::PhaseStarted(LanePhaseStarted { organization, .. })
             | Self::PhaseFinished(LanePhaseFinished { organization, .. })
@@ -210,6 +214,7 @@ impl LanesEvent {
     pub fn lane(&self) -> &LaneId {
         match self {
             Self::LaneOpened(LaneOpened { lane, .. })
+            | Self::LaneClosed(LaneClosed { lane, .. })
             | Self::PhasePlanned(LanePhasePlanned { lane, .. })
             | Self::PhaseStarted(LanePhaseStarted { lane, .. })
             | Self::PhaseFinished(LanePhaseFinished { lane, .. })
@@ -232,6 +237,16 @@ pub struct LaneOpened {
     pub lane: LaneId,
     #[schema(value_type = String, example = "Tenbox gets thin: the tracker moves to Tenport")]
     pub goal: LaneText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LaneClosed {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
+    pub lane: LaneId,
+    #[schema(value_type = String, example = "All the work is merged")]
+    pub reason: LaneText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -362,6 +377,8 @@ pub struct Lane {
     pub id: LaneId,
     pub goal: LaneText,
     pub opened_at: OffsetDateTime,
+    pub closed_at: Option<OffsetDateTime>,
+    pub close_reason: Option<LaneText>,
     pub phases: Vec<Phase>,
     pub decisions: Vec<LaneDecision>,
 }
@@ -383,6 +400,8 @@ pub struct LaneSummary {
     pub goal: LaneText,
     pub opened_at: OffsetDateTime,
     pub last_event_at: OffsetDateTime,
+    pub closed_at: Option<OffsetDateTime>,
+    pub close_reason: Option<LaneText>,
     pub phases: Vec<PhaseSummary>,
 }
 

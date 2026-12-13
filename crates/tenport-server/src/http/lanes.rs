@@ -41,6 +41,12 @@ pub struct Lane {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     opened_at: OffsetDateTime,
+    #[doc = "When the lane was closed, from lane.closed; none while the lane is open"]
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    closed_at: Option<OffsetDateTime>,
+    #[doc = "Why the lane was closed, from lane.closed; none while the lane is open"]
+    close_reason: Option<String>,
     phases: Vec<Phase>,
     #[doc = "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane"]
     decisions: Vec<LaneDecision>,
@@ -76,6 +82,12 @@ pub struct LaneSummary {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     last_event_at: OffsetDateTime,
+    #[doc = "When the lane was closed, from lane.closed; none while the lane is open"]
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    closed_at: Option<OffsetDateTime>,
+    #[doc = "Why the lane was closed, from lane.closed; none while the lane is open"]
+    close_reason: Option<String>,
     phases: Vec<PhaseSummary>,
 }
 
@@ -219,6 +231,8 @@ impl From<lanes::LaneSummary> for LaneSummary {
             goal: lane.goal.into(),
             opened_at: lane.opened_at,
             last_event_at: lane.last_event_at,
+            closed_at: lane.closed_at,
+            close_reason: lane.close_reason.map(String::from),
             phases: lane.phases.into_iter().map(PhaseSummary::from).collect(),
         }
     }
@@ -241,6 +255,8 @@ impl From<lanes::Lane> for Lane {
             id: lane.id.into(),
             goal: lane.goal.into(),
             opened_at: lane.opened_at,
+            closed_at: lane.closed_at,
+            close_reason: lane.close_reason.map(String::from),
             phases: lane.phases.into_iter().map(Phase::from).collect(),
             decisions: lane.decisions.into_iter().map(LaneDecision::from).collect(),
         }

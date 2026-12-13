@@ -618,11 +618,13 @@ async fn the_lanes_of_an_organization_are_listed_newest_first_with_their_phases(
             {
                 "lane": "new-lane", "goal": "New goal",
                 "opened_at": "2026-12-02T10:00:00Z", "last_event_at": "2026-12-04T10:00:00Z",
+                "closed_at": null, "close_reason": null,
                 "phases": [{ "phase": 1, "name": "First", "state": "started" }],
             },
             {
                 "lane": "old-lane", "goal": "Old goal",
                 "opened_at": "2026-12-01T10:00:00Z", "last_event_at": "2026-12-01T10:00:00Z",
+                "closed_at": null, "close_reason": null,
                 "phases": [],
             },
         ])
@@ -1029,4 +1031,100 @@ async fn decisions_with_fractions_of_different_lengths_are_listed_in_time_order(
         .map(|d| d["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, ["earlier", "later"]);
+}
+
+fn lane_closed(org: &Org) -> Value {
+    lane_event(
+        org,
+        "lane.closed",
+        json!({ "reason": "All the work is merged" }),
+    )
+}
+
+async fn detail_of_refusal(server: &TestServer, org: &Org, events: Vec<Value>) -> String {
+    let refused = refusal_of(server, org, events).await;
+    assert_eq!(refused["code"], "event-refused");
+    refused["detail"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_lane_with_finished_and_skipped_phases_is_closed_with_a_reason() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let started = |phase: i64| lane_event(&org, "lane.phase_started", json!({ "phase": phase }));
+    post_ok(
+        &server,
+        &org,
+        vec![
+            opened(&org),
+            planned(&org, 1),
+            planned(&org, 2),
+            started(1),
+            phase_finished(&org),
+            phase_skipped(&org, 2),
+        ],
+    )
+    .await;
+    let before = read_lane(&server, &org).await;
+    assert!(before["closed_at"].is_null());
+    assert!(before["close_reason"].is_null());
+    post_ok(&server, &org, vec![lane_closed(&org)]).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["closed_at"], AT);
+    assert_eq!(lane["close_reason"], "All the work is merged");
+    let response = list_lanes(&server, &org.token, &org.organization).await;
+    let lanes: Value = response.json().await.unwrap();
+    assert_eq!(lanes[0]["closed_at"], AT);
+    assert_eq!(lanes[0]["close_reason"], "All the work is merged");
+}
+
+#[tokio::test]
+async fn a_lane_with_no_phase_is_closed() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), lane_closed(&org)]).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["close_reason"], "All the work is merged");
+}
+
+#[tokio::test]
+async fn a_lane_is_not_closed_while_a_phase_is_planned_or_started() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    let planned_detail = detail_of_refusal(&server, &org, vec![lane_closed(&org)]).await;
+    assert!(
+        planned_detail.contains("phase 1 is not finished or skipped"),
+        "{planned_detail}"
+    );
+    let started = lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(&server, &org, vec![started]).await;
+    let started_detail = detail_of_refusal(&server, &org, vec![lane_closed(&org)]).await;
+    assert!(
+        started_detail.contains("phase 1 is not finished or skipped"),
+        "{started_detail}"
+    );
+    let lane = read_lane(&server, &org).await;
+    assert!(lane["closed_at"].is_null());
+}
+
+#[tokio::test]
+async fn a_closed_lane_is_not_closed_again() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), lane_closed(&org)]).await;
+    let detail = detail_of_refusal(&server, &org, vec![lane_closed(&org)]).await;
+    assert!(detail.contains("the lane is closed"), "{detail}");
+}
+
+#[tokio::test]
+async fn every_other_event_of_a_closed_lane_is_refused() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), lane_closed(&org)]).await;
+    let note = lane_event(&org, "lane.note_added", json!({ "text": "Late note" }));
+    for refused in [planned(&org, 1), task_added(&org, 1, "TEN-1"), note] {
+        let detail = detail_of_refusal(&server, &org, vec![refused]).await;
+        assert!(detail.contains("the lane is closed"), "{detail}");
+    }
 }
