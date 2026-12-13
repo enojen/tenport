@@ -4,7 +4,7 @@ use tenport_server::accounts::{Role, Token};
 
 use crate::runs::project_of;
 use crate::server::TestServer;
-use crate::tasks::post_events;
+use crate::tasks::{post_events, write_gate_passed};
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -34,10 +34,6 @@ fn scenarios_written(n: usize, project: &str) -> Value {
         project,
         json!({ "scenarios": ["list the items", "add an item"] }),
     )
-}
-
-fn gate_passed(n: usize, project: &str) -> Value {
-    task_event(n, "gate.passed", project, json!({ "sha": SHA }))
 }
 
 fn call_made(n: usize, project: &str, scenario: i64, logs: &[&str]) -> Value {
@@ -106,11 +102,10 @@ async fn a_scenario_report_without_a_record_of_its_scenario_is_refused_and_not_s
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
-    let before = vec![
-        scenarios_written(1, &project),
-        gate_passed(2, &project),
-        call_made(3, &project, 2, &[]),
-    ];
+    let written = send(&server, &token, vec![scenarios_written(1, &project)]).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
+    let before = vec![call_made(3, &project, 2, &[])];
     assert_eq!(send(&server, &token, before).await.status(), StatusCode::OK);
 
     let response = send(&server, &token, vec![scenario_finished(4, &project, 1)]).await;
@@ -131,9 +126,10 @@ async fn a_try_run_without_a_report_of_each_scenario_at_its_sha_is_refused() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
+    let written = send(&server, &token, vec![scenarios_written(1, &project)]).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
     let before = vec![
-        scenarios_written(1, &project),
-        gate_passed(2, &project),
         call_made(3, &project, 1, &[]),
         scenario_finished(4, &project, 1),
     ];
@@ -154,7 +150,8 @@ async fn a_second_try_run_for_one_sha_is_refused_and_the_same_event_again_is_ski
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
-    let first = vec![gate_passed(1, &project), try_finished(2, &project)];
+    write_gate_passed(&server, &project, SHA).await;
+    let first = vec![try_finished(2, &project)];
     assert_eq!(send(&server, &token, first).await.status(), StatusCode::OK);
 
     let again = send(&server, &token, vec![try_finished(2, &project)]).await;
@@ -181,9 +178,10 @@ async fn the_rules_read_the_events_before_them_in_one_request_and_the_state_take
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
     let error_line = r#"{"level":"ERROR","fields":{"message":"boom"}}"#;
+    let written = send(&server, &token, vec![scenarios_written(1, &project)]).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
     let events = vec![
-        scenarios_written(1, &project),
-        gate_passed(2, &project),
         call_made(3, &project, 1, &[error_line]),
         scenario_finished(4, &project, 1),
         call_made(5, &project, 2, &[]),
@@ -204,8 +202,7 @@ async fn the_rules_read_the_events_before_them_in_one_request_and_the_state_take
             "warnings": []
         }])
     );
-    let new_gate = send(&server, &token, vec![gate_passed(8, &project)]).await;
-    assert_eq!(new_gate.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
 
     let report_before_its_call = vec![
         scenario_finished(9, &project, 1),
