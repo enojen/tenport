@@ -5,7 +5,6 @@ use crate::accounts::Role;
 use crate::fixtures::{add_user, add_user_with_agent, project_of};
 use crate::retries::StatusRetry;
 use crate::run_credentials::{RunCredentialKey, RunCredentials};
-use crate::task_archives::TaskArchiveBucket;
 use crate::tracker::Trackers;
 use std::time::Duration;
 
@@ -30,7 +29,6 @@ pub(super) fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let template = RunTemplate {
         dir: tests.join("run-template"),
-        services_dir: tests.join("run-services"),
     };
     let github = test_github();
     let run_credentials = RunCredentials::new(
@@ -51,7 +49,6 @@ pub(super) fn runs_on(cluster: Arc<FakeCluster>) -> Runs {
         cluster,
         template,
         "box:1".to_owned(),
-        Arc::new(test_bucket()),
         Arc::new(run_credentials),
         Arc::new(pull_requests),
         Buildkit {
@@ -72,7 +69,6 @@ fn build(project: &ProjectId) -> NewRun {
         class: ClassName::parse("build").unwrap(),
         env: BTreeMap::new(),
         setup: String::new(),
-        services: Vec::new(),
         author: Author {
             name: Name::parse("Enes").unwrap(),
             email: Email::parse("1+enojen@users.noreply.github.com").unwrap(),
@@ -156,16 +152,6 @@ pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";
 fn test_github() -> Arc<crate::github::GithubApp> {
     let key = include_str!("../../tests/github-app-test-key.pem");
     Arc::new(crate::github::GithubApp::new("1", key, "https://api.example.test").unwrap())
-}
-
-fn test_bucket() -> TaskArchiveBucket {
-    TaskArchiveBucket::new(
-        "https://objects.example.test/tenbox-test",
-        "hel1",
-        "key-id".to_owned(),
-        "key-secret".to_owned(),
-    )
-    .unwrap()
 }
 
 async fn count_run_finished(db: &Db) -> i64 {

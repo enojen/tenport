@@ -13,7 +13,6 @@ const TRY_TOKEN: &str = "TENPORT_TRY_TOKEN";
 const LISTEN: &str = "TENPORT_LISTEN";
 const DATABASE: &str = "TENPORT_DATABASE";
 const RUN_TEMPLATE: &str = "TENPORT_RUN_TEMPLATE";
-const RUN_SERVICES: &str = "TENPORT_RUN_SERVICES";
 const RUN_NAMESPACE: &str = "TENPORT_RUN_NAMESPACE";
 const BUILDKIT_NAMESPACE: &str = "TENPORT_BUILDKIT_NAMESPACE";
 const BUILDKIT_STATEFULSET: &str = "TENPORT_BUILDKIT_STATEFULSET";
@@ -24,13 +23,8 @@ const INJECTOR_TOKEN_FILE: &str = "TENPORT_INJECTOR_TOKEN_FILE";
 const GITHUB_APP_ID: &str = "TENPORT_GITHUB_APP_ID";
 const GITHUB_APP_KEY_FILE: &str = "TENPORT_GITHUB_APP_KEY_FILE";
 const GITHUB_WEBHOOK_SECRET_FILE: &str = "TENPORT_GITHUB_WEBHOOK_SECRET_FILE";
-const TASK_ARCHIVE_BUCKET: &str = "TENPORT_TASK_ARCHIVE_BUCKET";
-const TASK_ARCHIVE_BUCKET_REGION: &str = "TENPORT_TASK_ARCHIVE_BUCKET_REGION";
-const TASK_ARCHIVE_BUCKET_KEY_FILE: &str = "TENPORT_TASK_ARCHIVE_BUCKET_KEY_FILE";
-const TASK_ARCHIVE_BUCKET_SECRET_FILE: &str = "TENPORT_TASK_ARCHIVE_BUCKET_SECRET_FILE";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
 const DEFAULT_RUN_TEMPLATE: &str = "/etc/tenport/run-template";
-const DEFAULT_RUN_SERVICES: &str = "/etc/tenport/run-services";
 const DEFAULT_RUN_NAMESPACE: &str = "tenbox";
 const DEFAULT_BUILDKIT_NAMESPACE: &str = "buildkit";
 const DEFAULT_BUILDKIT_STATEFULSET: &str = "buildkitd";
@@ -49,26 +43,16 @@ pub struct Config {
     pub listen: SocketAddr,
     pub database: PathBuf,
     pub run_template: PathBuf,
-    pub run_services: PathBuf,
     pub run_namespace: String,
     pub box_image: String,
     pub buildkit_namespace: String,
     pub buildkit_statefulset: String,
     pub buildkit_idle: Duration,
-    pub task_archive_bucket: Option<TaskArchiveBucketConfig>,
     pub run_credential_key_file: Option<PathBuf>,
     pub injector_token_file: Option<PathBuf>,
     pub github_app_id: Option<String>,
     pub github_app_key_file: Option<PathBuf>,
     pub github_webhook_secret_file: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskArchiveBucketConfig {
-    pub url: String,
-    pub region: String,
-    pub key_file: PathBuf,
-    pub secret_file: PathBuf,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -96,7 +80,6 @@ impl Config {
             listen: listen(lookup(LISTEN))?,
             database: database(lookup(DATABASE))?,
             run_template: PathBuf::from(or_default(lookup(RUN_TEMPLATE), DEFAULT_RUN_TEMPLATE)),
-            run_services: PathBuf::from(or_default(lookup(RUN_SERVICES), DEFAULT_RUN_SERVICES)),
             run_namespace: or_default(lookup(RUN_NAMESPACE), DEFAULT_RUN_NAMESPACE),
             box_image: or_default(lookup(BOX_IMAGE), DEFAULT_BOX_IMAGE),
             buildkit_namespace: or_default(lookup(BUILDKIT_NAMESPACE), DEFAULT_BUILDKIT_NAMESPACE),
@@ -105,7 +88,6 @@ impl Config {
                 DEFAULT_BUILDKIT_STATEFULSET,
             ),
             buildkit_idle: idle_seconds(lookup(BUILDKIT_IDLE_SECONDS), BUILDKIT_IDLE_SECONDS)?,
-            task_archive_bucket: task_archive_bucket(&lookup)?,
             run_credential_key_file: lookup(RUN_CREDENTIAL_KEY_FILE).map(PathBuf::from),
             injector_token_file: lookup(INJECTOR_TOKEN_FILE).map(PathBuf::from),
             github_app_id: lookup(GITHUB_APP_ID),
@@ -155,27 +137,6 @@ fn database(value: Option<String>) -> Result<PathBuf, ConfigError> {
     value
         .map(PathBuf::from)
         .ok_or(ConfigError::Missing { name: DATABASE })
-}
-
-fn task_archive_bucket(
-    lookup: &impl Fn(&str) -> Option<String>,
-) -> Result<Option<TaskArchiveBucketConfig>, ConfigError> {
-    let names = [
-        TASK_ARCHIVE_BUCKET,
-        TASK_ARCHIVE_BUCKET_REGION,
-        TASK_ARCHIVE_BUCKET_KEY_FILE,
-        TASK_ARCHIVE_BUCKET_SECRET_FILE,
-    ];
-    if names.iter().all(|name| lookup(name).is_none()) {
-        return Ok(None);
-    }
-    let required = |name: &'static str| lookup(name).ok_or(ConfigError::Missing { name });
-    Ok(Some(TaskArchiveBucketConfig {
-        url: required(TASK_ARCHIVE_BUCKET)?,
-        region: required(TASK_ARCHIVE_BUCKET_REGION)?,
-        key_file: PathBuf::from(required(TASK_ARCHIVE_BUCKET_KEY_FILE)?),
-        secret_file: PathBuf::from(required(TASK_ARCHIVE_BUCKET_SECRET_FILE)?),
-    }))
 }
 
 fn or_default(value: Option<String>, default: &str) -> String {

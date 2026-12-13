@@ -10,7 +10,7 @@ const LOG: &str = "tenbox-boot: ready
   }
 }
 tenbox-boot: memory peak 731 MiB, cpu 26 s, pids peak 81, oom_kill 0
-tenbox-boot: home saved to the task archive: 8.5M
+tenbox-boot: home saved: 8.5M
 ";
 
 #[test]

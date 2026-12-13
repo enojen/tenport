@@ -42,6 +42,7 @@ struct Seen {
     comparisons: BTreeMap<String, String>,
     workflows: BTreeMap<String, String>,
     manifests: BTreeMap<String, String>,
+    manifest_of_every_sha: Option<&'static str>,
     composes: BTreeMap<String, String>,
     branches_with_required_checks: BTreeSet<String>,
 }
@@ -256,6 +257,10 @@ impl FakeGithub {
     pub fn add_manifest(&self, sha: &str, text: &str) {
         let mut seen = lock(&self.seen);
         seen.manifests.insert(sha.to_owned(), text.to_owned());
+    }
+
+    pub fn answer_every_sha_with_a_tenbox_yaml(&self) {
+        lock(&self.seen).manifest_of_every_sha = Some(TENBOX_YAML_OF_EVERY_SHA);
     }
 
     pub fn add_compose(&self, sha: &str, text: &str) {
@@ -576,6 +581,10 @@ async fn compare(
 const WORKFLOWS_FOLDER: &str = ".github/workflows";
 const MANIFEST_FILE: &str = "tenbox.yaml";
 const COMPOSE_FILE: &str = "compose.yaml";
+const TENBOX_YAML_OF_EVERY_SHA: &str = "checks:
+  full:
+    test: \"true\"
+";
 
 async fn branch_rules(
     State(seen): State<Arc<Mutex<Seen>>>,
@@ -604,7 +613,15 @@ async fn contents(
     };
     if let Some(files) = files {
         let sha = query.get("ref").ok_or(StatusCode::NOT_FOUND)?;
-        let text = files.get(sha).ok_or(StatusCode::NOT_FOUND)?;
+        let text = files
+            .get(sha)
+            .map(String::as_str)
+            .or_else(|| {
+                (path == MANIFEST_FILE)
+                    .then_some(seen.manifest_of_every_sha)
+                    .flatten()
+            })
+            .ok_or(StatusCode::NOT_FOUND)?;
         return Ok(Json(json!({
             "type": "file",
             "path": path,

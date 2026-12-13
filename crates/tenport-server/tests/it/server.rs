@@ -8,7 +8,7 @@ use tenport_server::accounts::{self, GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{FakeCluster, StatefulSetRef};
 use tenport_server::db::{self, Db};
 use tenport_server::events::Actor;
-use tenport_server::fakes::{FakeBucket, FakeClickUp, FakeGithub, FakeRequests};
+use tenport_server::fakes::{FakeClickUp, FakeGithub, FakeRequests};
 use tenport_server::github::GithubApp;
 use tenport_server::github_webhooks;
 use tenport_server::http::{AppState, Limiter, Limits, router};
@@ -17,7 +17,6 @@ use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{Buildkit, RunTemplate, Runs};
-use tenport_server::task_archives::TaskArchiveBucket;
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
 
@@ -25,7 +24,6 @@ pub struct TestServer {
     pub address: SocketAddr,
     pub db: Db,
     pub cluster: Arc<FakeCluster>,
-    pub bucket: FakeBucket,
     pub github: FakeGithub,
     pub clickup: FakeClickUp,
     pub pull_requests: Arc<PullRequests>,
@@ -72,10 +70,8 @@ impl TestServer {
         let address = listener.local_addr().unwrap();
         let cluster = Arc::new(cluster);
         let requests = FakeRequests::default();
-        let bucket = FakeBucket::start(&requests).await.unwrap();
         let github = FakeGithub::start(&requests).await.unwrap();
         let clickup = FakeClickUp::start(&requests).await.unwrap();
-        let task_archives = Arc::new(test_bucket(&bucket.url));
         let github_app =
             Arc::new(GithubApp::new(GITHUB_APP_ID, GITHUB_APP_KEY, &github.url).unwrap());
         let run_credentials = Arc::new(run_credentials_on(cluster.clone(), github_app.clone()));
@@ -102,7 +98,6 @@ impl TestServer {
         );
         let runs = runs_on(
             cluster.clone(),
-            task_archives.clone(),
             run_credentials.clone(),
             pull_requests.clone(),
         );
@@ -111,7 +106,6 @@ impl TestServer {
             cluster: cluster.clone(),
             runs: Arc::new(runs),
             run_credentials,
-            task_archives,
             trackers,
             pull_requests: pull_requests.clone(),
             injector_token: Arc::new(InjectorToken::new(INJECTOR_TOKEN)),
@@ -126,7 +120,6 @@ impl TestServer {
             address,
             db,
             cluster,
-            bucket,
             github,
             clickup,
             pull_requests,
@@ -186,20 +179,17 @@ impl TestServer {
 
 fn runs_on(
     cluster: Arc<FakeCluster>,
-    task_archives: Arc<TaskArchiveBucket>,
     run_credentials: Arc<RunCredentials>,
     pull_requests: Arc<PullRequests>,
 ) -> Runs {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let template = RunTemplate {
         dir: tests.join("run-template"),
-        services_dir: tests.join("run-services"),
     };
     Runs::new(
         cluster,
         template,
         "box:1".to_owned(),
-        task_archives,
         run_credentials,
         pull_requests,
         Buildkit {
@@ -233,7 +223,3 @@ pub const INJECTOR_TOKEN: &str = "injector-token-for-tests";
 pub const GITHUB_WEBHOOK_SECRET: &str = "webhook-secret-for-tests";
 pub const GITHUB_APP_ID: &str = "5669876";
 const GITHUB_APP_KEY: &str = include_str!("../github-app-test-key.pem");
-
-fn test_bucket(url: &str) -> TaskArchiveBucket {
-    TaskArchiveBucket::new(url, "hel1", "key-id".to_owned(), "key-secret".to_owned()).unwrap()
-}

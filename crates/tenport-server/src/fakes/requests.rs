@@ -19,7 +19,6 @@ const BODY_LIMIT: usize = 1024 * 1024;
 pub enum FakeService {
     Github,
     ClickUp,
-    Bucket,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

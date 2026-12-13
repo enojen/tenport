@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use k8s_openapi::api::batch::v1::Job;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
@@ -51,7 +50,6 @@ pub fn build(project: &str) -> Value {
         "class": "build",
         "env": { "NODE_ENV": "test" },
         "setup": "bun install",
-        "services": ["postgres"],
         "author": { "name": "Enes", "email": "1+enojen@users.noreply.github.com" }
     })
 }
@@ -83,33 +81,18 @@ async fn a_member_starts_a_run_and_tenport_creates_its_job() {
     assert_eq!(jobs[0].metadata.name.as_deref(), run["name"].as_str());
 }
 
-fn box_env(job: &Job, name: &str) -> String {
-    let spec = job.spec.as_ref().unwrap().template.spec.as_ref().unwrap();
-    let container = spec.containers.iter().find(|c| c.name == "box").unwrap();
-    let env = container.env.as_ref().unwrap();
-    let var = env.iter().find(|var| var.name == name).unwrap();
-    var.value.clone().unwrap_or_default()
-}
-
 #[tokio::test]
-async fn the_job_of_a_run_gets_a_get_and_a_put_url_for_the_task_archive() {
+async fn a_run_with_a_services_field_is_a_bad_request() {
     let server = TestServer::start().await;
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-
-    let response = post_run(&server, &token, &build(&project)).await;
-
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let job = &server.cluster.jobs()[0];
-    let get = box_env(job, "TENBOX_ARCHIVE_GET");
-    let put = box_env(job, "TENBOX_ARCHIVE_PUT");
-    let object = format!("{}/tasks/{project}/TEN-301.tar.zst?", server.bucket.url);
-    assert!(get.starts_with(&object), "{get}");
-    assert!(put.starts_with(&object), "{put}");
-    assert!(get.contains("X-Amz-Expires=86400"), "{get}");
-    assert_ne!(get, put);
+    let mut body = build(&project);
+    body["services"] = json!(["postgres"]);
+    let response = post_run(&server, &token, &body).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(server.cluster.jobs().is_empty());
 }
 
 #[tokio::test]
@@ -492,7 +475,7 @@ const BUILD_LOG: &str = "tenbox-boot: ready at 2026-11-18T14:01:52Z
 }
 tenbox-boot: command ended with exit code 0
 tenbox-boot: memory peak 731 MiB, cpu 26 s, pids peak 81, oom_kill 0
-tenbox-boot: home saved to the task archive: 8.5M
+tenbox-boot: home saved: 8.5M
 ";
 
 struct BoxEnd<'a> {

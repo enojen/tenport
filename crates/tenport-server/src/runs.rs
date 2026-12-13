@@ -22,7 +22,6 @@ use crate::accounts::{Email, Token, UserId};
 use crate::agents::{self, AgentId, AgentsError};
 use crate::pull_requests::{PullRequests, PullRequestsError};
 use crate::run_credentials::{RUN_PLACEHOLDER_KEY, RunCredentials, run_placeholder_secret};
-use crate::task_archives::TaskArchiveBucket;
 use futures::future::try_join_all;
 use k8s_openapi::api::batch::v1::Job;
 use run_token::CreatedRun;
@@ -48,7 +47,7 @@ pub use manifest::ManifestError;
 pub use model::{
     Branch, BranchError, ClassName, ClassNameError, Finish, FinishedPhase, Run, RunCaller,
     RunFinished, RunKind, RunName, RunNameError, RunPhase, RunStarted, RunState, RunTokenAdded,
-    RunsEvent, ServiceName, ServiceNameError,
+    RunsEvent,
 };
 
 const MANIFEST_FILE: &str = "tenbox.yaml";
@@ -145,7 +144,6 @@ pub struct NewWorkerAgent {
     pub class: ClassName,
     pub env: BTreeMap<String, String>,
     pub setup: String,
-    pub services: Vec<ServiceName>,
     pub author: Author,
     pub agent: Option<AgentId>,
 }
@@ -175,7 +173,6 @@ pub struct Runs {
     cluster: Arc<dyn Cluster>,
     template: RunTemplate,
     box_image: String,
-    task_archives: Arc<TaskArchiveBucket>,
     run_credentials: Arc<RunCredentials>,
     pull_requests: Arc<PullRequests>,
     buildkit: Buildkit,
@@ -187,7 +184,6 @@ impl Runs {
         cluster: Arc<dyn Cluster>,
         template: RunTemplate,
         box_image: String,
-        task_archives: Arc<TaskArchiveBucket>,
         run_credentials: Arc<RunCredentials>,
         pull_requests: Arc<PullRequests>,
         buildkit: Buildkit,
@@ -196,7 +192,6 @@ impl Runs {
             cluster,
             template,
             box_image,
-            task_archives,
             run_credentials,
             pull_requests,
             buildkit,
@@ -283,16 +278,14 @@ impl Runs {
         new: NewWorkerAgent,
     ) -> Result<Launch, RunsError> {
         let agent = agents::named_or_default(db, user, new.agent.as_ref()).await?;
-        let archive = self.task_archives.presign(&project.id, &new.task);
         let fields = job::fields(
             project,
             &new,
             &agent,
             &self.box_image,
-            archive,
             OffsetDateTime::now_utc(),
         );
-        let job = self.template.job(&fields, &new.services).await?;
+        let job = self.template.job(&fields).await?;
         Ok(Launch {
             job,
             kind: RunKind::WorkerAgent,

@@ -22,9 +22,7 @@ use crate::agents::AgentId;
 use crate::cluster::LogReader;
 use crate::name::Name;
 use crate::projects::ProjectId;
-use crate::runs::{
-    self, Branch, ClassName, Command, RunKind, RunName, RunPhase, RunsError, ServiceName,
-};
+use crate::runs::{self, Branch, ClassName, Command, RunKind, RunName, RunPhase, RunsError};
 use crate::tasks::{CommitSha, TaskId};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -35,6 +33,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 #[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NewRun {
     #[serde(default)]
     kind: RunKind,
@@ -52,9 +51,6 @@ pub struct NewRun {
     env: BTreeMap<String, String>,
     #[serde(default)]
     setup: String,
-    #[serde(default)]
-    #[schema(value_type = Vec<String>, example = json!(["postgres"]))]
-    services: Vec<ServiceName>,
     /// The git identity of a worker agent run (needed). A check run takes it too (optional), for the git identity of its `tenbox next`.
     author: Option<Author>,
     #[schema(value_type = Option<String>, example = "a-k3x9qa")]
@@ -299,7 +295,6 @@ impl From<RunsError> for HttpError {
             | RunsError::Compose(_)
             | RunsError::Template(
                 runs::TemplateError::NoClass { .. }
-                | runs::TemplateError::NoService { .. }
                 | runs::TemplateError::BackingServiceNameTaken { .. },
             ) => Self::BadRequest(error.to_string()),
             other => Self::internal(other),
@@ -348,7 +343,6 @@ fn worker_agent_run(body: NewRun) -> Result<runs::NewWorkerAgent, HttpError> {
         class: required(body.class, "class")?,
         env: body.env,
         setup: body.setup,
-        services: body.services,
         author: author.into(),
         agent: body.agent,
     })
@@ -378,7 +372,6 @@ fn fields_a_check_run_does_not_take(body: &NewRun) -> Vec<&'static str> {
         ("base", body.base.is_some()),
         ("env", !body.env.is_empty()),
         ("setup", !body.setup.is_empty()),
-        ("services", !body.services.is_empty()),
         ("agent", body.agent.is_some()),
     ];
     given

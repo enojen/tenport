@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use k8s_openapi::api::batch::v1::Job;
@@ -11,12 +10,11 @@ use time::OffsetDateTime;
 
 use super::compose::{BackingService, Healthcheck};
 use super::manifest::Manifest;
-use super::model::{ClassName, RunKind, ServiceName};
+use super::model::{ClassName, RunKind};
 use super::{NewCheckRun, NewWorkerAgent};
 use crate::agents::AgentId;
-use crate::cluster::{BOX_CONTAINER, KIND_LABEL, MANAGED_BY_LABEL, MANAGER};
+use crate::cluster::{KIND_LABEL, MANAGED_BY_LABEL, MANAGER};
 use crate::projects::Project;
-use crate::task_archives::TaskArchiveUrls;
 use crate::tasks::TaskId;
 
 const GITHUB: &str = "https://github.com";
@@ -25,13 +23,11 @@ const JOB_FILE: &str = "job.yaml";
 const CHECK_RUN_FILE: &str = "check-run.yaml";
 const NO_ENV: &str = "{}";
 const CLASSES_FILE: &str = "classes.yaml";
-const SERVICE_EXTENSION: &str = "yaml";
 const APP_LABEL: &str = "app";
 const LABEL_POINTERS: [&str; 2] = ["/metadata/labels", "/spec/template/metadata/labels"];
 const POD_SPEC_POINTER: &str = "/spec/template/spec";
 const INIT_CONTAINERS: &str = "initContainers";
 const CONTAINERS: &str = "containers";
-const VOLUMES: &str = "volumes";
 const NAME_KEY: &str = "name";
 const BACKING_SERVICE_CPU_REQUEST: &str = "100m";
 const BACKING_SERVICE_MEMORY_REQUEST: &str = "128Mi";
@@ -40,7 +36,6 @@ const BACKING_SERVICE_MEMORY_LIMIT: &str = "512Mi";
 #[derive(Debug, Clone)]
 pub struct RunTemplate {
     pub dir: PathBuf,
-    pub services_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +55,6 @@ pub struct TemplateFields {
     pub cmd: String,
     pub env: BTreeMap<String, String>,
     pub class: ClassName,
-    pub archive_get: String,
-    pub archive_put: String,
     pub setup: String,
     pub sha: String,
     pub checks: String,
@@ -79,8 +72,6 @@ pub enum TemplateError {
     Invalid { path: PathBuf, detail: String },
     #[error("{} has no class {class}", path.display())]
     NoClass { path: PathBuf, class: ClassName },
-    #[error("there is no service {service}")]
-    NoService { service: ServiceName },
     #[error("the service {service} of compose.yaml has the name of a container of the pod")]
     BackingServiceNameTaken { service: String },
 }
@@ -92,64 +83,12 @@ struct Resources {
     memory: String,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServicePatch {
-    spec: ServiceJobSpec,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServiceJobSpec {
-    template: ServicePod,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServicePod {
-    spec: ServicePodSpec,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ServicePodSpec {
-    #[serde(default)]
-    init_containers: Vec<Map<String, Value>>,
-    #[serde(default)]
-    containers: Vec<ServiceBox>,
-    #[serde(default)]
-    volumes: Vec<Map<String, Value>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServiceBox {
-    name: String,
-    env: Vec<EnvValue>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EnvValue {
-    name: String,
-    value: String,
-}
-
 impl RunTemplate {
-    pub async fn job(
-        &self,
-        fields: &TemplateFields,
-        services: &[ServiceName],
-    ) -> Result<Job, TemplateError> {
+    pub async fn job(&self, fields: &TemplateFields) -> Result<Job, TemplateError> {
         let resources = self.resources(&fields.class).await?;
-        let mut patches = Vec::with_capacity(services.len());
-        for service in services {
-            patches.push(self.service(service).await?);
-        }
-        let pairs = placeholders(fields, &resources, &box_env(fields, &patches));
+        let pairs = placeholders(fields, &resources, &box_env(fields));
         let path = self.dir.join(JOB_FILE);
         let mut job = fill(read_yaml::<Value>(&path).await?, &pairs);
-        add_services(&mut job, patches);
         mark_managed(&mut job, RunKind::WorkerAgent);
         serde_json::from_value(job).map_err(|error| invalid(&path, error))
     }
@@ -178,32 +117,6 @@ impl RunTemplate {
                 class: class.clone(),
             })
     }
-
-    async fn service(&self, service: &ServiceName) -> Result<ServicePodSpec, TemplateError> {
-        let path = self
-            .services_dir
-            .join(service.as_str())
-            .with_extension(SERVICE_EXTENSION);
-        let spec = match read_yaml::<ServicePatch>(&path).await {
-            Err(TemplateError::Read { source, .. }) if source.kind() == ErrorKind::NotFound => {
-                return Err(TemplateError::NoService {
-                    service: service.clone(),
-                });
-            }
-            other => other?.spec.template.spec,
-        };
-        if spec
-            .containers
-            .iter()
-            .any(|container| container.name != BOX_CONTAINER)
-        {
-            return Err(invalid(
-                &path,
-                "a service adds env only to the container box",
-            ));
-        }
-        Ok(spec)
-    }
 }
 
 async fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, TemplateError> {
@@ -223,15 +136,12 @@ fn invalid(path: &Path, error: impl std::fmt::Display) -> TemplateError {
     }
 }
 
-fn box_env(fields: &TemplateFields, patches: &[ServicePodSpec]) -> String {
-    let services = patches
-        .iter()
-        .flat_map(|patch| &patch.containers)
-        .flat_map(|container| &container.env)
-        .map(|env| (env.name.clone(), env.value.clone()));
-    let merged: BTreeMap<String, String> = services.chain(fields.env.clone()).collect();
+fn box_env(fields: &TemplateFields) -> String {
     Value::from(Map::from_iter(
-        merged.into_iter().map(|(k, v)| (k, Value::from(v))),
+        fields
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::from(v.clone()))),
     ))
     .to_string()
 }
@@ -259,8 +169,6 @@ fn placeholders(
         ("__CLASS__", fields.class.as_str().to_owned()),
         ("__CPU__", resources.cpu.clone()),
         ("__MEMORY__", resources.memory.clone()),
-        ("__ARCHIVE_GET__", fields.archive_get.clone()),
-        ("__ARCHIVE_PUT__", fields.archive_put.clone()),
         ("__SETUP__", fields.setup.clone()),
         ("__SHA__", fields.sha.clone()),
         ("__CHECKS__", fields.checks.clone()),
@@ -285,19 +193,6 @@ fn fill_text(text: String, pairs: &[(&str, String)]) -> String {
     pairs
         .iter()
         .fold(text, |out, (field, value)| out.replace(field, value))
-}
-
-fn add_services(job: &mut Value, patches: Vec<ServicePodSpec>) {
-    let Some(pod) = job
-        .pointer_mut(POD_SPEC_POINTER)
-        .and_then(Value::as_object_mut)
-    else {
-        return;
-    };
-    for patch in patches {
-        replace_by_name(pod, INIT_CONTAINERS, patch.init_containers);
-        replace_by_name(pod, VOLUMES, patch.volumes);
-    }
 }
 
 fn add_backing_services(
@@ -403,7 +298,6 @@ pub fn fields(
     new: &NewWorkerAgent,
     agent: &AgentId,
     image: &str,
-    archive: TaskArchiveUrls,
     now: OffsetDateTime,
 ) -> TemplateFields {
     TemplateFields {
@@ -414,8 +308,6 @@ pub fn fields(
         command: new.command.name().as_str().to_owned(),
         cmd: new.command.shell_line(),
         env: new.env.clone(),
-        archive_get: archive.get,
-        archive_put: archive.put,
         setup: new.setup.clone(),
         ..common_fields(project, &new.task, &new.class, image, now)
     }
@@ -470,8 +362,6 @@ fn common_fields(
         cmd: String::new(),
         env: BTreeMap::new(),
         class: class.clone(),
-        archive_get: String::new(),
-        archive_put: String::new(),
         setup: String::new(),
         sha: String::new(),
         checks: String::new(),

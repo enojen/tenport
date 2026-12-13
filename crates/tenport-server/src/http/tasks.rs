@@ -16,7 +16,6 @@ use crate::github::GithubError;
 use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
 use crate::name::Name;
 use crate::projects::ProjectId;
-use crate::task_archives::TaskArchiveState;
 use crate::tasks::{
     self, CommitSha, GateGap, GateSender, LastCheck, NextStep, OpenCard, Reported, RunsOn,
     StartedTask, TaskCreated, TaskId, TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
@@ -216,7 +215,6 @@ pub struct DeletedTask {
     project: String,
     #[schema(example = "TEN-301")]
     task: String,
-    archive: TaskArchiveState,
 }
 
 #[utoipa::path(
@@ -225,7 +223,7 @@ pub struct DeletedTask {
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject),
     responses(
-        (status = OK, description = "The task is deleted. `archive` is `deleted`, or `missing` when the bucket had no task archive, so a second delete is safe", body = DeletedTask),
+        (status = OK, description = "The task is deleted. A second delete is safe", body = DeletedTask),
         (status = BAD_REQUEST, description = "Not a task id or a project id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, response = NotMember),
         (status = CONFLICT, description = "A Job of the task still runs (code machine-busy); nothing is deleted", body = Problem, content_type = PROBLEM_JSON),
@@ -237,19 +235,10 @@ pub async fn delete_task(
     Path(task): Path<TaskId>,
     Query(query): Query<TaskProject>,
 ) -> Result<Json<DeletedTask>, HttpError> {
-    let archive = tasks::delete_task(
-        &state.db,
-        &state.runs,
-        &state.task_archives,
-        &user.id,
-        &query.project,
-        &task,
-    )
-    .await?;
+    tasks::delete_task(&state.db, &state.runs, &user.id, &query.project, &task).await?;
     Ok(Json(DeletedTask {
         project: query.project.to_string(),
         task: task.to_string(),
-        archive,
     }))
 }
 

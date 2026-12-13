@@ -24,6 +24,5 @@ pub mod reports;
 pub mod retries;
 pub mod run_credentials;
 pub mod runs;
-pub mod task_archives;
 pub mod tasks;
 pub mod tracker;
