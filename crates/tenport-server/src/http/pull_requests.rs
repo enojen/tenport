@@ -30,8 +30,6 @@ pub struct NewPullRequest {
     project: ProjectId,
     #[schema(value_type = String, example = "TEN-301")]
     task: TaskId,
-    #[schema(example = "Adds the pull requests to Tenport.")]
-    description: String,
     #[serde(default)]
     ready: bool,
 }
@@ -80,7 +78,7 @@ pub struct PullRequestProject {
     path = "/pull-requests",
     description = "A run token opens or updates only the pull request of the task of its run, as the user who started the run",
     security(("bearer" = [])),
-    request_body(content = NewPullRequest, description = "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is `description`, then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.ci_finished with `none` at once; else the CI stays `pending` until it finishes. Tenport never merges"),
+    request_body(content = NewPullRequest, description = "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is the description that Tenport writes from the events of the task (the sections Intent, Decisions, Proofs, New words, Try and Review; a `description` that an older client sends is not read), then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.ci_finished with `none` at once; else the CI stays `pending` until it finishes. Tenport never merges"),
     responses(
         (status = CREATED, description = "A new pull request is open; Tenport wrote pr.opened", body = PullRequest),
         (status = OK, description = "The open pull request of the branch has the new title and body", body = PullRequest),
@@ -102,7 +100,6 @@ pub async fn open_pull_request(
     let wanted = WantedPullRequest {
         project: body.project,
         task: body.task,
-        description: body.description,
         ready: body.ready,
     };
     let written = state

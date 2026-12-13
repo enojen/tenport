@@ -1,6 +1,7 @@
 mod changes;
 mod ci;
 mod commit_statuses;
+mod description;
 mod expected_ci;
 mod github_pulls;
 mod model;
@@ -35,6 +36,7 @@ use crate::tasks::{
 };
 use crate::tracker::Trackers;
 
+use description::pull_request_description;
 use github_pulls::{GithubPull, GithubPulls, NewPull};
 use model::NewCommitStatus;
 
@@ -165,7 +167,8 @@ impl PullRequests {
         let checks = tasks::find_last_checks(db, &project.id, &wanted.task).await?;
         require_fresh_checks(&wanted.task, &checks, &head)?;
         let title = self.title(db, user, wanted, task.title).await;
-        let body = pull_request_body(&wanted.description, &checks);
+        let state = tasks::fold_task(db, user, &project.id, &wanted.task).await?;
+        let body = pull_request_body(&pull_request_description(&state), &checks);
         match existing {
             Some(found) => {
                 let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;

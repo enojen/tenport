@@ -176,7 +176,7 @@ async fn a_try_path_needs_a_token() {
 
 async fn opened_pull_request(server: &TestServer, token: &Token) {
     let project = task_with_checks(server, token, Some("Open the PR from Tenport")).await;
-    let opened = post_pull_request(server, token, wanted(&project, "Adds it.\n", false)).await;
+    let opened = post_pull_request(server, token, wanted(&project, false)).await;
     assert_eq!(opened.status(), StatusCode::CREATED);
 }
 

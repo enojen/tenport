@@ -78,7 +78,6 @@ impl PullRequest {
 pub struct WantedPullRequest {
     pub project: ProjectId,
     pub task: TaskId,
-    pub description: String,
     pub ready: bool,
 }
 

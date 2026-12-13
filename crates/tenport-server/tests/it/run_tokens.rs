@@ -381,11 +381,11 @@ async fn a_run_token_opens_the_pull_request_of_its_own_task_and_is_refused_for_a
         .await
         .unwrap();
     let run_token = Token::parse(&run_token_of(&server, run["name"].as_str().unwrap())).unwrap();
-    let mut other_task = wanted(&project, "Adds the field.", false);
+    let mut other_task = wanted(&project, false);
     other_task["task"] = json!("TEN-302");
 
     let refused = post_pull_request(&server, &run_token, other_task).await;
-    let own = wanted(&project, "Adds the field.", false);
+    let own = wanted(&project, false);
     let opened = post_pull_request(&server, &run_token, own).await;
 
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
@@ -411,7 +411,7 @@ async fn a_run_token_of_a_finished_run_does_not_open_a_pull_request() {
         .cluster
         .set_phase(&JobName::new(name), JobPhase::Succeeded);
 
-    let opened = post_pull_request(&server, &run_token, wanted(&project, "Adds it.", false)).await;
+    let opened = post_pull_request(&server, &run_token, wanted(&project, false)).await;
 
     assert_eq!(opened.status(), StatusCode::UNAUTHORIZED);
 }
