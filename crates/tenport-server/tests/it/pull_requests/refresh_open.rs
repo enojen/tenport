@@ -2,7 +2,7 @@ use super::*;
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
-    let response = post_pull_request(server, token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(server, token, wanted(&project, false)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     project
 }

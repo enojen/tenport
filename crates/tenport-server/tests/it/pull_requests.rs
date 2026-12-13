@@ -71,8 +71,19 @@ fn check_finished(id: &str, project: &str, tier: &str, sha: &str, summary: &str)
     check
 }
 
-pub fn wanted(project: &str, description: &str, ready: bool) -> Value {
-    json!({ "project": project, "task": "TEN-301", "description": description, "ready": ready })
+pub fn wanted(project: &str, ready: bool) -> Value {
+    json!({ "project": project, "task": "TEN-301", "ready": ready })
+}
+
+const DECISION_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f43";
+const DESCRIPTION: &str = "## Intent\n\nNo intent was recorded.\n\n## Decisions\n\n- keep the slot table\n\n## Proofs\n\nNo proof was recorded.\n\n## New words\n\nNo new words.\n\n## Try\n\nNo Try record was written.\n\n## Review\n\nNo review was recorded.";
+const CHECKS: &str =
+    "## Checks\n\n### fast tier\n\nall 3 check(s) pass\n\n### full tier\n\nall 9 check(s) pass";
+
+async fn post_decision(server: &TestServer, token: &Token, project: &str) {
+    let mut decision = event(DECISION_ID, "decision.made", project);
+    decision["text"] = json!("keep the slot table");
+    post_events(server, token, json!([decision])).await;
 }
 
 pub async fn task_with_checks(server: &TestServer, token: &Token, title: Option<&str>) -> String {
@@ -132,8 +143,9 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, Some("Open the PR from Tenport")).await;
+    post_decision(&server, &token, &project).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.\n", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
@@ -144,7 +156,7 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
         server.github.pull_writes(),
         vec![json!({
             "title": "Open the PR from Tenport",
-            "body": "Adds it.\n\n## Checks\n\n### fast tier\n\nall 3 check(s) pass\n\n### full tier\n\nall 9 check(s) pass",
+            "body": format!("{DESCRIPTION}\n\n{CHECKS}"),
             "head": "TEN-301",
             "base": "main",
             "draft": true
@@ -166,10 +178,10 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, Some("Open the PR from Tenport")).await;
-    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    post_pull_request(&server, &token, wanted(&project, false)).await;
+    post_decision(&server, &token, &project).await;
 
-    let response =
-        post_pull_request(&server, &token, wanted(&project, "Adds it, better.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -178,12 +190,27 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     );
     let pull = server.github.pull(12);
     assert_eq!(pull["title"], "Open the PR from Tenport");
-    assert_eq!(
-        pull["body"],
-        "Adds it, better.\n\n## Checks\n\n### fast tier\n\nall 3 check(s) pass\n\n### full tier\n\nall 9 check(s) pass"
-    );
+    assert_eq!(pull["body"], format!("{DESCRIPTION}\n\n{CHECKS}"));
     assert_eq!(server.github.pull_writes().len(), 2);
     assert_eq!(pr_opened_events(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_body_comes_from_the_records_of_the_task_and_not_from_a_sent_description() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks(&server, &token, None).await;
+    post_decision(&server, &token, &project).await;
+    let mut old_client = wanted(&project, false);
+    old_client["description"] = json!("Adds it.");
+
+    let response = post_pull_request(&server, &token, old_client).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        server.github.pull(12)["body"],
+        format!("{DESCRIPTION}\n\n{CHECKS}")
+    );
 }
 
 #[tokio::test]
@@ -191,9 +218,9 @@ async fn ready_marks_an_open_draft_ready() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    post_pull_request(&server, &token, wanted(&project, false)).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", true)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, true)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -231,9 +258,9 @@ async fn the_answer_of_an_update_is_the_stored_pull_request() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    post_pull_request(&server, &token, wanted(&project, false)).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", true)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, true)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let updated: Value = response.json().await.unwrap();
@@ -309,7 +336,7 @@ async fn a_new_pull_request_asked_ready_is_no_draft() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", true)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, true)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.json::<Value>().await.unwrap()["draft"], false);
@@ -323,7 +350,7 @@ async fn checks_at_an_older_sha_are_stale() {
     let project = task_with_checks(&server, &token, None).await;
     server.github.push_branch("TEN-301", OLD_HEAD);
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -341,14 +368,13 @@ async fn a_push_that_the_open_pull_request_does_not_show_yet_makes_the_checks_st
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    post_pull_request(&server, &token, wanted(&project, false)).await;
     let body = server.github.pull(12)["body"].clone();
     server
         .github
         .push_branch_before_the_pull_sees_it("TEN-301", NEW_HEAD);
 
-    let response =
-        post_pull_request(&server, &token, wanted(&project, "Adds it, better.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -376,7 +402,7 @@ async fn a_task_without_a_fast_check_has_stale_checks() {
     )
     .await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -391,7 +417,7 @@ async fn a_task_without_a_branch_is_a_conflict() {
     server.github.install(REPO);
     post_events(&server, &token, json!([started(&project, None, None)])).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -407,7 +433,7 @@ async fn the_title_is_the_task_id_without_a_stored_title_or_a_tracker() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(server.github.pull(12)["title"], "TEN-301");
 }
@@ -417,7 +443,7 @@ async fn a_member_lists_the_pull_requests_of_a_task_and_reads_one() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    post_pull_request(&server, &token, wanted(&project, false)).await;
 
     let listed = get(
         &server,
@@ -507,7 +533,7 @@ async fn a_user_of_another_organization_is_forbidden() {
     let stranger = server.add_user("Other", "ayse", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let opened = post_pull_request(&server, &stranger, wanted(&project, "Adds it.", false)).await;
+    let opened = post_pull_request(&server, &stranger, wanted(&project, false)).await;
     let listed = get(
         &server,
         &stranger,

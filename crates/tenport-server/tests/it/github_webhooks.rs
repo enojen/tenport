@@ -68,7 +68,7 @@ fn check_run(status: &str, conclusion: Option<&str>) -> Value {
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
-    let response = post_pull_request(server, token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(server, token, wanted(&project, false)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     project
 }
@@ -452,7 +452,7 @@ async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
@@ -468,7 +468,7 @@ async fn a_workflow_on_pull_request_keeps_the_ci_pending() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
     assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
@@ -483,7 +483,7 @@ async fn a_workflow_on_push_only_is_no_ci_of_the_pull_request() {
         .add_workflow("release.yaml", "on:\n  push:\n    tags: ['v*']\n");
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
 }
@@ -495,7 +495,7 @@ async fn required_status_checks_of_the_base_keep_the_ci_pending() {
     server.github.require_status_checks("main");
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, "Adds it.", false)).await;
+    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
     assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());

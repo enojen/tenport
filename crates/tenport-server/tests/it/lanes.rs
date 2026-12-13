@@ -759,7 +759,7 @@ async fn the_progress_of_a_lane_task_follows_its_events_until_the_merge_closes_i
     post_ok(&server, &org, vec![card_answered(&org, "TEN-301", &card)]).await;
     assert_eq!(progress_of_first_task(&server, &org).await, "working");
 
-    let wanted = wanted(&org.project, "Adds it.", false);
+    let wanted = wanted(&org.project, false);
     let response = post_pull_request(&server, &org.token, wanted).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(progress_of_first_task(&server, &org).await, "pr_open");
