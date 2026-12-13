@@ -24,6 +24,9 @@ Every other setting points to a fake file in the image (`/etc/tenport/try/`).
   It knows a branch only after `PUT /try/github/branches/{branch}`. The url of a pull request is
   always `https://github.com/enojen/tenport/pull/<number>`; take the number from the answer of
   `POST /pull-requests`.
+- The fake GitHub answers `GET /repos/{repo}/contents/tenbox.yaml` for every repo and every sha with one fixed `tenbox.yaml`
+  that has one full check (`test: "true"`), and answers 404 for `compose.yaml`, so a check run in
+  try mode has no backing service. No Try path sets these files.
 - The fake ClickUp starts empty: it has no task and no list, so a flow that reads a ClickUp task
   cannot be tried yet.
 - Each fake starts empty when the server starts.

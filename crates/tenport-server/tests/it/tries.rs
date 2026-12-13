@@ -7,7 +7,7 @@ use crate::github_webhooks::{events_of_type, post_webhook, pull_request_changed}
 use crate::pull_requests::{
     HEAD, MERGE_COMMIT, NEW_HEAD, post_pull_request, task_with_checks, wanted,
 };
-use crate::runs::{get, started_run};
+use crate::runs::{get, post_run, project_of, started_run};
 use crate::server::{TestServer, buildkitd};
 
 async fn post(server: &TestServer, token: &Token, path: &str, body: &Value) -> reqwest::Response {
@@ -156,6 +156,36 @@ async fn the_job_of_a_run_is_shown_as_json() {
     assert_eq!(shown.status(), StatusCode::OK);
     let job: Value = shown.json().await.unwrap();
     assert_eq!(job["metadata"]["name"], name);
+    assert!(!job.to_string().contains("__ARCHIVE_"));
+}
+
+#[tokio::test]
+async fn a_check_run_of_any_sha_has_a_job_when_the_fake_github_serves_a_tenbox_yaml() {
+    let (server, token) = try_server().await;
+    server.github.install_every_repo();
+    server.github.answer_every_sha_with_a_tenbox_yaml();
+    let project = project_of(&server, &token).await;
+
+    let created = post_run(
+        &server,
+        &token,
+        &json!({
+            "project": project,
+            "task": "TEN-1",
+            "kind": "check-run",
+            "sha": HEAD,
+        }),
+    )
+    .await;
+
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let run: Value = created.json().await.unwrap();
+    let name = run["name"].as_str().unwrap();
+    let job: Value = get(&server, &token, &format!("/try/jobs/{name}"))
+        .await
+        .json()
+        .await
+        .unwrap();
     assert!(!job.to_string().contains("__ARCHIVE_"));
 }
 

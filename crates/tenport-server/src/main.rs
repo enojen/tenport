@@ -215,6 +215,7 @@ async fn start_fakes(config: &Config) -> anyhow::Result<Option<Fakes>> {
         .await
         .context("cannot start the fake GitHub")?;
     github.install_every_repo();
+    github.answer_every_sha_with_a_tenbox_yaml();
     let clickup = FakeClickUp::start(&requests)
         .await
         .context("cannot start the fake ClickUp")?;
