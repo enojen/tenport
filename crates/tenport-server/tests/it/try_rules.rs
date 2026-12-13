@@ -166,7 +166,7 @@ async fn a_second_try_run_for_one_sha_is_refused_and_the_same_event_again_is_ski
     assert_eq!(
         problem["detail"],
         json!(format!(
-            "TEN-301 has a Try run at {SHA} already; a sha has one Try run"
+            "TEN-301 has a Try run at {SHA} for its last Try record already; write a new Try record or make a new commit"
         ))
     );
 }
