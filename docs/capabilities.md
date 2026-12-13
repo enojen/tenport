@@ -277,6 +277,18 @@ The steps, in order:
    label (tenyard #123), the Role and the ConfigMaps (tenyard #124), the runs API (tenport #24),
    and the image of tenport main in tenyard (tenyard #125), with a real run from the live
    Tenport.
+   - The run kind `project-runtime` (`POST /runs` with `sha`; class `build` by default) starts the
+     running project of a task: a Pod and a Service (and a NetworkPolicy) from the template
+     `project-runtime.yaml`. The project image is `<TENPORT_REGISTRY>/<project>:<sha>`, as the check
+     run pushed it; the environment, the port and the healthcheck of the `build` service of the
+     `compose.yaml` at the sha go to the project container; each backing service becomes a
+     sidecar; each compose service name is a host alias of 127.0.0.1; the try sidecar
+     (`TENPORT_TRY_SIDECAR_IMAGE`) gets the project port and, with `try.database` of
+     `tenbox.yaml` (sqlite), the directory of the database as a volume shared with the project.
+     It has no run token and does not make the task busy. When its pod is ready, `GET
+     /runs/{name}` gives `address` and `sidecar` (full cluster URLs, ports 7700 and 7701).
+     `DELETE /runs/{name}` removes it; a pod that ended (the template's deadline) is removed at the
+     next tick. The run token of a run of the same task may start, read and remove it.
    - The runs API: `GET /runs?project=<id>&task=<id>` lists the runs of a task (the CLI's
      `machine ls`); `GET /runs/{name}` gives one run: `name`, `project`, `task`, `command`,
      `class`, `created`, `phase` and `reason`; `GET /runs/{name}/log?follow=true` gives the

@@ -207,3 +207,17 @@ fn refuses_an_unknown_mode() {
         })
     );
 }
+
+#[test]
+fn the_registry_and_the_try_sidecar_image_have_no_default() {
+    let unset = config(&[(DATABASE, "tenport.db")]).unwrap();
+    let set = config(&[
+        (DATABASE, "tenport.db"),
+        ("TENPORT_REGISTRY", "registry.test:5000"),
+        ("TENPORT_TRY_SIDECAR_IMAGE", "sidecar@sha256:1"),
+    ])
+    .unwrap();
+    assert_eq!((unset.registry, unset.try_sidecar_image), (None, None));
+    assert_eq!(set.registry.as_deref(), Some("registry.test:5000"));
+    assert_eq!(set.try_sidecar_image.as_deref(), Some("sidecar@sha256:1"));
+}

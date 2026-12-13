@@ -89,3 +89,23 @@ fn text_that_is_not_yaml_is_invalid() {
         Err(ComposeError::Invalid(_))
     ));
 }
+
+#[test]
+fn the_project_service_keeps_the_container_port_when_the_host_port_differs() {
+    let file = ComposeFile::parse(
+        "services:\n  app:\n    build: .\n    ports: [\"18080:8080\"]\n    environment:\n      A: \"1\"\n  db:\n    image: pg\n",
+    )
+    .unwrap();
+    let project = file.project_service().unwrap();
+    assert_eq!(project.ports, [8080]);
+    assert_eq!(project.environment, [("A".to_owned(), "1".to_owned())]);
+    assert_eq!(file.service_names(), ["app", "db"]);
+}
+
+#[test]
+fn a_build_service_with_a_host_port_that_differs_does_not_stop_a_check_run_parse() {
+    assert!(
+        ComposeFile::parse("services:\n  app:\n    build: .\n    ports: [\"1:2\", \"x\"]\n")
+            .is_ok()
+    );
+}
