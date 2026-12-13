@@ -324,7 +324,7 @@ async fn the_records_of_a_lane_keep_their_fields_in_order() {
         lane_event(
             &org,
             "lane.decision_made",
-            json!({ "decision": "Phases are not steps" }),
+            json!({ "text": "Phases are not steps" }),
         ),
         lane_event(
             &org,
@@ -352,7 +352,7 @@ async fn the_records_of_a_lane_keep_their_fields_in_order() {
         ]
     );
     assert_eq!(events[0]["position"], 1);
-    assert_eq!(events[1]["decision"], "Phases are not steps");
+    assert_eq!(events[1]["text"], "Phases are not steps");
     assert_eq!(events[3]["summary"], "Phase 1 is done");
     assert_eq!(events[3]["next"], "Phase 2");
 }
@@ -937,4 +937,96 @@ async fn an_order_is_removed_once_and_the_task_starts_after_it() {
         vec![task_event(&org, "task.started", "TEN-2")],
     )
     .await;
+}
+
+fn at(mut event: Value, time: &str) -> Value {
+    event["at"] = json!(time);
+    event
+}
+
+#[tokio::test]
+async fn the_lane_lists_its_decisions_in_time_order() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let phase_started = lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        &server,
+        &org,
+        vec![opened(&org), planned(&org, 1), phase_started],
+    )
+    .await;
+    post_ok(&server, &org, vec![task_added(&org, 1, "TEN-301")]).await;
+    let mut other_task = task_event(&org, "decision.made", "TEN-999");
+    other_task["text"] = json!("Not of the lane");
+    let mut task_decision = task_event(&org, "decision.made", "TEN-301");
+    task_decision["text"] = json!("Use a join");
+    let card = card_opened(&org, "TEN-301");
+    let answered = card_answered(&org, "TEN-301", &card);
+    let lane_decisions = vec![
+        at(
+            lane_event(
+                &org,
+                "lane.decision_made",
+                json!({ "text": "One lane per goal" }),
+            ),
+            "2026-12-08T10:01:00Z",
+        ),
+        at(
+            lane_event(
+                &org,
+                "lane.decision_made",
+                json!({ "text": "Phase two waits", "phase": 1 }),
+            ),
+            "2026-12-08T10:02:00Z",
+        ),
+    ];
+    post_ok(&server, &org, lane_decisions).await;
+    let task_events = vec![
+        at(task_decision, "2026-12-08T10:03:00Z"),
+        at(card, "2026-12-08T10:03:30Z"),
+        at(answered, "2026-12-08T10:04:00Z"),
+        at(other_task, "2026-12-08T10:05:00Z"),
+    ];
+    post_ok(&server, &org, task_events).await;
+    let lane = read_lane(&server, &org).await;
+    let decisions = lane["decisions"].as_array().unwrap();
+    assert_eq!(
+        *decisions,
+        vec![
+            json!({ "at": "2026-12-08T10:01:00Z", "text": "One lane per goal", "level": "lane",
+                    "phase": null, "project": null, "task": null, "source": "lane.decision_made" }),
+            json!({ "at": "2026-12-08T10:02:00Z", "text": "Phase two waits", "level": "phase",
+                    "phase": 1, "project": null, "task": null, "source": "lane.decision_made" }),
+            json!({ "at": "2026-12-08T10:03:00Z", "text": "Use a join", "level": "task",
+                    "phase": null, "project": org.project, "task": "TEN-301", "source": "decision.made" }),
+            json!({ "at": "2026-12-08T10:04:00Z", "text": "Question: Which name?\nAnswer: a", "level": "task",
+                    "phase": null, "project": org.project, "task": "TEN-301", "source": "card.answered" }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn decisions_with_fractions_of_different_lengths_are_listed_in_time_order() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let decision = |text: &str, time: &str| {
+        at(
+            lane_event(&org, "lane.decision_made", json!({ "text": text })),
+            time,
+        )
+    };
+    let events = vec![
+        opened(&org),
+        decision("later", "2026-12-08T10:06:00.5Z"),
+        decision("earlier", "2026-12-08T10:06:00Z"),
+    ];
+    post_ok(&server, &org, events).await;
+    let lane = read_lane(&server, &org).await;
+    let texts: Vec<&str> = lane["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["earlier", "later"]);
 }

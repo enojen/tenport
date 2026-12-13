@@ -13,8 +13,8 @@ use super::page::{Page, PageQuery, Paged};
 use crate::accounts::OrganizationId;
 use crate::events::{EventId, EventsError, Positioned};
 use crate::lanes::{
-    self, LaneId, LaneTaskProgress, LaneTaskState, LanesError, LanesEvent, PhaseState,
-    ReportedLaneEvent,
+    self, DecisionLevel, DecisionSource, LaneId, LaneTaskProgress, LaneTaskState, LanesError,
+    LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
 };
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -42,6 +42,27 @@ pub struct Lane {
     #[schema(value_type = String, format = DateTime)]
     opened_at: OffsetDateTime,
     phases: Vec<Phase>,
+    #[doc = "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane"]
+    decisions: Vec<LaneDecision>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LaneDecision {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    at: OffsetDateTime,
+    #[doc = "The decision; for an answered card, `Question: ` and the question, a new line, `Answer: ` and the answer"]
+    text: String,
+    level: DecisionLevel,
+    #[doc = "The phase of a decision of level phase; none otherwise"]
+    #[schema(example = 1)]
+    phase: Option<i64>,
+    #[doc = "The project of a decision of level task; none otherwise"]
+    project: Option<String>,
+    #[doc = "The task of a decision of level task; none otherwise"]
+    #[schema(example = "TEN-301")]
+    task: Option<String>,
+    source: DecisionSource,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -221,6 +242,21 @@ impl From<lanes::Lane> for Lane {
             goal: lane.goal.into(),
             opened_at: lane.opened_at,
             phases: lane.phases.into_iter().map(Phase::from).collect(),
+            decisions: lane.decisions.into_iter().map(LaneDecision::from).collect(),
+        }
+    }
+}
+
+impl From<lanes::LaneDecision> for LaneDecision {
+    fn from(decision: lanes::LaneDecision) -> Self {
+        Self {
+            at: decision.at,
+            level: decision.level(),
+            text: decision.text,
+            phase: decision.phase.map(PhaseNumber::get),
+            project: decision.task.as_ref().map(|t| t.project.clone().into()),
+            task: decision.task.map(|t| t.task.into()),
+            source: decision.source,
         }
     }
 }

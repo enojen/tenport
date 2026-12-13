@@ -18,10 +18,11 @@ use crate::projects::ProjectId;
 use crate::tasks::TaskId;
 
 pub use model::{
-    Lane, LaneDecisionMade, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
-    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
-    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
+    DecisionLevel, DecisionSource, Lane, LaneDecision, LaneDecisionMade, LaneDecisionTask,
+    LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened, LanePhaseFinished,
+    LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask, LaneTaskAdded,
+    LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress, LaneTaskState,
+    LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -90,6 +91,7 @@ pub async fn find(
     let phases = store::list_phases_of_lane(db, organization, lane).await?;
     let tasks = store::list_tasks_of_lane(db, organization, lane).await?;
     let orders = store::list_task_after_of_lane(db, organization, lane).await?;
+    let decisions = store::list_decisions_of_lane(db, organization, lane).await?;
     Ok(Lane {
         organization: organization.clone(),
         id: lane.clone(),
@@ -99,7 +101,22 @@ pub async fn find(
             .into_iter()
             .map(|phase| phase_with_tasks(phase, &tasks, &orders))
             .collect(),
+        decisions: decisions.into_iter().map(lane_decision).collect(),
     })
+}
+
+fn lane_decision(row: store::DecisionRow) -> LaneDecision {
+    let task = match (row.project, row.task) {
+        (Some(project), Some(task)) => Some(LaneDecisionTask { project, task }),
+        _ => None,
+    };
+    LaneDecision {
+        at: row.at,
+        text: row.text,
+        phase: row.phase,
+        task,
+        source: row.source,
+    }
 }
 
 pub async fn list(

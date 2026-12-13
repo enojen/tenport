@@ -171,6 +171,7 @@
       },
       "CardAnswered": {
         "additionalProperties": {},
+        "description": "The answer to a card. `card` is the `id` of the `card.opened` event that it answers, and `answer` is the answer.",
         "properties": {
           "project": {
             "type": "string"
@@ -195,6 +196,7 @@
       },
       "CardExpired": {
         "additionalProperties": {},
+        "description": "The end of the wait for the answer to a card, with no answer. `card` is the `id` of the `card.opened` event, and `seconds` is how long the worker waited.",
         "properties": {
           "project": {
             "type": "string"
@@ -219,6 +221,7 @@
       },
       "CardOpened": {
         "additionalProperties": {},
+        "description": "A question of the worker. It has `question` and `options`, and no `card` field of its own: the card is known by the `id` of this event, which `card.answered` and `card.expired` name in their `card` field.",
         "properties": {
           "project": {
             "type": "string"
@@ -389,6 +392,14 @@
         ],
         "type": "object"
       },
+      "DecisionLevel": {
+        "enum": [
+          "lane",
+          "phase",
+          "task"
+        ],
+        "type": "string"
+      },
       "DecisionMade": {
         "additionalProperties": {},
         "properties": {
@@ -412,6 +423,14 @@
           "task"
         ],
         "type": "object"
+      },
+      "DecisionSource": {
+        "enum": [
+          "lane.decision_made",
+          "decision.made",
+          "card.answered"
+        ],
+        "type": "string"
       },
       "DeletedTask": {
         "properties": {
@@ -724,6 +743,13 @@
       },
       "Lane": {
         "properties": {
+          "decisions": {
+            "description": "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane",
+            "items": {
+              "$ref": "#/components/schemas/LaneDecision"
+            },
+            "type": "array"
+          },
           "goal": {
             "type": "string"
           },
@@ -751,7 +777,57 @@
           "id",
           "goal",
           "opened_at",
-          "phases"
+          "phases",
+          "decisions"
+        ],
+        "type": "object"
+      },
+      "LaneDecision": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/DecisionLevel"
+          },
+          "phase": {
+            "description": "The phase of a decision of level phase; none otherwise",
+            "example": 1,
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "project": {
+            "description": "The project of a decision of level task; none otherwise",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/DecisionSource"
+          },
+          "task": {
+            "description": "The task of a decision of level task; none otherwise",
+            "example": "TEN-301",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "The decision; for an answered card, `Question: ` and the question, a new line, `Answer: ` and the answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text",
+          "level",
+          "source"
         ],
         "type": "object"
       },
@@ -765,6 +841,15 @@
           "organization": {
             "example": "o-k3x9qa",
             "type": "string"
+          },
+          "phase": {
+            "description": "The phase the decision is about; none for a decision of the whole lane",
+            "example": 1,
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
