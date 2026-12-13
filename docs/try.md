@@ -85,6 +85,10 @@ A pull request that is merged:
 - The answer of each call, and the API at `/openapi.json`.
 - The side effects: `GET /try/requests` gives each request Tenport sent to GitHub and
   ClickUp.
+- A followed stream (`?follow=true`) does not end by itself. Read it with `curl -N --max-time 5`
+  and keep the output in a file: without `-N`, a curl that a timeout kills loses the bytes it
+  still holds, and the stream looks empty. The log of a run (`GET /runs/{name}/log`) answers
+  409 `box-not-started`, because the fake cluster starts no box.
 - The database: `/data/tenport.db`, SQLite. Every change is an event in the table `events`,
   and the tables of each topic show the result. `EXPLAIN QUERY PLAN <query>` shows whether a
   query uses an index: `SEARCH ... USING INDEX` does, `SCAN <table>` reads the whole table.
