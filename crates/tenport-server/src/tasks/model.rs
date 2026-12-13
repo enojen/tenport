@@ -324,8 +324,9 @@ pub struct TaskDeleted {
 }
 
 macro_rules! task_event_with_fields {
-    ($($name:ident),+ $(,)?) => {
+    ($($(#[$meta:meta])* $name:ident),+ $(,)?) => {
         $(
+            $(#[$meta])*
             #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
             pub struct $name {
                 #[schema(value_type = String)]
@@ -358,8 +359,11 @@ task_event_with_fields!(
     TryLogsRead,
     TryScenarioFinished,
     RuntimeFailed,
+    #[doc = "A question of the worker. It has `question` and `options`, and no `card` field of its own: the card is known by the `id` of this event, which `card.answered` and `card.expired` name in their `card` field."]
     CardOpened,
+    #[doc = "The answer to a card. `card` is the `id` of the `card.opened` event that it answers, and `answer` is the answer."]
     CardAnswered,
+    #[doc = "The end of the wait for the answer to a card, with no answer. `card` is the `id` of the `card.opened` event, and `seconds` is how long the worker waited."]
     CardExpired,
 );
 

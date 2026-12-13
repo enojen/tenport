@@ -171,6 +171,7 @@
       },
       "CardAnswered": {
         "additionalProperties": {},
+        "description": "The answer to a card. `card` is the `id` of the `card.opened` event that it answers, and `answer` is the answer.",
         "properties": {
           "project": {
             "type": "string"
@@ -195,6 +196,7 @@
       },
       "CardExpired": {
         "additionalProperties": {},
+        "description": "The end of the wait for the answer to a card, with no answer. `card` is the `id` of the `card.opened` event, and `seconds` is how long the worker waited.",
         "properties": {
           "project": {
             "type": "string"
@@ -219,6 +221,7 @@
       },
       "CardOpened": {
         "additionalProperties": {},
+        "description": "A question of the worker. It has `question` and `options`, and no `card` field of its own: the card is known by the `id` of this event, which `card.answered` and `card.expired` name in their `card` field.",
         "properties": {
           "project": {
             "type": "string"
