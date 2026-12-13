@@ -4,6 +4,10 @@ The Tenbox try agent tries a change of Tenport on a running server. Tenbox build
 the root `Dockerfile` and starts it with the root `compose.yaml`. Both are only for Try: the
 server of Tenyard is built from `crates/tenport-server/Dockerfile`.
 
+The image is published as `ghcr.io/enojen/tenport-try`, public, so that a pull needs no login: the
+tag `<sha>` on each push to main, and `latest`. Another project pins it by digest
+(`ghcr.io/enojen/tenport-try@sha256:...`) in its own `compose.yaml` to start Tenport in try mode.
+
 ## The try mode
 
 With `TENPORT_MODE=try` the server:
