@@ -55,6 +55,7 @@ tick, as it does every minute on Kubernetes.
 | Path | What it does |
 | --- | --- |
 | `POST /try/jobs/{name}` | Ends the job of the run `{name}`: `{"phase": "Succeeded"}`, or `{"phase": "Failed", "reason": "DeadlineExceeded"}`. Answers 204 |
+| `GET /try/jobs/{name}` | The Job manifest that the fake cluster got for the run `{name}`, as JSON. Answers 404 when there is no such job |
 | `POST /try/tick` | Runs the background work once: records the finished runs, writes the commit statuses, sends the tracker status changes, scales buildkitd down when idle. Answers `{"finished_runs": 1, "buildkit_scaled_down": false}` |
 | `GET /try/requests` | The requests Tenport sent to the fakes, oldest first: `service` (`github` or `clickup`), `method`, `path`, `body`, the `status` the fake answered, and `at`. `?service=github` gives the requests to one fake |
 | `PUT /try/github/branches/{branch}` | Pushes the branch to the fake GitHub: `{"sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"}`. A slash in the name is written `%2F`: `feat%2F99`. Answers 204 |

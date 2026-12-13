@@ -55,6 +55,10 @@ impl FakeCluster {
             .collect()
     }
 
+    pub fn job(&self, job: &JobName) -> Option<Job> {
+        lock(&self.jobs).get(job).map(|fake| fake.job.clone())
+    }
+
     pub fn has_job(&self, job: &JobName) -> bool {
         lock(&self.jobs).contains_key(job)
     }

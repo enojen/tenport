@@ -147,6 +147,26 @@ async fn an_unknown_job_is_not_found() {
 }
 
 #[tokio::test]
+async fn the_job_of_a_run_is_shown_as_json() {
+    let (server, token) = try_server().await;
+    let (_, name) = started_run(&server, &token).await;
+
+    let shown = get(&server, &token, &format!("/try/jobs/{name}")).await;
+
+    assert_eq!(shown.status(), StatusCode::OK);
+    let job: Value = shown.json().await.unwrap();
+    assert_eq!(job["metadata"]["name"], name);
+    assert!(!job.to_string().contains("__ARCHIVE_"));
+}
+
+#[tokio::test]
+async fn showing_an_unknown_job_is_not_found() {
+    let (server, token) = try_server().await;
+    let shown = get(&server, &token, "/try/jobs/no-such-job").await;
+    assert_eq!(shown.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_running_phase_or_a_reason_with_succeeded_is_a_bad_request() {
     let (server, token) = try_server().await;
     let (_, name) = started_run(&server, &token).await;

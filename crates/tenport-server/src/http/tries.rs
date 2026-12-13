@@ -19,7 +19,7 @@ const HEAD_IN_BASE: &str = "behind";
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(end_job))
+        .routes(routes!(end_job, show_job))
         .routes(routes!(tick))
         .routes(routes!(list_fake_requests))
         .routes(routes!(push_branch))
@@ -104,6 +104,35 @@ pub async fn end_job(
         }
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/try/jobs/{name}",
+    security(("bearer" = [])),
+    params(("name" = String, Path, description = "The name of the job, the same as the name of its run")),
+    responses(
+        (status = OK, description = "The Job manifest that the fake cluster got for the run, as JSON", body = serde_json::Value),
+        (status = NOT_FOUND, description = "The server is not in try mode, or the fake cluster has no such job", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn show_job(
+    State(state): State<AppState>,
+    CurrentUser(_user): CurrentUser,
+    Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>, HttpError> {
+    let cluster = in_try_mode(
+        &state.fake_cluster,
+        Method::GET,
+        &format!("/try/jobs/{name}"),
+    )?;
+    let job = JobName::new(name);
+    let manifest = cluster.job(&job).ok_or_else(|| {
+        HttpError::NotFound(format!("the fake cluster has no job {}", job.as_str()))
+    })?;
+    Ok(Json(
+        serde_json::to_value(manifest).map_err(|error| HttpError::Internal(Box::new(error)))?,
+    ))
 }
 
 #[utoipa::path(
