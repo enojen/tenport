@@ -19,7 +19,7 @@ use super::limits::StreamPermit;
 use super::page::{Page, PageQuery, Paged};
 use crate::accounts::Email;
 use crate::agents::AgentId;
-use crate::cluster::LogReader;
+use crate::cluster::{ClusterError, LogReader};
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::runs::{self, Branch, ClassName, Command, RunKind, RunName, RunPhase, RunsError};
@@ -310,6 +310,7 @@ impl From<RunsError> for HttpError {
             RunsError::NotStarted { .. } => Self::BoxNotStarted(error.to_string()),
             RunsError::JobGone { .. } => Self::JobGone(error.to_string()),
             RunsError::Busy { .. } => Self::MachineBusy(error.to_string()),
+            RunsError::Cluster(ClusterError::PodExists(_)) => Self::Conflict(error.to_string()),
             RunsError::NotOwnTask { .. }
             | RunsError::NotProjectRuntime { .. }
             | RunsError::RuntimeOfOtherTask { .. } => Self::Forbidden(error.to_string()),

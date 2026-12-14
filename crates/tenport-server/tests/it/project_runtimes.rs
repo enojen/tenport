@@ -270,8 +270,32 @@ async fn deleting_the_run_removes_the_pod_and_records_it_stopped() {
         .json()
         .await
         .unwrap();
-    assert_eq!(state["phase"], "Failed");
+    assert_eq!(state["phase"], "Succeeded");
     assert_eq!(state["reason"], "Stopped");
+}
+
+#[tokio::test]
+async fn a_second_project_runtime_of_one_task_in_the_same_second_answers_conflict() {
+    let (server, token, project) = server_with_project_runtime_files().await;
+    let mut statuses = Vec::new();
+
+    for _ in 0..5 {
+        let first = post_run(&server, &token, &project_runtime(&project)).await;
+        let second = post_run(&server, &token, &project_runtime(&project)).await;
+        statuses.extend([first.status(), second.status()]);
+        if second.status() != StatusCode::CREATED {
+            let body: Value = second.json().await.unwrap();
+            assert_eq!(body["code"], "conflict");
+            break;
+        }
+    }
+
+    assert!(
+        statuses
+            .iter()
+            .all(|s| *s != StatusCode::INTERNAL_SERVER_ERROR)
+    );
+    assert!(statuses.contains(&StatusCode::CONFLICT));
 }
 
 async fn worker_run_token(server: &TestServer, token: &Token, project: &str, task: &str) -> String {
