@@ -1128,3 +1128,64 @@ async fn every_other_event_of_a_closed_lane_is_refused() {
         assert!(detail.contains("the lane is closed"), "{detail}");
     }
 }
+
+async fn plan(server: &TestServer, org: &Org, lane: &str, name: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(server.url(&format!("/lanes/{lane}/phases")))
+        .bearer_auth(org.token.expose())
+        .json(&json!({ "organization": org.organization, "name": name, "done_when": "The tests pass" }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn planning_a_phase_gives_it_the_next_number_of_the_lane() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    let response = plan(&server, &org, LANE, "Events").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let planned: Value = response.json().await.unwrap();
+    let lane: Value = get(&server, &org.token, &org.organization, "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        planned,
+        json!({ "organization": org.organization, "lane": LANE, "phase": 2, "name": "Events", "done_when": "The tests pass" })
+    );
+    assert_eq!(lane["phases"][1]["phase"], 2);
+    assert_eq!(lane["phases"][1]["name"], "Events");
+    assert_eq!(lane["phases"][1]["state"], "planned");
+}
+
+#[tokio::test]
+async fn phases_planned_at_once_get_different_numbers() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    let names: Vec<String> = (1..=4).map(|n| format!("Phase {n}")).collect();
+    let plans = names.iter().map(|name| plan(&server, &org, LANE, name));
+    let responses = futures::future::join_all(plans).await;
+    let mut numbers = Vec::new();
+    for response in responses {
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let planned: Value = response.json().await.unwrap();
+        numbers.push(planned["phase"].as_i64().unwrap());
+    }
+    numbers.sort_unstable();
+    assert_eq!(numbers, [1, 2, 3, 4]);
+}
+
+#[tokio::test]
+async fn planning_a_phase_of_a_closed_or_an_unknown_lane_is_refused() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), lane_closed(&org)]).await;
+    let closed = plan(&server, &org, LANE, "Events").await;
+    let unknown = plan(&server, &org, "no-such-lane", "Events").await;
+    assert_eq!(closed.status(), StatusCode::CONFLICT);
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+}

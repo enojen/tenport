@@ -14,6 +14,7 @@ use crate::db::Db;
 use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
+use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
 
@@ -76,6 +77,48 @@ pub async fn record_events(
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+const NOT_THE_NEXT_PHASE: &str = "the phase is not the next number of the lane";
+const PLAN_ATTEMPTS: u32 = 5;
+
+#[derive(Debug, Clone)]
+pub struct NewPhase {
+    pub organization: OrganizationId,
+    pub lane: LaneId,
+    pub name: Name,
+    pub done_when: LaneText,
+}
+
+pub async fn plan_phase(
+    db: &Db,
+    user: &UserId,
+    new: NewPhase,
+) -> Result<LanePhasePlanned, LanesError> {
+    require_member(db, user, &new.organization).await?;
+    store::find_lane(db, &new.organization, &new.lane)
+        .await?
+        .ok_or_else(|| not_found(&new.organization, &new.lane))?;
+    let mut attempt = 1;
+    loop {
+        let planned = LanePhasePlanned {
+            organization: new.organization.clone(),
+            lane: new.lane.clone(),
+            phase: store::next_phase_number(db, &new.organization, &new.lane).await?,
+            name: new.name.clone(),
+            done_when: new.done_when.clone(),
+        };
+        let event = Event::Lanes(LanesEvent::PhasePlanned(planned.clone()));
+        match events::append(db, Actor::User(user.clone()), event).await {
+            Ok(_) => return Ok(planned),
+            Err(error) if takes_a_taken_phase(&error) && attempt < PLAN_ATTEMPTS => attempt += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn takes_a_taken_phase(error: &EventsError) -> bool {
+    matches!(error, EventsError::Refused { reason, .. } if reason == NOT_THE_NEXT_PHASE)
 }
 
 pub async fn find(
@@ -275,7 +318,7 @@ pub(crate) async fn apply(
         LanesEvent::LaneClosed(closed) => apply_lane_closed(conn, closed, stamp).await,
         LanesEvent::PhasePlanned(planned) => refuse_unless(
             store::insert_phase(conn, planned, stamp).await?,
-            "the phase is not the next number of the lane",
+            NOT_THE_NEXT_PHASE,
         ),
         LanesEvent::PhaseStarted(started) => refuse_unless(
             store::update_phase_started(conn, started, stamp).await?,

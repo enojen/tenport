@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select coalesce(max(phase), 0) + 1 as \"phase!: PhaseNumber\" from lane_phases\n           where organization_id = ? and lane_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "phase!: PhaseNumber",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "052dacf426bf77133321c72616d899270ce9d038180290931a9c4b87ba3d9db2"
+}

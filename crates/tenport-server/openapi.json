@@ -1767,6 +1767,28 @@
         ],
         "type": "object"
       },
+      "NewPhase": {
+        "properties": {
+          "done_when": {
+            "example": "No command of the old flow is left",
+            "type": "string"
+          },
+          "name": {
+            "example": "Delete the old flow",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "name",
+          "done_when"
+        ],
+        "type": "object"
+      },
       "NewProject": {
         "properties": {
           "name": {
@@ -5444,6 +5466,99 @@
               }
             },
             "description": "The user is not a member of the organization"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lanes/{lane}/phases": {
+      "post": {
+        "description": "Plans the next phase of the lane: Tenport gives it the next number and writes lane.phase_planned, so two clients that plan at once get two numbers",
+        "operationId": "plan_phase",
+        "parameters": [
+          {
+            "description": "The lane id, such as thin-tenbox",
+            "in": "path",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPhase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanePhasePlanned"
+                }
+              }
+            },
+            "description": "The phase is planned: the lane.phase_planned that Tenport wrote, with its number"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a lane id or an organization id, an empty name or done_when, or one that is too long"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization has no such lane"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The lane is closed"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
