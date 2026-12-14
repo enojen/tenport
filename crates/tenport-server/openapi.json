@@ -2022,6 +2022,22 @@
           "project": {
             "type": "string"
           },
+          "prompt": {
+            "description": "Only a try agent: the text of its first prompt.",
+            "example": "Try the running project of task TEN-301. Run `tenbox try show TEN-301` first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime": {
+            "description": "Only a try agent: the name of the project runtime run of the same task that it calls.",
+            "example": "project-runtime-ten-301-1213-101500",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "setup": {
             "type": "string"
           },
@@ -3008,7 +3024,8 @@
         "enum": [
           "worker-agent",
           "check-run",
-          "project-runtime"
+          "project-runtime",
+          "try-agent"
         ],
         "type": "string"
       },

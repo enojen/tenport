@@ -37,6 +37,9 @@ fn fields(class: &str) -> TemplateFields {
         build_image: String::new(),
         sidecar_image: String::new(),
         project_port: String::new(),
+        address: String::new(),
+        sidecar: String::new(),
+        prompt: String::new(),
     }
 }
 

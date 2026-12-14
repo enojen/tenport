@@ -368,6 +368,22 @@ impl Cluster for KubeCluster {
         .boxed()
     }
 
+    fn create_job_network_policy<'a>(
+        &'a self,
+        mut policy: NetworkPolicy,
+        owner: &'a CreatedJob,
+    ) -> BoxFuture<'a, Result<(), ClusterError>> {
+        async move {
+            policy.metadata.owner_references = Some(vec![job_owner(owner)]);
+            self.network_policies
+                .create(&as_tenport(), &policy)
+                .await
+                .map(|_| ())
+                .map_err(ClusterError::Kube)
+        }
+        .boxed()
+    }
+
     fn create_job_secret<'a>(
         &'a self,
         secret: &'a SecretName,
