@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select body as \"body!: String\" from events\n           where subject = ? and type = 'lane.handoff_written'\n           order by position desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "body!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d8cf6de3f88e5969a191220cfa66ac5667980584cc491be53f28001169addfb6"
+}

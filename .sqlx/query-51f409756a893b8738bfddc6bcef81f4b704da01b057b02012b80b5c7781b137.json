@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "select distinct projects.id as \"id: ProjectId\", projects.name as \"name: Name\",\n                  projects.repo as \"repo: Repo\"\n           from lane_tasks\n           join projects on projects.id = lane_tasks.project_id\n           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n           order by projects.name, projects.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: ProjectId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name: Name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "repo: Repo",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "repo"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "51f409756a893b8738bfddc6bcef81f4b704da01b057b02012b80b5c7781b137"
+}

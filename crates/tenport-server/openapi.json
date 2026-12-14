@@ -830,6 +830,13 @@
           "goal": {
             "type": "string"
           },
+          "handoff": {
+            "description": "The fields of the last lane.handoff_written, such as summary, next, traps and open_questions; none before the first handoff",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "id": {
             "example": "thin-tenbox",
             "type": "string"
@@ -847,6 +854,13 @@
               "$ref": "#/components/schemas/Phase"
             },
             "type": "array"
+          },
+          "projects": {
+            "description": "The projects that have a task in the lane, by name",
+            "items": {
+              "$ref": "#/components/schemas/LaneProject"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -855,7 +869,8 @@
           "goal",
           "opened_at",
           "phases",
-          "decisions"
+          "decisions",
+          "projects"
         ],
         "type": "object"
       },
@@ -1124,6 +1139,27 @@
           "organization",
           "lane",
           "phase"
+        ],
+        "type": "object"
+      },
+      "LaneProject": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "example": "tenbox",
+            "type": "string"
+          },
+          "repo": {
+            "example": "enojen/tenbox",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "repo"
         ],
         "type": "object"
       },
@@ -5325,7 +5361,7 @@
                 }
               }
             },
-            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
+            "description": "The lane: its goal, its phases in order, each with its tasks, the fields of its last handoff and the projects of its tasks with their repos. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
           },
           "400": {
             "content": {

@@ -9,7 +9,7 @@ use super::model::{
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
 use crate::name::Name;
-use crate::projects::ProjectId;
+use crate::projects::{ProjectId, Repo};
 use crate::tasks::TaskId;
 use crate::tracker::TrackerUrl;
 
@@ -580,6 +580,49 @@ pub async fn list_decisions_of_lane(
         subject,
         organization,
         lane,
+        organization,
+        lane,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn find_last_handoff(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<Option<String>, sqlx::Error> {
+    let subject = super::model::lane_subject(organization, lane);
+    sqlx::query_scalar!(
+        r#"select body as "body!: String" from events
+           where subject = ? and type = 'lane.handoff_written'
+           order by position desc limit 1"#,
+        subject,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneProjectRow {
+    pub id: ProjectId,
+    pub name: Name,
+    pub repo: Repo,
+}
+
+pub async fn list_projects_of_lane(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<Vec<LaneProjectRow>, sqlx::Error> {
+    sqlx::query_as!(
+        LaneProjectRow,
+        r#"select distinct projects.id as "id: ProjectId", projects.name as "name: Name",
+                  projects.repo as "repo: Repo"
+           from lane_tasks
+           join projects on projects.id = lane_tasks.project_id
+           where lane_tasks.organization_id = ? and lane_tasks.lane_id = ?
+           order by projects.name, projects.id"#,
         organization,
         lane,
     )
