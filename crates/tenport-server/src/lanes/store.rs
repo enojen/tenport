@@ -586,3 +586,34 @@ pub async fn list_decisions_of_lane(
     .fetch_all(executor)
     .await
 }
+
+pub async fn list_projects_named(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    name: &Name,
+) -> Result<Vec<ProjectId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select id as "id: ProjectId" from projects
+           where organization_id = ? and name = ?
+           order by id"#,
+        organization,
+        name,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn find_task_url(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<TrackerUrl>, sqlx::Error> {
+    let url = sqlx::query_scalar!(
+        r#"select url as "url: TrackerUrl" from tasks where project_id = ? and id = ?"#,
+        project,
+        task,
+    )
+    .fetch_optional(executor)
+    .await?;
+    Ok(url.flatten())
+}

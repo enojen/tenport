@@ -72,6 +72,34 @@
       }
     },
     "schemas": {
+      "AddedLaneTask": {
+        "properties": {
+          "phase": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "url": {
+            "description": "The tracker URL of the task; none for a task that exists and whose URL Tenport does not know",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "phase"
+        ],
+        "type": "object"
+      },
       "Agent": {
         "properties": {
           "default": {
@@ -1753,6 +1781,53 @@
         ],
         "type": "object"
       },
+      "NewLaneTask": {
+        "properties": {
+          "description": {
+            "description": "The description of a new task, written as it is",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "phase": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project_name": {
+            "description": "The name of the project in the organization of the lane",
+            "example": "tenbox",
+            "type": "string"
+          },
+          "task": {
+            "description": "A task that exists; give it, or title and description for a new task",
+            "example": "TEN-301",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The title of a new task",
+            "example": "Read a task through Tenport",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "organization",
+          "phase",
+          "project_name"
+        ],
+        "type": "object"
+      },
       "NewLogin": {
         "properties": {
           "value": {
@@ -2082,6 +2157,46 @@
         "required": [
           "title",
           "description"
+        ],
+        "type": "object"
+      },
+      "NewTaskOrder": {
+        "properties": {
+          "on_project_name": {
+            "description": "The project of the task that is waited for, by its name",
+            "example": "tenport",
+            "type": "string"
+          },
+          "on_task": {
+            "description": "The task that is waited for",
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "project_name": {
+            "description": "The project of the task that waits, by its name",
+            "example": "tenbox",
+            "type": "string"
+          },
+          "removed": {
+            "description": "true writes lane.task_after_removed, else lane.task_after_added",
+            "type": "boolean"
+          },
+          "task": {
+            "description": "The task that waits",
+            "example": "TEN-302",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "project_name",
+          "task",
+          "on_project_name",
+          "on_task"
         ],
         "type": "object"
       },
@@ -3525,6 +3640,35 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "TaskOrder": {
+        "properties": {
+          "on_project": {
+            "type": "string"
+          },
+          "on_task": {
+            "example": "TEN-301",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "task": {
+            "example": "TEN-302",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "on_project",
+          "on_task",
+          "removed"
         ],
         "type": "object"
       },
@@ -5447,6 +5591,202 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lanes/{lane}/task-orders": {
+      "post": {
+        "description": "Sets the order of two tasks of the lane by the names of their projects: lane.task_after_added (the task waits for the task on), or lane.task_after_removed with removed",
+        "operationId": "order_lane_tasks",
+        "parameters": [
+          {
+            "description": "The lane id, such as thin-tenbox",
+            "in": "path",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTaskOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOrder"
+                }
+              }
+            },
+            "description": "The order is written, with the project ids"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a lane id, an organization id or a task id; no project of that name in the organization, or more than one"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization has no such lane"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The lane is closed, a task is not in the lane, the order exists already (or none to remove), or it makes a cycle"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lanes/{lane}/tasks": {
+      "post": {
+        "description": "Adds a task to a phase of the lane and writes lane.task_added. With title and description it first writes a new task in the tracker of the project, as POST /tasks does; with task it adds a task that exists and writes nothing in the tracker. The phase and the project are checked before the tracker is written",
+        "operationId": "add_lane_task",
+        "parameters": [
+          {
+            "description": "The lane id, such as thin-tenbox",
+            "in": "path",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLaneTask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedLaneTask"
+                }
+              }
+            },
+            "description": "The task is in the phase"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a lane id, an organization id or a phase number; both task and title, or neither; no project of that name in the organization, or more than one"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization has no such lane"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The lane is closed, the lane has no such phase or the phase is finished, the task is in a lane already, or the project has no tracker"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The tracker did not answer, or answered with an error"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"

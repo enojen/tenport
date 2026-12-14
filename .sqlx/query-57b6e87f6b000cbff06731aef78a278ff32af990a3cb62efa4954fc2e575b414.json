@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select url as \"url: TrackerUrl\" from tasks where project_id = ? and id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "url: TrackerUrl",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "57b6e87f6b000cbff06731aef78a278ff32af990a3cb62efa4954fc2e575b414"
+}
