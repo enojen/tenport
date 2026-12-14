@@ -12,14 +12,17 @@ use k8s_openapi::api::batch::v1::Job;
 use super::Cluster;
 use super::model::{
     ClusterError, CreatedJob, JobName, JobPhase, JobState, JobUid, LogReader, PodName, PodState,
-    SecretName, StatefulSetRef,
+    ProjectRuntimeObjects, ProjectRuntimeState, SecretName, StatefulSetRef,
 };
+
+const FAKE_NAMESPACE: &str = "tenbox";
 
 type SecretData = BTreeMap<String, String>;
 
 #[derive(Default)]
 pub struct FakeCluster {
     jobs: Mutex<BTreeMap<JobName, FakeJob>>,
+    project_runtimes: Mutex<BTreeMap<PodName, FakeProjectRuntime>>,
     secrets: Mutex<BTreeMap<SecretName, SecretData>>,
     secret_owners: Mutex<BTreeMap<SecretName, CreatedJob>>,
     scales: Mutex<BTreeMap<StatefulSetRef, u32>>,
@@ -33,6 +36,13 @@ struct FakeJob {
     phase: JobPhase,
     failed_reason: Option<String>,
     pod: Option<FakePod>,
+}
+
+struct FakeProjectRuntime {
+    objects: ProjectRuntimeObjects,
+    phase: JobPhase,
+    ready: bool,
+    reason: Option<String>,
 }
 
 struct FakePod {
@@ -82,6 +92,33 @@ impl FakeCluster {
                 state,
                 log: log.to_owned(),
             });
+        }
+    }
+
+    pub fn project_runtime(&self, pod: &PodName) -> Option<ProjectRuntimeObjects> {
+        lock(&self.project_runtimes)
+            .get(pod)
+            .map(|fake| fake.objects.clone())
+    }
+
+    pub fn project_runtimes(&self) -> Vec<ProjectRuntimeObjects> {
+        lock(&self.project_runtimes)
+            .values()
+            .map(|fake| fake.objects.clone())
+            .collect()
+    }
+
+    pub fn set_project_runtime_ready(&self, pod: &PodName) {
+        if let Some(fake) = lock(&self.project_runtimes).get_mut(pod) {
+            fake.ready = true;
+        }
+    }
+
+    pub fn end_project_runtime(&self, pod: &PodName, phase: JobPhase, reason: Option<&str>) {
+        if let Some(fake) = lock(&self.project_runtimes).get_mut(pod) {
+            fake.phase = phase;
+            fake.ready = false;
+            fake.reason = reason.map(str::to_owned);
         }
     }
 
@@ -202,6 +239,58 @@ impl Cluster for FakeCluster {
 
     fn delete_job<'a>(&'a self, job: &'a JobName) -> BoxFuture<'a, Result<(), ClusterError>> {
         lock(&self.jobs).remove(job);
+        ready(Ok(())).boxed()
+    }
+
+    fn create_project_runtime(
+        &self,
+        objects: ProjectRuntimeObjects,
+    ) -> BoxFuture<'_, Result<PodName, ClusterError>> {
+        let created = objects
+            .pod
+            .metadata
+            .name
+            .clone()
+            .map(PodName::new)
+            .ok_or(ClusterError::NoName)
+            .and_then(|name| {
+                let mut runtimes = lock(&self.project_runtimes);
+                if runtimes.contains_key(&name) {
+                    return Err(ClusterError::PodExists(name));
+                }
+                let fake = FakeProjectRuntime {
+                    objects,
+                    phase: JobPhase::Running,
+                    ready: false,
+                    reason: None,
+                };
+                runtimes.insert(name.clone(), fake);
+                Ok(name)
+            });
+        ready(created).boxed()
+    }
+
+    fn find_project_runtime<'a>(
+        &'a self,
+        pod: &'a PodName,
+    ) -> BoxFuture<'a, Result<Option<ProjectRuntimeState>, ClusterError>> {
+        let state = lock(&self.project_runtimes)
+            .get(pod)
+            .map(|fake| ProjectRuntimeState {
+                name: pod.clone(),
+                phase: fake.phase,
+                ready: fake.ready,
+                reason: fake.reason.clone(),
+                host: format!("{}.{FAKE_NAMESPACE}.svc.cluster.local", pod.as_str()),
+            });
+        ready(Ok(state)).boxed()
+    }
+
+    fn delete_project_runtime<'a>(
+        &'a self,
+        pod: &'a PodName,
+    ) -> BoxFuture<'a, Result<(), ClusterError>> {
+        lock(&self.project_runtimes).remove(pod);
         ready(Ok(())).boxed()
     }
 

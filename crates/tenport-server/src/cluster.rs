@@ -9,7 +9,7 @@ pub use fake::FakeCluster;
 pub use kube_api::KubeCluster;
 pub use model::{
     ClusterError, CreatedJob, JobName, JobPhase, JobState, JobUid, LogReader, PodName, PodState,
-    SecretName, StatefulSetRef,
+    ProjectRuntimeObjects, ProjectRuntimeState, SecretName, StatefulSetRef,
 };
 
 pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
@@ -40,6 +40,18 @@ pub trait Cluster: Send + Sync {
         follow: bool,
     ) -> BoxFuture<'a, Result<LogReader, ClusterError>>;
     fn delete_job<'a>(&'a self, job: &'a JobName) -> BoxFuture<'a, Result<(), ClusterError>>;
+    fn create_project_runtime(
+        &self,
+        objects: ProjectRuntimeObjects,
+    ) -> BoxFuture<'_, Result<PodName, ClusterError>>;
+    fn find_project_runtime<'a>(
+        &'a self,
+        pod: &'a PodName,
+    ) -> BoxFuture<'a, Result<Option<ProjectRuntimeState>, ClusterError>>;
+    fn delete_project_runtime<'a>(
+        &'a self,
+        pod: &'a PodName,
+    ) -> BoxFuture<'a, Result<(), ClusterError>>;
     fn write_secret_key<'a>(
         &'a self,
         secret: &'a SecretName,

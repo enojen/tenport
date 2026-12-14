@@ -4,7 +4,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::{TokenHash, UserId};
 use crate::agents::AgentId;
-use crate::cluster::{JobName, JobPhase};
+use crate::cluster::{JobName, JobPhase, PodName};
 use crate::name::parsed_text;
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
@@ -52,6 +52,18 @@ impl From<JobName> for RunName {
     }
 }
 
+impl From<PodName> for RunName {
+    fn from(pod: PodName) -> Self {
+        Self(pod.as_str().to_owned())
+    }
+}
+
+impl From<&RunName> for PodName {
+    fn from(run: &RunName) -> Self {
+        PodName::new(run.as_str())
+    }
+}
+
 impl From<&RunName> for JobName {
     fn from(run: &RunName) -> Self {
         JobName::new(run.as_str())
@@ -69,7 +81,14 @@ impl ClassName {
     }
 }
 
+impl ClassName {
+    pub fn of_project_runtime() -> Self {
+        Self(PROJECT_RUNTIME_CLASS.to_owned())
+    }
+}
+
 const CHECK_RUN_CLASS: &str = "build";
+const PROJECT_RUNTIME_CLASS: &str = "build";
 
 fn is_dns_label(raw: &str) -> bool {
     let starts_well = raw.chars().next().is_some_and(|c| c.is_ascii_lowercase());
@@ -146,6 +165,7 @@ pub enum RunKind {
     #[default]
     WorkerAgent,
     CheckRun,
+    ProjectRuntime,
 }
 
 impl RunKind {
@@ -153,6 +173,7 @@ impl RunKind {
         match self {
             Self::WorkerAgent => "worker-agent",
             Self::CheckRun => "check-run",
+            Self::ProjectRuntime => "project-runtime",
         }
     }
 
@@ -292,4 +313,6 @@ pub struct RunState {
     pub exit_code: Option<i32>,
     pub oom_kill: Option<u64>,
     pub output: Option<serde_json::Value>,
+    pub address: Option<String>,
+    pub sidecar: Option<String>,
 }

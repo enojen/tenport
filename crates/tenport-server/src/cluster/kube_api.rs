@@ -5,7 +5,8 @@ use k8s_openapi::api::autoscaling::v1::Scale;
 use k8s_openapi::api::batch::v1::Job;
 use std::collections::BTreeMap;
 
-use k8s_openapi::api::core::v1::{ContainerStatus, Pod, Secret};
+use k8s_openapi::api::core::v1::{ContainerStatus, Pod, Secret, Service};
+use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use kube::api::{DeleteParams, ListParams, LogParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::model::{
     ClusterError, CreatedJob, JobName, JobPhase, JobState, JobUid, LogReader, PodName, PodState,
-    SecretName, StatefulSetRef,
+    ProjectRuntimeObjects, ProjectRuntimeState, SecretName, StatefulSetRef,
 };
 use super::{BOX_CONTAINER, Cluster, MANAGER};
 
@@ -22,13 +23,18 @@ const NOT_FOUND: u16 = 404;
 const PENDING: &str = "Pending";
 const COMPLETE: &str = "Complete";
 const FAILED: &str = "Failed";
+const SUCCEEDED: &str = "Succeeded";
+const READY: &str = "Ready";
 const TRUE: &str = "True";
 const OPAQUE: &str = "Opaque";
 
 pub struct KubeCluster {
     jobs: Api<Job>,
     pods: Api<Pod>,
+    services: Api<Service>,
+    network_policies: Api<NetworkPolicy>,
     secrets: Api<Secret>,
+    namespace: String,
     client: Client,
 }
 
@@ -42,7 +48,10 @@ impl KubeCluster {
         Self {
             jobs: Api::namespaced(client.clone(), namespace),
             pods: Api::namespaced(client.clone(), namespace),
+            services: Api::namespaced(client.clone(), namespace),
+            network_policies: Api::namespaced(client.clone(), namespace),
             secrets: Api::namespaced(client.clone(), namespace),
+            namespace: namespace.to_owned(),
             client,
         }
     }
@@ -62,6 +71,36 @@ impl KubeCluster {
             Err(error) if status_code(&error) == Some(CONFLICT) => {
                 self.patch_secret(secret, string_data(key, value)).await
             }
+            Err(error) => Err(ClusterError::Kube(error)),
+        }
+    }
+
+    async fn create_pod_children(
+        &self,
+        owner: OwnerReference,
+        mut objects: ProjectRuntimeObjects,
+    ) -> Result<(), ClusterError> {
+        objects.service.metadata.owner_references = Some(vec![owner.clone()]);
+        objects.network_policy.metadata.owner_references = Some(vec![owner]);
+        self.services
+            .create(&as_tenport(), &objects.service)
+            .await
+            .map_err(ClusterError::Kube)?;
+        self.network_policies
+            .create(&as_tenport(), &objects.network_policy)
+            .await
+            .map_err(ClusterError::Kube)?;
+        Ok(())
+    }
+
+    async fn delete_pod(&self, pod: &PodName) -> Result<(), ClusterError> {
+        match self
+            .pods
+            .delete(pod.as_str(), &DeleteParams::background())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if status_code(&error) == Some(NOT_FOUND) => Ok(()),
             Err(error) => Err(ClusterError::Kube(error)),
         }
     }
@@ -172,6 +211,64 @@ impl Cluster for KubeCluster {
             }
         }
         .boxed()
+    }
+
+    fn create_project_runtime(
+        &self,
+        objects: ProjectRuntimeObjects,
+    ) -> BoxFuture<'_, Result<PodName, ClusterError>> {
+        async move {
+            let name = PodName::new(
+                objects
+                    .pod
+                    .metadata
+                    .name
+                    .clone()
+                    .ok_or(ClusterError::NoName)?,
+            );
+            let created = match self.pods.create(&as_tenport(), &objects.pod).await {
+                Ok(created) => created,
+                Err(error) if status_code(&error) == Some(CONFLICT) => {
+                    return Err(ClusterError::PodExists(name));
+                }
+                Err(error) => return Err(ClusterError::Kube(error)),
+            };
+            let uid = created
+                .metadata
+                .uid
+                .ok_or_else(|| ClusterError::NoPodUid(name.clone()))?;
+            if let Err(error) = self
+                .create_pod_children(pod_owner(&name, uid), objects)
+                .await
+            {
+                self.delete_pod(&name).await?;
+                return Err(error);
+            }
+            Ok(name)
+        }
+        .boxed()
+    }
+
+    fn find_project_runtime<'a>(
+        &'a self,
+        pod: &'a PodName,
+    ) -> BoxFuture<'a, Result<Option<ProjectRuntimeState>, ClusterError>> {
+        async move {
+            let found = self
+                .pods
+                .get_opt(pod.as_str())
+                .await
+                .map_err(ClusterError::Kube)?;
+            Ok(found.map(|found| project_runtime_state(pod, &found, &self.namespace)))
+        }
+        .boxed()
+    }
+
+    fn delete_project_runtime<'a>(
+        &'a self,
+        pod: &'a PodName,
+    ) -> BoxFuture<'a, Result<(), ClusterError>> {
+        async move { self.delete_pod(pod).await }.boxed()
     }
 
     fn write_secret_key<'a>(
@@ -338,6 +435,37 @@ fn job_owner(job: &CreatedJob) -> OwnerReference {
         name: job.name.as_str().to_owned(),
         uid: job.uid.as_str().to_owned(),
         ..OwnerReference::default()
+    }
+}
+
+fn pod_owner(pod: &PodName, uid: String) -> OwnerReference {
+    OwnerReference {
+        api_version: "v1".to_owned(),
+        kind: "Pod".to_owned(),
+        name: pod.as_str().to_owned(),
+        uid,
+        ..OwnerReference::default()
+    }
+}
+
+fn project_runtime_state(name: &PodName, pod: &Pod, namespace: &str) -> ProjectRuntimeState {
+    let status = pod.status.as_ref();
+    let phase = match status.and_then(|status| status.phase.as_deref()) {
+        Some(SUCCEEDED) => JobPhase::Succeeded,
+        Some(FAILED) => JobPhase::Failed,
+        _ => JobPhase::Running,
+    };
+    let ready = status
+        .and_then(|status| status.conditions.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .any(|condition| condition.type_ == READY && condition.status == TRUE);
+    ProjectRuntimeState {
+        name: name.clone(),
+        phase,
+        ready,
+        reason: status.and_then(|status| status.reason.clone()),
+        host: format!("{}.{namespace}.svc.cluster.local", name.as_str()),
     }
 }
 

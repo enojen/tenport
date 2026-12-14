@@ -16,7 +16,7 @@ use tenport_server::name::Name;
 use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
-use tenport_server::runs::{Buildkit, RunTemplate, Runs};
+use tenport_server::runs::{Buildkit, ProjectRuntimeSettings, RunTemplate, Runs};
 use tenport_server::tracker::{CLICKUP_API, Trackers};
 use tenport_server::{accounts, db, github_webhooks, logs};
 use tokio::net::TcpListener;
@@ -135,6 +135,10 @@ async fn serve() -> anyhow::Result<()> {
         run_credentials.clone(),
         pull_requests.clone(),
         buildkit,
+        ProjectRuntimeSettings {
+            registry: config.registry,
+            sidecar_image: config.try_sidecar_image,
+        },
     );
     let listener = TcpListener::bind(config.listen)
         .await

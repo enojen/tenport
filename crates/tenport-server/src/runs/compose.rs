@@ -32,8 +32,17 @@ pub struct BackingService {
     pub healthcheck: Option<Healthcheck>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectService {
+    pub name: String,
+    pub environment: Vec<(String, String)>,
+    pub ports: Vec<u16>,
+    pub healthcheck: Option<Healthcheck>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ComposeFile {
+    project: Option<(String, Keys)>,
     pub backing_services: Vec<BackingService>,
 }
 
@@ -59,6 +68,12 @@ pub enum ComposeError {
     SecondBuild { service: String, first: String },
     #[error("the service {service} of compose.yaml has neither image nor build")]
     NoImage { service: String },
+    #[error("compose.yaml has no service with build: a project runtime needs the project")]
+    NoProject,
+    #[error(
+        "the service {service} of compose.yaml has build, but no port in ports: a project runtime needs the port of the project"
+    )]
+    NoProjectPort { service: String },
 }
 
 type Keys = BTreeMap<String, Value>;
@@ -73,22 +88,50 @@ impl ComposeFile {
                 .map_err(|error| ComposeError::Invalid(error.to_string()))?,
         };
         let mut backing_services = Vec::new();
-        let mut project: Option<&str> = None;
+        let mut project: Option<(String, Keys)> = None;
         for (name, keys) in &services {
             check_keys(name, keys)?;
             if keys.contains_key("build") {
-                if let Some(first) = project {
+                if let Some((first, _)) = &project {
                     return Err(ComposeError::SecondBuild {
                         service: name.clone(),
-                        first: first.to_owned(),
+                        first: first.clone(),
                     });
                 }
-                project = Some(name);
+                project = Some((name.clone(), keys.clone()));
                 continue;
             }
             backing_services.push(backing_service(name, keys)?);
         }
-        Ok(Self { backing_services })
+        Ok(Self {
+            project,
+            backing_services,
+        })
+    }
+
+    pub fn project_service(&self) -> Result<ProjectService, ComposeError> {
+        let (name, keys) = self.project.as_ref().ok_or(ComposeError::NoProject)?;
+        let ports = project_ports(name, keys.get("ports"))?;
+        if ports.is_empty() {
+            return Err(ComposeError::NoProjectPort {
+                service: name.clone(),
+            });
+        }
+        Ok(ProjectService {
+            name: name.clone(),
+            environment: environment(name, keys.get("environment"))?,
+            ports,
+            healthcheck: healthcheck(name, keys.get("healthcheck"))?,
+        })
+    }
+
+    pub fn service_names(&self) -> Vec<String> {
+        let project = self.project.iter().map(|(name, _)| name.clone());
+        let backing = self
+            .backing_services
+            .iter()
+            .map(|service| service.name.clone());
+        project.chain(backing).collect()
     }
 }
 
@@ -163,29 +206,64 @@ fn environment(
 }
 
 fn ports(service: &str, value: Option<&Value>) -> Result<Vec<u16>, ComposeError> {
+    list_ports(service, value, port)
+}
+
+fn project_ports(service: &str, value: Option<&Value>) -> Result<Vec<u16>, ComposeError> {
+    list_ports(service, value, project_port)
+}
+
+fn list_ports(
+    service: &str,
+    value: Option<&Value>,
+    read: fn(&str, &Value) -> Result<u16, ComposeError>,
+) -> Result<Vec<u16>, ComposeError> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
     let items = value
         .as_array()
         .ok_or_else(|| unreadable(service, "ports", "use a list"))?;
-    items.iter().map(|item| port(service, item)).collect()
+    items.iter().map(|item| read(service, item)).collect()
 }
 
-fn port(service: &str, item: &Value) -> Result<u16, ComposeError> {
+struct PortText {
+    text: String,
+    host: String,
+    container: String,
+}
+
+fn port_text(service: &str, item: &Value) -> Result<PortText, ComposeError> {
     let text =
         scalar_text(item).ok_or_else(|| unreadable(service, "ports", "use \"5432:5432\""))?;
     let bare = text.split('/').next().unwrap_or_default();
     let (host, container) = bare.split_once(':').unwrap_or((bare, bare));
-    if host != container {
+    Ok(PortText {
+        host: host.to_owned(),
+        container: container.to_owned(),
+        text,
+    })
+}
+
+fn port(service: &str, item: &Value) -> Result<u16, ComposeError> {
+    let port = port_text(service, item)?;
+    if port.host != port.container {
         return Err(ComposeError::PortsDiffer {
             service: service.to_owned(),
-            port: text,
+            port: port.text,
         });
     }
-    container
+    container_port(service, &port)
+}
+
+fn project_port(service: &str, item: &Value) -> Result<u16, ComposeError> {
+    container_port(service, &port_text(service, item)?)
+}
+
+fn container_port(service: &str, port: &PortText) -> Result<u16, ComposeError> {
+    port.container
         .parse()
-        .map_err(|_| unreadable(service, "ports", format!("{text} is not a port")))
+        .map_err(|_| unreadable(service, "ports", format!("{} is not a port", port.text)))
 }
 
 fn healthcheck(service: &str, value: Option<&Value>) -> Result<Option<Healthcheck>, ComposeError> {

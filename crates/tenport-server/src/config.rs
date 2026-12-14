@@ -18,6 +18,8 @@ const BUILDKIT_NAMESPACE: &str = "TENPORT_BUILDKIT_NAMESPACE";
 const BUILDKIT_STATEFULSET: &str = "TENPORT_BUILDKIT_STATEFULSET";
 const BUILDKIT_IDLE_SECONDS: &str = "TENPORT_BUILDKIT_IDLE_SECONDS";
 const BOX_IMAGE: &str = "TENPORT_BOX_IMAGE";
+const REGISTRY: &str = "TENPORT_REGISTRY";
+const TRY_SIDECAR_IMAGE: &str = "TENPORT_TRY_SIDECAR_IMAGE";
 const RUN_CREDENTIAL_KEY_FILE: &str = "TENPORT_RUN_CREDENTIAL_KEY_FILE";
 const INJECTOR_TOKEN_FILE: &str = "TENPORT_INJECTOR_TOKEN_FILE";
 const GITHUB_APP_ID: &str = "TENPORT_GITHUB_APP_ID";
@@ -45,6 +47,8 @@ pub struct Config {
     pub run_template: PathBuf,
     pub run_namespace: String,
     pub box_image: String,
+    pub registry: Option<String>,
+    pub try_sidecar_image: Option<String>,
     pub buildkit_namespace: String,
     pub buildkit_statefulset: String,
     pub buildkit_idle: Duration,
@@ -82,6 +86,8 @@ impl Config {
             run_template: PathBuf::from(or_default(lookup(RUN_TEMPLATE), DEFAULT_RUN_TEMPLATE)),
             run_namespace: or_default(lookup(RUN_NAMESPACE), DEFAULT_RUN_NAMESPACE),
             box_image: or_default(lookup(BOX_IMAGE), DEFAULT_BOX_IMAGE),
+            registry: lookup(REGISTRY),
+            try_sidecar_image: lookup(TRY_SIDECAR_IMAGE),
             buildkit_namespace: or_default(lookup(BUILDKIT_NAMESPACE), DEFAULT_BUILDKIT_NAMESPACE),
             buildkit_statefulset: or_default(
                 lookup(BUILDKIT_STATEFULSET),

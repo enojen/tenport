@@ -84,3 +84,17 @@ fn the_other_keys_of_tenbox_yaml_are_ignored() {
 
     assert_eq!(manifest.full_checks_text(), "t=cargo test");
 }
+
+#[test]
+fn try_database_is_read_and_a_manifest_without_it_has_none() {
+    let with = TryDatabase::parse("try:\n  database:\n    service: app\n    path: /data/app.db\n");
+    let without = TryDatabase::parse("setup: x\n");
+    assert_eq!(
+        with.unwrap(),
+        Some(TryDatabase {
+            service: "app".to_owned(),
+            path: "/data/app.db".to_owned()
+        })
+    );
+    assert_eq!(without.unwrap(), None);
+}

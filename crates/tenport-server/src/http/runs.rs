@@ -91,10 +91,10 @@ pub struct Run {
     post,
     path = "/runs",
     security(("bearer" = [])),
-    request_body(content = NewRun, description = "One tenbox command to run in a box (kind worker-agent, the default), or the full tier of the checks of one commit (kind check-run)"),
+    request_body(content = NewRun, description = "One tenbox command to run in a box (kind worker-agent, the default), the full tier of the checks of one commit (kind check-run), or the running project of one commit with its Pod and Service (kind project-runtime; the run token of a run of the same task may start it)"),
     responses(
         (status = CREATED, description = "The Job of the run is created", body = Run),
-        (status = BAD_REQUEST, description = "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent)", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_REQUEST, description = "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent); for a project runtime also a compose.yaml outside the supported subset or with no project, or a Tenport without TENPORT_REGISTRY or TENPORT_TRY_SIDECAR_IMAGE", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token names another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The run names an agent the user does not have", body = Problem, content_type = PROBLEM_JSON),
         (status = CONFLICT, description = "A Job of the task still runs (code machine-busy)", body = Problem, content_type = PROBLEM_JSON),
@@ -151,6 +151,12 @@ pub struct RunState {
     oom_kill: Option<u64>,
     #[schema(value_type = Option<Object>, example = json!({ "ok": true, "task": "TEN-301" }))]
     output: Option<serde_json::Value>,
+    /// Only a project runtime whose pod is ready: the URL of its proxy port, with the full cluster name.
+    #[schema(example = "http://project-runtime-ten-301-1213-101500.tenbox.svc.cluster.local:7700")]
+    address: Option<String>,
+    /// Only a project runtime whose pod is ready: the URL of the own paths of its try sidecar.
+    #[schema(example = "http://project-runtime-ten-301-1213-101500.tenbox.svc.cluster.local:7701")]
+    sidecar: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -210,10 +216,13 @@ pub async fn list_runs(
 )]
 pub async fn find_run(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     Path(name): Path<RunName>,
 ) -> Result<Json<RunState>, HttpError> {
-    let run = state.runs.find(&state.db, &user.id, &name).await?;
+    let run = match caller {
+        Caller::User(user) => state.runs.find(&state.db, &user.id, &name).await?,
+        Caller::Run(caller) => state.runs.find_as_run(&state.db, &caller, &name).await?,
+    };
     Ok(Json(run.into()))
 }
 
@@ -261,10 +270,13 @@ pub async fn read_log(
 )]
 pub async fn stop_run(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    caller: Caller,
     Path(name): Path<RunName>,
 ) -> Result<StatusCode, HttpError> {
-    state.runs.stop(&state.db, &user.id, &name).await?;
+    match caller {
+        Caller::User(user) => state.runs.stop(&state.db, &user.id, &name).await?,
+        Caller::Run(caller) => state.runs.stop_as_run(&state.db, &caller, &name).await?,
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -290,12 +302,17 @@ impl From<RunsError> for HttpError {
             RunsError::NotStarted { .. } => Self::BoxNotStarted(error.to_string()),
             RunsError::JobGone { .. } => Self::JobGone(error.to_string()),
             RunsError::Busy { .. } => Self::MachineBusy(error.to_string()),
-            RunsError::NotOwnTask { .. } => Self::Forbidden(error.to_string()),
-            RunsError::Manifest(_)
+            RunsError::NotOwnTask { .. } | RunsError::NotProjectRuntime { .. } => {
+                Self::Forbidden(error.to_string())
+            }
+            RunsError::NotConfigured { .. }
+            | RunsError::Manifest(_)
             | RunsError::Compose(_)
             | RunsError::Template(
                 runs::TemplateError::NoClass { .. }
-                | runs::TemplateError::BackingServiceNameTaken { .. },
+                | runs::TemplateError::BackingServiceNameTaken { .. }
+                | runs::TemplateError::TryDatabaseServiceUnknown { .. }
+                | runs::TemplateError::TryDatabasePathUnusable { .. },
             ) => Self::BadRequest(error.to_string()),
             other => Self::internal(other),
         }
@@ -319,6 +336,8 @@ impl From<runs::RunState> for RunState {
             exit_code: state.exit_code,
             oom_kill: state.oom_kill,
             output: state.output,
+            address: state.address,
+            sidecar: state.sidecar,
         }
     }
 }
@@ -327,6 +346,7 @@ fn new_run(body: NewRun) -> Result<runs::NewRun, HttpError> {
     match body.kind {
         RunKind::WorkerAgent => worker_agent_run(body).map(runs::NewRun::WorkerAgent),
         RunKind::CheckRun => check_run(body).map(runs::NewRun::CheckRun),
+        RunKind::ProjectRuntime => project_runtime(body).map(runs::NewRun::ProjectRuntime),
     }
 }
 
@@ -349,7 +369,7 @@ fn worker_agent_run(body: NewRun) -> Result<runs::NewWorkerAgent, HttpError> {
 }
 
 fn check_run(body: NewRun) -> Result<runs::NewCheckRun, HttpError> {
-    let not_taken = fields_a_check_run_does_not_take(&body);
+    let not_taken = given_fields(&body, &["author", "build_image"]);
     if !not_taken.is_empty() {
         return Err(HttpError::BadRequest(format!(
             "a check run does not take {}: Tenport reads them from tenbox.yaml or does not use them",
@@ -366,17 +386,36 @@ fn check_run(body: NewRun) -> Result<runs::NewCheckRun, HttpError> {
     })
 }
 
-fn fields_a_check_run_does_not_take(body: &NewRun) -> Vec<&'static str> {
+fn project_runtime(body: NewRun) -> Result<runs::NewProjectRuntime, HttpError> {
+    let not_taken = given_fields(&body, &[]);
+    if !not_taken.is_empty() {
+        return Err(HttpError::BadRequest(format!(
+            "a project runtime does not take {}: Tenport reads them from tenbox.yaml and compose.yaml or does not use them",
+            not_taken.join(", ")
+        )));
+    }
+    Ok(runs::NewProjectRuntime {
+        project: body.project,
+        task: body.task,
+        class: body.class.unwrap_or_else(ClassName::of_project_runtime),
+        sha: required(body.sha, "sha")?,
+    })
+}
+
+fn given_fields(body: &NewRun, except: &[&str]) -> Vec<&'static str> {
     let given = [
         ("command", body.command.is_some()),
         ("base", body.base.is_some()),
         ("env", !body.env.is_empty()),
         ("setup", !body.setup.is_empty()),
         ("agent", body.agent.is_some()),
+        ("author", body.author.is_some()),
+        ("build_image", body.build_image),
     ];
     given
         .into_iter()
         .filter_map(|(field, is_given)| is_given.then_some(field))
+        .filter(|field| !except.contains(field))
         .collect()
 }
 

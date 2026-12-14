@@ -16,7 +16,7 @@ use tenport_server::name::Name;
 use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
-use tenport_server::runs::{Buildkit, RunTemplate, Runs};
+use tenport_server::runs::{Buildkit, ProjectRuntimeSettings, RunTemplate, Runs};
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
 
@@ -196,6 +196,10 @@ fn runs_on(
             statefulset: buildkitd(),
             idle: BUILDKIT_IDLE,
         },
+        ProjectRuntimeSettings {
+            registry: Some(REGISTRY.to_owned()),
+            sidecar_image: Some(SIDECAR_IMAGE.to_owned()),
+        },
     )
 }
 
@@ -218,6 +222,8 @@ const TEST_STATUS_RETRY: StatusRetry = StatusRetry {
     give_up_after: time::Duration::hours(24),
 };
 
+pub const REGISTRY: &str = "registry.test:5000";
+pub const SIDECAR_IMAGE: &str = "ghcr.io/enojen/tenport-try-sidecar@sha256:0000";
 pub const RUN_CREDENTIAL_KEY: &str = "key-for-tests";
 pub const INJECTOR_TOKEN: &str = "injector-token-for-tests";
 pub const GITHUB_WEBHOOK_SECRET: &str = "webhook-secret-for-tests";

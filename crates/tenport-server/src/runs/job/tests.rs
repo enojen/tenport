@@ -35,6 +35,8 @@ fn fields(class: &str) -> TemplateFields {
         sha: String::new(),
         checks: String::new(),
         build_image: String::new(),
+        sidecar_image: String::new(),
+        project_port: String::new(),
     }
 }
 
