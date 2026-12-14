@@ -9,6 +9,7 @@ mod project_runtime;
 mod run_token;
 mod runtime;
 mod store;
+mod try_agent;
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,7 @@ use crate::pull_requests::{PullRequests, PullRequestsError};
 use crate::run_credentials::{RUN_PLACEHOLDER_KEY, RunCredentials, run_placeholder_secret};
 use futures::future::try_join_all;
 use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::api::networking::v1::NetworkPolicy;
 use run_token::CreatedRun;
 
 use crate::cluster::{
@@ -51,6 +53,7 @@ pub use model::{
     RunFinished, RunKind, RunName, RunNameError, RunPhase, RunStarted, RunState, RunTokenAdded,
     RunsEvent,
 };
+pub use try_agent::TryAgentObjects;
 
 const MANIFEST_FILE: &str = "tenbox.yaml";
 const COMPOSE_FILE: &str = "compose.yaml";
@@ -72,6 +75,10 @@ pub enum RunsError {
     NotOwnTask { run: RunName },
     #[error("the run {run} is not a project runtime: a run token reaches only those")]
     NotProjectRuntime { run: RunName },
+    #[error("the project runtime {run} belongs to another task than the try agent")]
+    RuntimeOfOtherTask { run: RunName },
+    #[error("the project runtime {run} is not ready: a try agent needs a ready project runtime")]
+    RuntimeNotReady { run: RunName },
     #[error("Tenport has no {name} set, so it cannot start a project runtime")]
     NotConfigured { name: &'static str },
     #[error("task {task} still runs on the cluster: {}; wait until it ends", jobs.join(", "))]
@@ -114,6 +121,7 @@ pub enum NewRun {
     WorkerAgent(NewWorkerAgent),
     CheckRun(NewCheckRun),
     ProjectRuntime(NewProjectRuntime),
+    TryAgent(NewTryAgent),
 }
 
 impl NewRun {
@@ -122,6 +130,7 @@ impl NewRun {
             Self::WorkerAgent(new) => &new.project,
             Self::CheckRun(new) => &new.project,
             Self::ProjectRuntime(new) => &new.project,
+            Self::TryAgent(new) => &new.project,
         }
     }
 
@@ -130,6 +139,7 @@ impl NewRun {
             Self::WorkerAgent(new) => &new.task,
             Self::CheckRun(new) => &new.task,
             Self::ProjectRuntime(new) => &new.task,
+            Self::TryAgent(new) => &new.task,
         }
     }
 }
@@ -150,6 +160,17 @@ pub struct NewProjectRuntime {
     pub task: TaskId,
     pub class: ClassName,
     pub sha: CommitSha,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewTryAgent {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub class: ClassName,
+    pub sha: CommitSha,
+    pub runtime: RunName,
+    pub prompt: String,
+    pub agent: Option<AgentId>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -187,10 +208,12 @@ struct Start<'a> {
     task: &'a TaskId,
     own_run: Option<&'a RunName>,
     job: Job,
+    network_policy: Option<NetworkPolicy>,
 }
 
 struct Launch {
     job: Job,
+    network_policy: Option<NetworkPolicy>,
     kind: RunKind,
     command: Option<CommandName>,
     class: ClassName,
@@ -267,6 +290,10 @@ impl Runs {
                     .await?
             }
             NewRun::CheckRun(new) => self.launch_check_run(&project, new).await?,
+            NewRun::TryAgent(new) => {
+                self.launch_try_agent(db, starter.user, &project, new)
+                    .await?
+            }
             NewRun::ProjectRuntime(new) => {
                 return self
                     .start_project_runtime(db, starter.user, &project, new)
@@ -278,6 +305,7 @@ impl Runs {
             task: &task,
             own_run: starter.own_run,
             job: launch.job,
+            network_policy: launch.network_policy,
         };
         let created = self.create_job_when_idle(start).await?;
         let started = RunStarted {
@@ -325,6 +353,7 @@ impl Runs {
         let job = self.template.job(&fields).await?;
         Ok(Launch {
             job,
+            network_policy: None,
             kind: RunKind::WorkerAgent,
             command: Some(new.command.name()),
             class: new.class,
@@ -353,6 +382,7 @@ impl Runs {
             .await?;
         Ok(Launch {
             job,
+            network_policy: None,
             kind: RunKind::CheckRun,
             command: None,
             class: new.class,
@@ -397,7 +427,10 @@ impl Runs {
             .await?;
         let created = self.cluster.create_job(start.job).await?;
         let token = Token::random_for_run();
-        if let Err(error) = self.write_run_secrets(&created, &token).await {
+        if let Err(error) = self
+            .write_run_objects(&created, &token, start.network_policy)
+            .await
+        {
             self.cluster.delete_job(&created.name).await?;
             return Err(error);
         }
@@ -407,9 +440,18 @@ impl Runs {
         })
     }
 
-    async fn write_run_secrets(&self, job: &CreatedJob, token: &Token) -> Result<(), RunsError> {
+    async fn write_run_objects(
+        &self,
+        job: &CreatedJob,
+        token: &Token,
+        network_policy: Option<NetworkPolicy>,
+    ) -> Result<(), RunsError> {
         self.write_run_placeholder_secret(job).await?;
-        self.write_run_token_secret(job, token).await
+        self.write_run_token_secret(job, token).await?;
+        if let Some(policy) = network_policy {
+            self.cluster.create_job_network_policy(policy, job).await?;
+        }
+        Ok(())
     }
 
     async fn write_run_placeholder_secret(&self, job: &CreatedJob) -> Result<(), RunsError> {

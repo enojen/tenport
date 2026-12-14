@@ -4,6 +4,7 @@ mod model;
 
 use futures::future::BoxFuture;
 use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::api::networking::v1::NetworkPolicy;
 
 pub use fake::FakeCluster;
 pub use kube_api::KubeCluster;
@@ -76,6 +77,11 @@ pub trait Cluster: Send + Sync {
         &'a self,
         statefulset: &'a StatefulSetRef,
         replicas: u32,
+    ) -> BoxFuture<'a, Result<(), ClusterError>>;
+    fn create_job_network_policy<'a>(
+        &'a self,
+        policy: NetworkPolicy,
+        owner: &'a CreatedJob,
     ) -> BoxFuture<'a, Result<(), ClusterError>>;
     fn create_job_secret<'a>(
         &'a self,

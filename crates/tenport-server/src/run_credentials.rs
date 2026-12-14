@@ -83,7 +83,9 @@ impl RunCredentials {
         let now = OffsetDateTime::now_utc();
         let token = match kind {
             RunKind::WorkerAgent => self.github.repo_token(&project.repo, now).await?,
-            RunKind::CheckRun => self.github.read_only_repo_token(&project.repo, now).await?,
+            RunKind::CheckRun | RunKind::TryAgent => {
+                self.github.read_only_repo_token(&project.repo, now).await?
+            }
             RunKind::ProjectRuntime => return Err(none()),
         };
         Ok(token.token)
