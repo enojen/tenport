@@ -55,7 +55,9 @@ Init does not open a lane.
 
 Replaced on 2026-12-07: there is no babysitter that picks the steps of a task. Tenbox runs the
 steps of every task in one chain (`worker`, `check`, `try`, `pr-worker`), and `tenbox next`
-picks the next step from the events of the task.
+picks the next step from the events of the task. A project with no full checks goes from the gate
+to `try` when the task has Try scenarios and no Try run at the gate sha, else to `pr-worker`;
+the Try rules are the same as after a green full check.
 
 ## 3. Agents
 

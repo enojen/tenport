@@ -665,7 +665,7 @@ impl TaskState {
             return NextStep::None;
         }
         if !full_checks {
-            return NextStep::PrWorker;
+            return self.try_step(gate);
         }
         self.full_check_step(gate)
     }
@@ -681,6 +681,10 @@ impl TaskState {
         if !full.ok {
             return self.step_after_red_full_check();
         }
+        self.try_step(gate)
+    }
+
+    fn try_step(&self, gate: &CommitSha) -> NextStep {
         if self.try_failure_at_gate().is_some() {
             return NextStep::Worker;
         }
