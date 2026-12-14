@@ -1128,3 +1128,81 @@ async fn every_other_event_of_a_closed_lane_is_refused() {
         assert!(detail.contains("the lane is closed"), "{detail}");
     }
 }
+
+#[tokio::test]
+async fn the_lane_gives_the_fields_of_the_last_handoff_and_none_before_one() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    let before: Value = get(&server, &org.token, &org.organization, "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let handoffs = vec![
+        lane_event(
+            &org,
+            "lane.handoff_written",
+            json!({ "summary": "Phase 1 is done", "next": "Phase 2", "traps": [], "open_questions": [] }),
+        ),
+        lane_event(
+            &org,
+            "lane.handoff_written",
+            json!({ "summary": "Phase 2 is done", "next": "Phase 3", "traps": ["a trap"], "open_questions": [] }),
+        ),
+    ];
+    post_ok(&server, &org, handoffs).await;
+    let after: Value = get(&server, &org.token, &org.organization, "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(before["handoff"], Value::Null);
+    assert_eq!(
+        after["handoff"],
+        json!({ "summary": "Phase 2 is done", "next": "Phase 3", "traps": ["a trap"], "open_questions": [] })
+    );
+}
+
+#[tokio::test]
+async fn the_lane_gives_each_project_of_its_tasks_once_with_its_repo() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let tenbox: Value = reqwest::Client::new()
+        .post(server.url("/projects"))
+        .bearer_auth(org.token.expose())
+        .json(
+            &json!({ "organization": org.organization, "name": "Tenbox", "repo": "enojen/tenbox" }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tenbox_task = lane_event(
+        &org,
+        "lane.task_added",
+        json!({ "phase": 1, "project": tenbox["id"], "task": "441" }),
+    );
+    let records = vec![
+        opened(&org),
+        planned(&org, 1),
+        task_added(&org, 1, "148"),
+        task_added(&org, 1, "149"),
+        tenbox_task,
+    ];
+    post_ok(&server, &org, records).await;
+    let lane: Value = get(&server, &org.token, &org.organization, "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        lane["projects"],
+        json!([
+            { "id": tenbox["id"], "name": "Tenbox", "repo": "enojen/tenbox" },
+            { "id": org.project, "name": "Tenport", "repo": "enojen/tenport" },
+        ])
+    );
+}
