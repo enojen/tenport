@@ -232,8 +232,8 @@ fn a_check_finished_reads_its_tier_ok_and_summary_and_keeps_the_rest() {
     assert_eq!(finished.tier, Some(CheckTier::Fast));
     assert_eq!(finished.ok, Some(true));
     assert_eq!(finished.summary.as_deref(), Some("all 3 check(s) pass"));
-    let expected = serde_json::json!({ "checks": [] });
-    assert_eq!(serde_json::Value::Object(finished.fields), expected);
+    assert_eq!(finished.checks, Some(Vec::new()));
+    assert!(finished.fields.is_empty());
 }
 
 #[test]

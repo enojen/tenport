@@ -277,7 +277,7 @@ fn check_finished(id: &str, project: &str) -> Value {
         "tier": "fast",
         "ok": false,
         "summary": "lint: failed with exit 1, log .tenbox/logs/lint.log",
-        "checks": [{ "name": "lint", "exit_code": 1 }]
+        "checks": [{ "name": "lint", "command": "cargo clippy", "exit_code": 1, "rerun_exit_code": null, "timed_out": false, "duration_ms": 1200, "log": ".tenbox/logs/lint.log", "output": "" }]
     })
 }
 
@@ -311,7 +311,7 @@ async fn a_check_finished_keeps_its_tier_ok_and_summary() {
     );
     assert_eq!(
         events[0]["checks"],
-        json!([{ "name": "lint", "exit_code": 1 }])
+        json!([{ "name": "lint", "command": "cargo clippy", "exit_code": 1, "rerun_exit_code": null, "timed_out": false, "duration_ms": 1200, "log": ".tenbox/logs/lint.log", "output": "" }])
     );
 }
 

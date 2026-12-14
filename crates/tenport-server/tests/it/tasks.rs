@@ -1021,3 +1021,166 @@ async fn a_second_start_of_a_task_in_progress_is_task_in_progress_with_its_branc
     );
     assert_eq!(branch_and_base(&server).await, some_pair("TEN-301"));
 }
+
+fn raw_check(name: &str, exit_code: i64, rerun_exit_code: Option<i64>, output: &str) -> Value {
+    json!({
+        "name": name,
+        "command": format!("run {name}"),
+        "exit_code": exit_code,
+        "rerun_exit_code": rerun_exit_code,
+        "timed_out": false,
+        "duration_ms": 10,
+        "log": format!(".tenbox/checks/{name}.log"),
+        "output": output
+    })
+}
+
+async fn last_check_of(server: &TestServer, token: &Token, project: &str, checks: Value) -> Value {
+    let raw = json!({ "sha": HEAD, "tier": "fast", "checks": checks });
+    let body = json!([task_event_with(
+        &event_id(1),
+        "check.finished",
+        project,
+        raw
+    )]);
+    assert_eq!(
+        post_events(server, token, body).await.status(),
+        StatusCode::OK
+    );
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    folded_json(server, token, &query).await["state"]["last_check"].clone()
+}
+
+#[tokio::test]
+async fn a_check_finished_with_raw_checks_gets_ok_the_summary_and_the_output_of_tenport() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let checks = json!([
+        raw_check("format", 0, None, "formatted\n"),
+        raw_check("unit", 1, Some(0), "a flaky test\n"),
+        raw_check("lint", 1, Some(1), "warning\nerror: bad name\n"),
+    ]);
+
+    let last = last_check_of(&server, &token, &project, checks).await;
+
+    assert_eq!(last["ok"], json!(false));
+    assert_eq!(
+        last["summary"],
+        json!(
+            "lint: failed with exit 1, log .tenbox/checks/lint.log\nunit: flaky, failed and then passed on the rerun, log .tenbox/checks/unit.log"
+        )
+    );
+    assert_eq!(
+        last["output"],
+        json!("check lint: exit 1\nwarning\nerror: bad name")
+    );
+}
+
+#[tokio::test]
+async fn a_check_finished_whose_raw_checks_pass_is_ok_with_no_output() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let checks = json!([
+        raw_check("format", 0, None, ""),
+        raw_check("unit", 0, None, "")
+    ]);
+
+    let last = last_check_of(&server, &token, &project, checks).await;
+
+    assert_eq!(last["ok"], json!(true));
+    assert_eq!(last["summary"], json!("all 2 check(s) pass"));
+    assert_eq!(last.get("output"), None);
+}
+
+#[tokio::test]
+async fn the_output_of_a_failed_check_keeps_its_last_200_lines() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let lines: Vec<String> = (1..=250).map(|n| format!("line {n}")).collect();
+    let checks = json!([raw_check("unit", 1, Some(1), &lines.join("\n"))]);
+
+    let last = last_check_of(&server, &token, &project, checks).await;
+
+    let output = last["output"].as_str().unwrap();
+    assert!(output.starts_with("check unit: exit 1\nline 51\n"));
+    assert!(output.ends_with("\nline 250"));
+}
+
+#[tokio::test]
+async fn a_raw_check_output_over_64_kib_is_refused() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let long = "x".repeat(65537);
+    let raw =
+        json!({ "sha": HEAD, "tier": "fast", "checks": [raw_check("unit", 1, Some(1), &long)] });
+    let body = json!([task_event_with(
+        &event_id(1),
+        "check.finished",
+        &project,
+        raw
+    )]);
+
+    let response = post_events(&server, &token, body).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+async fn review_of_message(
+    server: &TestServer,
+    token: &Token,
+    project: &str,
+    message: &str,
+) -> Value {
+    let raw = json!({ "sha": HEAD, "agent": "a1", "message": message });
+    let body = json!([task_event_with(
+        &event_id(1),
+        "review.finished",
+        project,
+        raw
+    )]);
+    assert_eq!(
+        post_events(server, token, body).await.status(),
+        StatusCode::OK
+    );
+    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    folded_json(server, token, &query).await["state"]["reviews"][0].clone()
+}
+
+#[tokio::test]
+async fn a_review_finished_with_a_message_gets_the_last_json_block_of_the_message() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let message = "First try:\n```json\n{\"items\": [], \"new_words\": [], \"findings\": []}\n```\nThe review:\n```json\n{\"items\": [{\"file\": \"a.rs\", \"lines\": \"3\", \"reason\": \"r\"}], \"new_words\": [{\"word\": \"w\", \"meaning\": \"m\"}], \"findings\": []}\n```\n";
+
+    let review = review_of_message(&server, &token, &project, message).await;
+
+    assert_eq!(
+        review["items"],
+        json!([{ "file": "a.rs", "lines": "3", "reason": "r" }])
+    );
+    assert_eq!(
+        review["new_words"],
+        json!([{ "word": "w", "meaning": "m" }])
+    );
+    assert_eq!(review["agent"], json!("a1"));
+    assert_eq!(review.get("text"), None);
+}
+
+#[tokio::test]
+async fn a_review_finished_with_a_message_and_no_review_block_keeps_the_message_as_text() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let message = "No JSON here.\n```json\n{\"items\": 3}\n```";
+
+    let review = review_of_message(&server, &token, &project, message).await;
+
+    assert_eq!(review["items"], json!([]));
+    assert_eq!(review["findings"], json!([]));
+    assert_eq!(review["text"], json!(message));
+}

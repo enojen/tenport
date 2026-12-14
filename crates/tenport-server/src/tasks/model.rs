@@ -350,6 +350,7 @@ task_event_with_fields!(
     DecisionMade,
     NoteAdded,
     ProofRecorded,
+    #[doc = "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review."]
     ReviewFinished,
     TryWritten,
     GatePassed,
@@ -387,8 +388,31 @@ pub struct CheckFinished {
     #[schema(example = "error: test failed")]
     #[doc = "The end of the output of the checks that failed: the last 200 lines of each failed check, at most 32 KB in all, written by the check run. Absent when every check passes. A value longer than 64 KB (65536 bytes) is refused with 400."]
     pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[doc = "The raw outcome of each check, as the client ran it. When it is set and ok is absent, Tenport writes ok, summary and output from it before it stores the event."]
+    pub checks: Option<Vec<CheckOutcome>>,
     #[serde(flatten)]
     pub fields: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CheckOutcome {
+    #[schema(example = "unit")]
+    pub name: String,
+    #[schema(example = "cargo test")]
+    pub command: String,
+    #[doc = "The exit code of the first run"]
+    pub exit_code: i64,
+    #[doc = "The exit code of the rerun; null when the first run passed and there was no rerun"]
+    pub rerun_exit_code: Option<i64>,
+    #[doc = "True when the last run was stopped at its timeout"]
+    pub timed_out: bool,
+    pub duration_ms: i64,
+    #[schema(example = ".tenbox/checks/unit.log")]
+    #[doc = "The path of the log of the check, for the reader of the summary"]
+    pub log: String,
+    #[doc = "The end of the output of the last run, at most 64 KB (65536 bytes); a longer one is refused with 400"]
+    pub output: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

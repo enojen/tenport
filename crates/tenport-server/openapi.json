@@ -247,6 +247,16 @@
       "CheckFinished": {
         "additionalProperties": {},
         "properties": {
+          "checks": {
+            "description": "The raw outcome of each check, as the client ran it. When it is set and ok is absent, Tenport writes ok, summary and output from it before it stores the event.",
+            "items": {
+              "$ref": "#/components/schemas/CheckOutcome"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "ok": {
             "type": [
               "boolean",
@@ -296,6 +306,58 @@
         "required": [
           "project",
           "task"
+        ],
+        "type": "object"
+      },
+      "CheckOutcome": {
+        "properties": {
+          "command": {
+            "example": "cargo test",
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "exit_code": {
+            "description": "The exit code of the first run",
+            "format": "int64",
+            "type": "integer"
+          },
+          "log": {
+            "description": "The path of the log of the check, for the reader of the summary",
+            "example": ".tenbox/checks/unit.log",
+            "type": "string"
+          },
+          "name": {
+            "example": "unit",
+            "type": "string"
+          },
+          "output": {
+            "description": "The end of the output of the last run, at most 64 KB (65536 bytes); a longer one is refused with 400",
+            "type": "string"
+          },
+          "rerun_exit_code": {
+            "description": "The exit code of the rerun; null when the first run passed and there was no rerun",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "timed_out": {
+            "description": "True when the last run was stopped at its timeout",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "command",
+          "exit_code",
+          "timed_out",
+          "duration_ms",
+          "log",
+          "output"
         ],
         "type": "object"
       },
@@ -2842,6 +2904,7 @@
       },
       "ReviewFinished": {
         "additionalProperties": {},
+        "description": "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review.",
         "properties": {
           "project": {
             "type": "string"
