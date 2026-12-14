@@ -15,6 +15,7 @@ use crate::db::Db;
 use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
+use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
 
@@ -78,6 +79,51 @@ pub async fn record_events(
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+const NOT_THE_NEXT_PHASE: &str = "the phase is not the next number of the lane";
+const NO_SUCH_LANE: &str = "the organization has no such lane";
+const PLAN_ATTEMPTS: u32 = 5;
+
+#[derive(Debug, Clone)]
+pub struct NewPhase {
+    pub organization: OrganizationId,
+    pub lane: LaneId,
+    pub name: Name,
+    pub done_when: LaneText,
+}
+
+pub async fn plan_phase(
+    db: &Db,
+    user: &UserId,
+    new: NewPhase,
+) -> Result<LanePhasePlanned, LanesError> {
+    require_member(db, user, &new.organization).await?;
+    let mut attempt = 1;
+    loop {
+        let planned = LanePhasePlanned {
+            organization: new.organization.clone(),
+            lane: new.lane.clone(),
+            phase: store::next_phase_number(db, &new.organization, &new.lane).await?,
+            name: new.name.clone(),
+            done_when: new.done_when.clone(),
+        };
+        let event = Event::Lanes(LanesEvent::PhasePlanned(planned.clone()));
+        match events::append(db, Actor::User(user.clone()), event).await {
+            Ok(_) => return Ok(planned),
+            Err(error) if is_refused_for(&error, NO_SUCH_LANE) => {
+                return Err(not_found(&new.organization, &new.lane));
+            }
+            Err(error) if is_refused_for(&error, NOT_THE_NEXT_PHASE) && attempt < PLAN_ATTEMPTS => {
+                attempt += 1
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn is_refused_for(error: &EventsError, expected: &str) -> bool {
+    matches!(error, EventsError::Refused { reason, .. } if reason == expected)
 }
 
 pub async fn find(
@@ -289,14 +335,14 @@ pub(crate) async fn apply(
         return refuse_unless(inserted, "the lane exists already");
     }
     let lane = store::find_lane(&mut *conn, event.organization(), event.lane()).await?;
-    let lane = lane.ok_or_else(|| refused("the organization has no such lane"))?;
+    let lane = lane.ok_or_else(|| refused(NO_SUCH_LANE))?;
     refuse_unless(lane.closed_at.is_none(), "the lane is closed")?;
     match event {
         LanesEvent::LaneOpened(_) => Ok(()),
         LanesEvent::LaneClosed(closed) => apply_lane_closed(conn, closed, stamp).await,
         LanesEvent::PhasePlanned(planned) => refuse_unless(
             store::insert_phase(conn, planned, stamp).await?,
-            "the phase is not the next number of the lane",
+            NOT_THE_NEXT_PHASE,
         ),
         LanesEvent::PhaseStarted(started) => refuse_unless(
             store::update_phase_started(conn, started, stamp).await?,

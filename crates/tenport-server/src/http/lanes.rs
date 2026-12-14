@@ -1,4 +1,5 @@
 use axum::extract::{OriginalUri, State};
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -14,14 +15,16 @@ use super::page::{Page, PageQuery, Paged};
 use crate::accounts::OrganizationId;
 use crate::events::{EventId, EventsError, Positioned};
 use crate::lanes::{
-    self, DecisionLevel, DecisionSource, LaneId, LaneTaskProgress, LaneTaskState, LanesError,
-    LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
+    self, DecisionLevel, DecisionSource, LaneId, LanePhasePlanned, LaneTaskProgress, LaneTaskState,
+    LaneText, LanesError, LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
 };
+use crate::name::Name;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_lanes))
         .routes(routes!(read_lane))
+        .routes(routes!(plan_phase))
         .routes(routes!(list_lane_events))
 }
 
@@ -200,6 +203,47 @@ pub async fn read_lane(
 ) -> Result<Json<Lane>, HttpError> {
     let found = lanes::find(&state.db, &user.id, &query.organization, &lane).await?;
     Ok(Json(found.into()))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewPhase {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    organization: OrganizationId,
+    #[schema(value_type = String, example = "Delete the old flow")]
+    name: Name,
+    #[schema(value_type = String, example = "No command of the old flow is left")]
+    done_when: LaneText,
+}
+
+#[utoipa::path(
+    post,
+    path = "/lanes/{lane}/phases",
+    description = "Plans the next phase of the lane: Tenport gives it the next number and writes lane.phase_planned, so two clients that plan at once get two numbers",
+    security(("bearer" = [])),
+    params(("lane" = String, Path, description = "The lane id, such as thin-tenbox")),
+    request_body = NewPhase,
+    responses(
+        (status = CREATED, description = "The phase is planned: the lane.phase_planned that Tenport wrote, with its number", body = LanePhasePlanned),
+        (status = BAD_REQUEST, description = "Not a lane id or an organization id, an empty name or done_when, or one that is too long", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "The lane is closed", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn plan_phase(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(lane): Path<LaneId>,
+    Json(body): Json<NewPhase>,
+) -> Result<(StatusCode, Json<LanePhasePlanned>), HttpError> {
+    let new = lanes::NewPhase {
+        organization: body.organization,
+        lane,
+        name: body.name,
+        done_when: body.done_when,
+    };
+    let planned = lanes::plan_phase(&state.db, &user.id, new).await?;
+    Ok((StatusCode::CREATED, Json(planned)))
 }
 
 #[utoipa::path(

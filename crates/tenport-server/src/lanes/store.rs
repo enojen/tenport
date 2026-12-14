@@ -629,3 +629,18 @@ pub async fn list_projects_of_lane(
     .fetch_all(executor)
     .await
 }
+
+pub async fn next_phase_number(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<PhaseNumber, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select coalesce(max(phase), 0) + 1 as "phase!: PhaseNumber" from lane_phases
+           where organization_id = ? and lane_id = ?"#,
+        organization,
+        lane,
+    )
+    .fetch_one(executor)
+    .await
+}
