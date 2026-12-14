@@ -1129,6 +1129,183 @@ async fn every_other_event_of_a_closed_lane_is_refused() {
     }
 }
 
+async fn add_lane_task(server: &TestServer, org: &Org, fields: Value) -> reqwest::Response {
+    let mut body =
+        json!({ "organization": org.organization, "phase": 1, "project_name": "Tenport" });
+    body.as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    reqwest::Client::new()
+        .post(server.url(&format!("/lanes/{LANE}/tasks")))
+        .bearer_auth(org.token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_new_lane_task_is_written_in_the_tracker_and_added_to_the_phase_in_one_call() {
+    let server = TestServer::start().await;
+    let org = org_with_clickup_tracker(&server).await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    let response = add_lane_task(
+        &server,
+        &org,
+        json!({ "title": "Made in the lane", "description": "Why" }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let added: Value = response.json().await.unwrap();
+    let lane = read_lane(&server, &org).await;
+    let task = &lane["phases"][0]["tasks"][0];
+    assert_eq!(server.clickup.created().len(), 1);
+    assert_eq!(added["project"], org.project);
+    assert_eq!(added["phase"], 1);
+    assert_eq!(task["task"], added["task"]);
+    assert_eq!(task["title"], "Made in the lane");
+    assert_eq!(task["url"], added["url"]);
+}
+
+#[tokio::test]
+async fn a_task_that_exists_is_added_to_the_phase_by_its_project_name() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    let response = add_lane_task(&server, &org, json!({ "task": "T-7" })).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let added: Value = response.json().await.unwrap();
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(
+        added,
+        json!({ "project": org.project, "task": "T-7", "url": null, "phase": 1 })
+    );
+    assert_eq!(lane["phases"][0]["tasks"][0]["task"], "T-7");
+}
+
+#[tokio::test]
+async fn a_finished_or_a_missing_phase_writes_nothing_in_the_tracker() {
+    let server = TestServer::start().await;
+    let org = org_with_clickup_tracker(&server).await;
+    let finished = lane_event(
+        &org,
+        "lane.phase_finished",
+        json!({ "phase": 1, "evidence": "done" }),
+    );
+    let started = lane_event(&org, "lane.phase_started", json!({ "phase": 1 }));
+    post_ok(
+        &server,
+        &org,
+        vec![opened(&org), planned(&org, 1), started, finished],
+    )
+    .await;
+    let new_task = json!({ "title": "Too late", "description": "Why" });
+    let in_finished = add_lane_task(&server, &org, new_task.clone()).await;
+    let mut in_missing = new_task;
+    in_missing["phase"] = json!(4);
+    let in_missing = add_lane_task(&server, &org, in_missing).await;
+    assert_eq!(in_finished.status(), StatusCode::CONFLICT);
+    assert!(
+        in_finished
+            .text()
+            .await
+            .unwrap()
+            .contains("the phase is finished")
+    );
+    assert_eq!(in_missing.status(), StatusCode::CONFLICT);
+    assert!(
+        in_missing
+            .text()
+            .await
+            .unwrap()
+            .contains("the lane has no such phase")
+    );
+    assert!(server.clickup.created().is_empty());
+}
+
+#[tokio::test]
+async fn a_lane_task_with_an_unknown_project_name_or_both_task_and_title_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
+    let unknown = add_lane_task(
+        &server,
+        &org,
+        json!({ "project_name": "Other", "task": "T-7" }),
+    )
+    .await;
+    let both = add_lane_task(&server, &org, json!({ "task": "T-7", "title": "T" })).await;
+    let neither = add_lane_task(&server, &org, json!({})).await;
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        unknown
+            .text()
+            .await
+            .unwrap()
+            .contains("no project named Other")
+    );
+    assert_eq!(both.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(neither.status(), StatusCode::BAD_REQUEST);
+}
+
+async fn order(server: &TestServer, org: &Org, fields: Value) -> reqwest::Response {
+    let mut body = json!({
+        "organization": org.organization,
+        "project_name": "Tenport",
+        "task": "T-2",
+        "on_project_name": "Tenport",
+        "on_task": "T-1",
+    });
+    body.as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    reqwest::Client::new()
+        .post(server.url(&format!("/lanes/{LANE}/task-orders")))
+        .bearer_auth(org.token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_task_order_is_added_and_removed_by_project_names() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let records = vec![
+        opened(&org),
+        planned(&org, 1),
+        task_added(&org, 1, "T-1"),
+        task_added(&org, 1, "T-2"),
+    ];
+    post_ok(&server, &org, records).await;
+    let added = order(&server, &org, json!({})).await;
+    assert_eq!(added.status(), StatusCode::OK);
+    let added: Value = added.json().await.unwrap();
+    let waiting = read_lane(&server, &org).await;
+    let removed = order(&server, &org, json!({ "removed": true })).await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let after_removal = read_lane(&server, &org).await;
+    assert_eq!(
+        added,
+        json!({ "project": org.project, "task": "T-2", "on_project": org.project, "on_task": "T-1", "removed": false })
+    );
+    assert_eq!(
+        waiting["phases"][0]["tasks"][1]["after"],
+        json!([{ "project": org.project, "task": "T-1" }])
+    );
+    assert_eq!(after_removal["phases"][0]["tasks"][1]["after"], json!([]));
+}
+
+#[tokio::test]
+async fn a_task_order_with_an_unknown_project_name_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    let response = order(&server, &org, json!({ "on_project_name": "Other" })).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn the_lane_gives_the_fields_of_the_last_handoff_and_none_before_one() {
     let server = TestServer::start().await;

@@ -12,18 +12,23 @@ use super::auth::CurrentUser;
 use super::error::{HttpError, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
-use crate::accounts::OrganizationId;
+use crate::accounts::{OrganizationId, UserId};
 use crate::events::{EventId, EventsError, Positioned};
 use crate::lanes::{
     self, DecisionLevel, DecisionSource, LaneId, LanePhasePlanned, LaneTaskProgress, LaneTaskState,
     LaneText, LanesError, LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
 };
 use crate::name::Name;
+use crate::projects::ProjectId;
+use crate::tasks::{self, TaskCreated, TaskId};
+use crate::tracker::{NewTrackerTask, TrackerUrl};
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_lanes))
         .routes(routes!(read_lane))
+        .routes(routes!(add_lane_task))
+        .routes(routes!(order_lane_tasks))
         .routes(routes!(plan_phase))
         .routes(routes!(list_lane_events))
 }
@@ -203,6 +208,208 @@ pub async fn read_lane(
 ) -> Result<Json<Lane>, HttpError> {
     let found = lanes::find(&state.db, &user.id, &query.organization, &lane).await?;
     Ok(Json(found.into()))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewLaneTask {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    organization: OrganizationId,
+    #[schema(value_type = i64, example = 1)]
+    phase: PhaseNumber,
+    #[doc = "The name of the project in the organization of the lane"]
+    #[schema(value_type = String, example = "tenbox")]
+    project_name: Name,
+    #[doc = "A task that exists; give it, or title and description for a new task"]
+    #[schema(value_type = Option<String>, example = "TEN-301")]
+    task: Option<TaskId>,
+    #[doc = "The title of a new task"]
+    #[schema(value_type = Option<String>, example = "Read a task through Tenport")]
+    title: Option<Name>,
+    #[doc = "The description of a new task, written as it is"]
+    description: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AddedLaneTask {
+    project: String,
+    #[schema(example = "TEN-301")]
+    task: String,
+    #[doc = "The tracker URL of the task; none for a task that exists and whose URL Tenport does not know"]
+    url: Option<String>,
+    phase: i64,
+}
+
+#[utoipa::path(
+    post,
+    path = "/lanes/{lane}/tasks",
+    description = "Adds a task to a phase of the lane and writes lane.task_added. With title and description it first writes a new task in the tracker of the project, as POST /tasks does; with task it adds a task that exists and writes nothing in the tracker. The phase and the project are checked before the tracker is written",
+    security(("bearer" = [])),
+    params(("lane" = String, Path, description = "The lane id, such as thin-tenbox")),
+    request_body = NewLaneTask,
+    responses(
+        (status = CREATED, description = "The task is in the phase", body = AddedLaneTask),
+        (status = BAD_REQUEST, description = "Not a lane id, an organization id or a phase number; both task and title, or neither; no project of that name in the organization, or more than one", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "The lane is closed, the lane has no such phase or the phase is finished, the task is in a lane already, or the project has no tracker", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_GATEWAY, description = "The tracker did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn add_lane_task(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(lane): Path<LaneId>,
+    Json(body): Json<NewLaneTask>,
+) -> Result<(StatusCode, Json<AddedLaneTask>), HttpError> {
+    let place = lanes::LaneTaskPlace {
+        organization: body.organization,
+        lane,
+        phase: body.phase,
+        project_name: body.project_name,
+    };
+    let wanted = wanted_task(body.task, body.title, body.description)?;
+    let project = lanes::find_task_project(&state.db, &user.id, &place).await?;
+    let (task, url) = match wanted {
+        WantedTask::Existing(task) => {
+            let url = lanes::find_task_url(&state.db, &project, &task).await?;
+            (task, url.map(String::from))
+        }
+        WantedTask::New(new) => open_tracker_task(&state, &user.id, &project, new).await?,
+    };
+    let added = lanes::LaneTaskAdded {
+        organization: place.organization,
+        lane: place.lane,
+        phase: place.phase,
+        project,
+        task,
+    };
+    let added = lanes::add_task(&state.db, &user.id, added).await?;
+    let answer = AddedLaneTask {
+        project: added.project.into(),
+        task: added.task.into(),
+        url,
+        phase: added.phase.get(),
+    };
+    Ok((StatusCode::CREATED, Json(answer)))
+}
+
+enum WantedTask {
+    Existing(TaskId),
+    New(NewTrackerTask),
+}
+
+fn wanted_task(
+    task: Option<TaskId>,
+    title: Option<Name>,
+    description: Option<String>,
+) -> Result<WantedTask, HttpError> {
+    match (task, title) {
+        (Some(task), None) => Ok(WantedTask::Existing(task)),
+        (None, Some(title)) => Ok(WantedTask::New(NewTrackerTask::new(
+            title,
+            description.unwrap_or_default(),
+            Vec::new(),
+            false,
+        ))),
+        _ => Err(HttpError::BadRequest(
+            "give task for a task that exists, or title and description for a new one".to_owned(),
+        )),
+    }
+}
+
+async fn open_tracker_task(
+    state: &AppState,
+    user: &UserId,
+    project: &ProjectId,
+    new: NewTrackerTask,
+) -> Result<(TaskId, Option<String>), HttpError> {
+    let created = state
+        .trackers
+        .create_task(&state.db, user, project, &new)
+        .await?;
+    let task = TaskId::parse(&created.id).map_err(HttpError::internal)?;
+    if let Ok(url) = TrackerUrl::parse(&created.url) {
+        let written = TaskCreated {
+            project: project.clone(),
+            task: task.clone(),
+            title: new.title.clone(),
+            url,
+        };
+        tasks::record_created(&state.db, user, written).await?;
+    }
+    Ok((task, Some(created.url)))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewTaskOrder {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    organization: OrganizationId,
+    #[doc = "The project of the task that waits, by its name"]
+    #[schema(value_type = String, example = "tenbox")]
+    project_name: Name,
+    #[doc = "The task that waits"]
+    #[schema(value_type = String, example = "TEN-302")]
+    task: TaskId,
+    #[doc = "The project of the task that is waited for, by its name"]
+    #[schema(value_type = String, example = "tenport")]
+    on_project_name: Name,
+    #[doc = "The task that is waited for"]
+    #[schema(value_type = String, example = "TEN-301")]
+    on_task: TaskId,
+    #[doc = "true writes lane.task_after_removed, else lane.task_after_added"]
+    #[serde(default)]
+    removed: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TaskOrder {
+    project: String,
+    #[schema(example = "TEN-302")]
+    task: String,
+    on_project: String,
+    #[schema(example = "TEN-301")]
+    on_task: String,
+    removed: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/lanes/{lane}/task-orders",
+    description = "Sets the order of two tasks of the lane by the names of their projects: lane.task_after_added (the task waits for the task on), or lane.task_after_removed with removed",
+    security(("bearer" = [])),
+    params(("lane" = String, Path, description = "The lane id, such as thin-tenbox")),
+    request_body = NewTaskOrder,
+    responses(
+        (status = OK, description = "The order is written, with the project ids", body = TaskOrder),
+        (status = BAD_REQUEST, description = "Not a lane id, an organization id or a task id; no project of that name in the organization, or more than one", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "The lane is closed, a task is not in the lane, the order exists already (or none to remove), or it makes a cycle", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn order_lane_tasks(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(lane): Path<LaneId>,
+    Json(body): Json<NewTaskOrder>,
+) -> Result<Json<TaskOrder>, HttpError> {
+    let order = lanes::NamedTaskOrder {
+        organization: body.organization,
+        lane,
+        project_name: body.project_name,
+        task: body.task,
+        on_project_name: body.on_project_name,
+        on_task: body.on_task,
+        removed: body.removed,
+    };
+    let after = lanes::order_tasks(&state.db, &user.id, order).await?;
+    Ok(Json(TaskOrder {
+        project: after.project.into(),
+        task: after.task.into(),
+        on_project: after.on_project.into(),
+        on_task: after.on_task.into(),
+        removed: body.removed,
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -402,6 +609,10 @@ impl From<LanesError> for HttpError {
         match error {
             LanesError::NotMember { .. } => Self::Forbidden(error.to_string()),
             LanesError::NotFound { .. } => Self::NotFound(error.to_string()),
+            LanesError::Refused { .. } => Self::Conflict(error.to_string()),
+            LanesError::NoProject { .. } | LanesError::ProjectNameTaken { .. } => {
+                Self::BadRequest(error.to_string())
+            }
             LanesError::Events(EventsError::Conflict { .. }) => {
                 Self::EventConflict(error.to_string())
             }
