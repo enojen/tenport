@@ -20,7 +20,7 @@ const LOOPBACK: &str = "127.0.0.1";
 const DATABASE_VOLUME: &str = "try-database";
 const POD_KIND: &str = "Pod";
 const SERVICE_KIND: &str = "Service";
-const NETWORK_POLICY_KIND: &str = "NetworkPolicy";
+pub(super) const NETWORK_POLICY_KIND: &str = "NetworkPolicy";
 
 pub struct ProjectRuntimePlan<'a> {
     pub project: &'a ProjectService,
@@ -59,7 +59,7 @@ impl RunTemplate {
     }
 }
 
-async fn read_documents(path: &Path) -> Result<Vec<Value>, TemplateError> {
+pub(super) async fn read_documents(path: &Path) -> Result<Vec<Value>, TemplateError> {
     let text = tokio::fs::read_to_string(path)
         .await
         .map_err(|source| TemplateError::Read {
@@ -69,7 +69,7 @@ async fn read_documents(path: &Path) -> Result<Vec<Value>, TemplateError> {
     serde_saphyr::from_multiple(&text).map_err(|error| invalid(path, error))
 }
 
-fn take_of_kind(
+pub(super) fn take_of_kind(
     documents: &mut Vec<Value>,
     kind: &str,
     path: &Path,
@@ -81,7 +81,10 @@ fn take_of_kind(
     Ok(documents.remove(found))
 }
 
-fn from_value<T: DeserializeOwned>(value: Value, path: &Path) -> Result<T, TemplateError> {
+pub(super) fn from_value<T: DeserializeOwned>(
+    value: Value,
+    path: &Path,
+) -> Result<T, TemplateError> {
     serde_json::from_value(value).map_err(|error| invalid(path, error))
 }
 

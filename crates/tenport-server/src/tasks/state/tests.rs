@@ -659,10 +659,6 @@ fn the_next_step_is_try_after_a_green_full_check_with_scenarios_until_a_try_run_
         NextStep::Try
     );
     assert_eq!(
-        fold(&[gate(SHA), green.clone(), written.clone()]).next_step(false),
-        NextStep::PrWorker
-    );
-    assert_eq!(
         step_of(&[gate(SHA), green.clone(), no_try()]),
         NextStep::PrWorker
     );
@@ -675,6 +671,29 @@ fn the_next_step_is_try_after_a_green_full_check_with_scenarios_until_a_try_run_
         step_of(&[gate(SHA), green, written, try_run(SHA, true, &[])]),
         NextStep::PrWorker
     );
+}
+
+#[test]
+fn without_a_full_check_the_try_rules_follow_the_gate() {
+    let written = scenarios(&["s"]);
+    let next = |events: &[Reported]| fold(events).next_step(false);
+    assert_eq!(next(&[gate(SHA), written.clone()]), NextStep::Try);
+    assert_eq!(next(&[written.clone(), gate(SHA)]), NextStep::Try);
+    assert_eq!(next(&[gate(SHA), no_try()]), NextStep::PrWorker);
+    assert_eq!(next(&[gate(SHA)]), NextStep::PrWorker);
+    let red = [gate(SHA), written.clone(), try_run(SHA, false, &["e"])];
+    assert_eq!(next(&red), NextStep::Worker);
+    let green = [gate(SHA), written.clone(), try_run(SHA, true, &[])];
+    assert_eq!(next(&green), NextStep::PrWorker);
+    let second = [
+        gate(SHA),
+        written.clone(),
+        try_run(SHA, false, &["e"]),
+        gate(OTHER),
+    ];
+    assert_eq!(next(&second), NextStep::Try);
+    let second_red = with(&second, &[try_run(OTHER, false, &["e"])]);
+    assert_eq!(next(&second_red), NextStep::PrWorker);
 }
 
 #[test]

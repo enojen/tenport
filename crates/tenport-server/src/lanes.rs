@@ -6,6 +6,7 @@ mod tests;
 
 use std::collections::HashSet;
 
+use serde_json::{Map, Value};
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 
@@ -21,9 +22,10 @@ use crate::tasks::TaskId;
 pub use model::{
     DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
     LaneDecisionTask, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
-    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
-    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
+    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject,
+    LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved,
+    LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
+    PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -138,6 +140,8 @@ pub async fn find(
     let tasks = store::list_tasks_of_lane(db, organization, lane).await?;
     let orders = store::list_task_after_of_lane(db, organization, lane).await?;
     let decisions = store::list_decisions_of_lane(db, organization, lane).await?;
+    let handoff = store::find_last_handoff(db, organization, lane).await?;
+    let projects = store::list_projects_of_lane(db, organization, lane).await?;
     Ok(Lane {
         organization: organization.clone(),
         id: lane.clone(),
@@ -150,7 +154,24 @@ pub async fn find(
             .map(|phase| phase_with_tasks(phase, &tasks, &orders))
             .collect(),
         decisions: decisions.into_iter().map(lane_decision).collect(),
+        handoff: handoff.as_deref().and_then(handoff_fields),
+        projects: projects.into_iter().map(lane_project).collect(),
     })
+}
+
+fn handoff_fields(body: &str) -> Option<Map<String, Value>> {
+    match serde_json::from_str(body).ok()? {
+        LanesEvent::HandoffWritten(written) => Some(written.fields),
+        _ => None,
+    }
+}
+
+fn lane_project(row: store::LaneProjectRow) -> LaneProject {
+    LaneProject {
+        id: row.id,
+        name: row.name,
+        repo: row.repo,
+    }
 }
 
 fn lane_decision(row: store::DecisionRow) -> LaneDecision {

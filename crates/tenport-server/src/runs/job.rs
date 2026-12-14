@@ -11,7 +11,8 @@ use time::OffsetDateTime;
 use super::compose::{BackingService, Healthcheck};
 use super::manifest::Manifest;
 use super::model::{ClassName, RunKind};
-use super::{NewCheckRun, NewProjectRuntime, NewWorkerAgent, ProjectRuntimeImages};
+use super::try_agent::ReadyRuntime;
+use super::{NewCheckRun, NewProjectRuntime, NewTryAgent, NewWorkerAgent, ProjectRuntimeImages};
 use crate::agents::AgentId;
 use crate::cluster::{KIND_LABEL, MANAGED_BY_LABEL, MANAGER};
 use crate::projects::Project;
@@ -61,6 +62,9 @@ pub struct TemplateFields {
     pub build_image: String,
     pub sidecar_image: String,
     pub project_port: String,
+    pub address: String,
+    pub sidecar: String,
+    pub prompt: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -181,6 +185,9 @@ pub(super) fn placeholders(
         ("__BUILD_IMAGE__", fields.build_image.clone()),
         ("__SIDECAR_IMAGE__", fields.sidecar_image.clone()),
         ("__PROJECT_PORT__", fields.project_port.clone()),
+        ("__ADDRESS__", fields.address.clone()),
+        ("__SIDECAR__", fields.sidecar.clone()),
+        ("__PROMPT__", fields.prompt.clone()),
     ]
 }
 
@@ -375,6 +382,24 @@ pub fn project_runtime_fields(
     }
 }
 
+pub fn try_agent_fields(
+    project: &Project,
+    new: &NewTryAgent,
+    runtime: &ReadyRuntime,
+    agent: &AgentId,
+    image: &str,
+    now: OffsetDateTime,
+) -> TemplateFields {
+    TemplateFields {
+        agent_id: agent.to_string(),
+        sha: new.sha.as_str().to_owned(),
+        address: runtime.address.clone(),
+        sidecar: runtime.sidecar.clone(),
+        prompt: new.prompt.clone(),
+        ..common_fields(project, &new.task, &new.class, image, now)
+    }
+}
+
 fn common_fields(
     project: &Project,
     task: &TaskId,
@@ -404,6 +429,9 @@ fn common_fields(
         build_image: String::new(),
         sidecar_image: String::new(),
         project_port: String::new(),
+        address: String::new(),
+        sidecar: String::new(),
+        prompt: String::new(),
     }
 }
 

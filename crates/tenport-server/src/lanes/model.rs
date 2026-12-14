@@ -5,7 +5,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::OrganizationId;
 use crate::name::{Name, parsed_text};
-use crate::projects::ProjectId;
+use crate::projects::{ProjectId, Repo};
 use crate::tasks::TaskId;
 use crate::tracker::TrackerUrl;
 
@@ -381,6 +381,15 @@ pub struct Lane {
     pub close_reason: Option<LaneText>,
     pub phases: Vec<Phase>,
     pub decisions: Vec<LaneDecision>,
+    pub handoff: Option<Map<String, Value>>,
+    pub projects: Vec<LaneProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneProject {
+    pub id: ProjectId,
+    pub name: Name,
+    pub repo: Repo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

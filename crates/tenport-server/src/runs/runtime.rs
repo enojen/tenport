@@ -114,7 +114,11 @@ impl Runs {
             .delete_project_runtime(&PodName::from(&run.name))
             .await?;
         if run.finished.is_none() {
-            self.finish(db, run, Finish::stopped()).await?;
+            let removed_on_request = Finish {
+                phase: FinishedPhase::Succeeded,
+                ..Finish::stopped()
+            };
+            self.finish(db, run, removed_on_request).await?;
         }
         Ok(())
     }
