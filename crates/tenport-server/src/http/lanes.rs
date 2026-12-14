@@ -1,6 +1,7 @@
 use axum::extract::{OriginalUri, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -14,8 +15,8 @@ use super::page::{Page, PageQuery, Paged};
 use crate::accounts::{OrganizationId, UserId};
 use crate::events::{EventId, EventsError, Positioned};
 use crate::lanes::{
-    self, DecisionLevel, DecisionSource, LaneId, LaneTaskProgress, LaneTaskState, LanesError,
-    LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
+    self, DecisionLevel, DecisionSource, LaneId, LanePhasePlanned, LaneTaskProgress, LaneTaskState,
+    LaneText, LanesError, LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
 };
 use crate::name::Name;
 use crate::projects::ProjectId;
@@ -28,6 +29,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(read_lane))
         .routes(routes!(add_lane_task))
         .routes(routes!(order_lane_tasks))
+        .routes(routes!(plan_phase))
         .routes(routes!(list_lane_events))
 }
 
@@ -57,6 +59,20 @@ pub struct Lane {
     phases: Vec<Phase>,
     #[doc = "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane"]
     decisions: Vec<LaneDecision>,
+    #[doc = "The fields of the last lane.handoff_written, such as summary, next, traps and open_questions; none before the first handoff"]
+    #[schema(value_type = Option<Object>)]
+    handoff: Option<Map<String, Value>>,
+    #[doc = "The projects that have a task in the lane, by name"]
+    projects: Vec<LaneProject>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LaneProject {
+    id: String,
+    #[schema(example = "tenbox")]
+    name: String,
+    #[schema(example = "enojen/tenbox")]
+    repo: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -178,7 +194,7 @@ pub async fn list_lanes(
     security(("bearer" = [])),
     params(("lane" = String, Path, description = "The lane id, such as thin-tenbox"), LaneOrganization),
     responses(
-        (status = OK, description = "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`", body = Lane),
+        (status = OK, description = "The lane: its goal, its phases in order, each with its tasks, the fields of its last handoff and the projects of its tasks with their repos. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`", body = Lane),
         (status = BAD_REQUEST, description = "Not a lane id or an organization id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
@@ -396,6 +412,47 @@ pub async fn order_lane_tasks(
     }))
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct NewPhase {
+    #[schema(value_type = String, example = "o-k3x9qa")]
+    organization: OrganizationId,
+    #[schema(value_type = String, example = "Delete the old flow")]
+    name: Name,
+    #[schema(value_type = String, example = "No command of the old flow is left")]
+    done_when: LaneText,
+}
+
+#[utoipa::path(
+    post,
+    path = "/lanes/{lane}/phases",
+    description = "Plans the next phase of the lane: Tenport gives it the next number and writes lane.phase_planned, so two clients that plan at once get two numbers",
+    security(("bearer" = [])),
+    params(("lane" = String, Path, description = "The lane id, such as thin-tenbox")),
+    request_body = NewPhase,
+    responses(
+        (status = CREATED, description = "The phase is planned: the lane.phase_planned that Tenport wrote, with its number", body = LanePhasePlanned),
+        (status = BAD_REQUEST, description = "Not a lane id or an organization id, an empty name or done_when, or one that is too long", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the organization", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The organization has no such lane", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "The lane is closed", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn plan_phase(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(lane): Path<LaneId>,
+    Json(body): Json<NewPhase>,
+) -> Result<(StatusCode, Json<LanePhasePlanned>), HttpError> {
+    let new = lanes::NewPhase {
+        organization: body.organization,
+        lane,
+        name: body.name,
+        done_when: body.done_when,
+    };
+    let planned = lanes::plan_phase(&state.db, &user.id, new).await?;
+    Ok((StatusCode::CREATED, Json(planned)))
+}
+
 #[utoipa::path(
     get,
     path = "/lanes/{lane}/events",
@@ -468,6 +525,18 @@ impl From<lanes::Lane> for Lane {
             close_reason: lane.close_reason.map(String::from),
             phases: lane.phases.into_iter().map(Phase::from).collect(),
             decisions: lane.decisions.into_iter().map(LaneDecision::from).collect(),
+            handoff: lane.handoff,
+            projects: lane.projects.into_iter().map(LaneProject::from).collect(),
+        }
+    }
+}
+
+impl From<lanes::LaneProject> for LaneProject {
+    fn from(project: lanes::LaneProject) -> Self {
+        Self {
+            id: project.id.into(),
+            name: project.name.into(),
+            repo: project.repo.into(),
         }
     }
 }

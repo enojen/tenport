@@ -6,6 +6,7 @@ mod tests;
 
 use std::collections::HashSet;
 
+use serde_json::{Map, Value};
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 
@@ -22,9 +23,10 @@ use crate::tracker::TrackerUrl;
 pub use model::{
     DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
     LaneDecisionTask, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneSummary, LaneTask,
-    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
-    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
+    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject,
+    LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved,
+    LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
+    PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -223,6 +225,51 @@ fn refused_by_lane(reason: &str) -> LanesError {
     }
 }
 
+const NOT_THE_NEXT_PHASE: &str = "the phase is not the next number of the lane";
+const NO_SUCH_LANE: &str = "the organization has no such lane";
+const PLAN_ATTEMPTS: u32 = 5;
+
+#[derive(Debug, Clone)]
+pub struct NewPhase {
+    pub organization: OrganizationId,
+    pub lane: LaneId,
+    pub name: Name,
+    pub done_when: LaneText,
+}
+
+pub async fn plan_phase(
+    db: &Db,
+    user: &UserId,
+    new: NewPhase,
+) -> Result<LanePhasePlanned, LanesError> {
+    require_member(db, user, &new.organization).await?;
+    let mut attempt = 1;
+    loop {
+        let planned = LanePhasePlanned {
+            organization: new.organization.clone(),
+            lane: new.lane.clone(),
+            phase: store::next_phase_number(db, &new.organization, &new.lane).await?,
+            name: new.name.clone(),
+            done_when: new.done_when.clone(),
+        };
+        let event = Event::Lanes(LanesEvent::PhasePlanned(planned.clone()));
+        match events::append(db, Actor::User(user.clone()), event).await {
+            Ok(_) => return Ok(planned),
+            Err(error) if is_refused_for(&error, NO_SUCH_LANE) => {
+                return Err(not_found(&new.organization, &new.lane));
+            }
+            Err(error) if is_refused_for(&error, NOT_THE_NEXT_PHASE) && attempt < PLAN_ATTEMPTS => {
+                attempt += 1
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn is_refused_for(error: &EventsError, expected: &str) -> bool {
+    matches!(error, EventsError::Refused { reason, .. } if reason == expected)
+}
+
 pub async fn find(
     db: &Db,
     user: &UserId,
@@ -237,6 +284,8 @@ pub async fn find(
     let tasks = store::list_tasks_of_lane(db, organization, lane).await?;
     let orders = store::list_task_after_of_lane(db, organization, lane).await?;
     let decisions = store::list_decisions_of_lane(db, organization, lane).await?;
+    let handoff = store::find_last_handoff(db, organization, lane).await?;
+    let projects = store::list_projects_of_lane(db, organization, lane).await?;
     Ok(Lane {
         organization: organization.clone(),
         id: lane.clone(),
@@ -249,7 +298,24 @@ pub async fn find(
             .map(|phase| phase_with_tasks(phase, &tasks, &orders))
             .collect(),
         decisions: decisions.into_iter().map(lane_decision).collect(),
+        handoff: handoff.as_deref().and_then(handoff_fields),
+        projects: projects.into_iter().map(lane_project).collect(),
     })
+}
+
+fn handoff_fields(body: &str) -> Option<Map<String, Value>> {
+    match serde_json::from_str(body).ok()? {
+        LanesEvent::HandoffWritten(written) => Some(written.fields),
+        _ => None,
+    }
+}
+
+fn lane_project(row: store::LaneProjectRow) -> LaneProject {
+    LaneProject {
+        id: row.id,
+        name: row.name,
+        repo: row.repo,
+    }
 }
 
 fn lane_decision(row: store::DecisionRow) -> LaneDecision {
@@ -413,14 +479,14 @@ pub(crate) async fn apply(
         return refuse_unless(inserted, "the lane exists already");
     }
     let lane = store::find_lane(&mut *conn, event.organization(), event.lane()).await?;
-    let lane = lane.ok_or_else(|| refused("the organization has no such lane"))?;
+    let lane = lane.ok_or_else(|| refused(NO_SUCH_LANE))?;
     refuse_unless(lane.closed_at.is_none(), "the lane is closed")?;
     match event {
         LanesEvent::LaneOpened(_) => Ok(()),
         LanesEvent::LaneClosed(closed) => apply_lane_closed(conn, closed, stamp).await,
         LanesEvent::PhasePlanned(planned) => refuse_unless(
             store::insert_phase(conn, planned, stamp).await?,
-            "the phase is not the next number of the lane",
+            NOT_THE_NEXT_PHASE,
         ),
         LanesEvent::PhaseStarted(started) => refuse_unless(
             store::update_phase_started(conn, started, stamp).await?,

@@ -8,6 +8,7 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, ready};
 use futures::io::{AsyncRead, AsyncReadExt, BufReader, Cursor};
 use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::api::networking::v1::NetworkPolicy;
 
 use super::Cluster;
 use super::model::{
@@ -25,6 +26,7 @@ pub struct FakeCluster {
     project_runtimes: Mutex<BTreeMap<PodName, FakeProjectRuntime>>,
     secrets: Mutex<BTreeMap<SecretName, SecretData>>,
     secret_owners: Mutex<BTreeMap<SecretName, CreatedJob>>,
+    job_network_policies: Mutex<Vec<(NetworkPolicy, CreatedJob)>>,
     scales: Mutex<BTreeMap<StatefulSetRef, u32>>,
     scale_writes: Mutex<Vec<u32>>,
     scale_broken: Mutex<bool>,
@@ -120,6 +122,10 @@ impl FakeCluster {
             fake.ready = false;
             fake.reason = reason.map(str::to_owned);
         }
+    }
+
+    pub fn job_network_policies(&self) -> Vec<(NetworkPolicy, CreatedJob)> {
+        lock(&self.job_network_policies).clone()
     }
 
     pub fn secret(&self, name: &SecretName) -> Option<SecretData> {
@@ -347,6 +353,15 @@ impl Cluster for FakeCluster {
             lock(&self.scale_writes).push(replicas);
         });
         ready(written).boxed()
+    }
+
+    fn create_job_network_policy<'a>(
+        &'a self,
+        policy: NetworkPolicy,
+        owner: &'a CreatedJob,
+    ) -> BoxFuture<'a, Result<(), ClusterError>> {
+        lock(&self.job_network_policies).push((policy, owner.clone()));
+        ready(Ok(())).boxed()
     }
 
     fn create_job_secret<'a>(

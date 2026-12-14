@@ -858,6 +858,13 @@
           "goal": {
             "type": "string"
           },
+          "handoff": {
+            "description": "The fields of the last lane.handoff_written, such as summary, next, traps and open_questions; none before the first handoff",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "id": {
             "example": "thin-tenbox",
             "type": "string"
@@ -875,6 +882,13 @@
               "$ref": "#/components/schemas/Phase"
             },
             "type": "array"
+          },
+          "projects": {
+            "description": "The projects that have a task in the lane, by name",
+            "items": {
+              "$ref": "#/components/schemas/LaneProject"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -883,7 +897,8 @@
           "goal",
           "opened_at",
           "phases",
-          "decisions"
+          "decisions",
+          "projects"
         ],
         "type": "object"
       },
@@ -1152,6 +1167,27 @@
           "organization",
           "lane",
           "phase"
+        ],
+        "type": "object"
+      },
+      "LaneProject": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "example": "tenbox",
+            "type": "string"
+          },
+          "repo": {
+            "example": "enojen/tenbox",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "repo"
         ],
         "type": "object"
       },
@@ -1842,6 +1878,28 @@
         ],
         "type": "object"
       },
+      "NewPhase": {
+        "properties": {
+          "done_when": {
+            "example": "No command of the old flow is left",
+            "type": "string"
+          },
+          "name": {
+            "example": "Delete the old flow",
+            "type": "string"
+          },
+          "organization": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization",
+          "name",
+          "done_when"
+        ],
+        "type": "object"
+      },
       "NewProject": {
         "properties": {
           "name": {
@@ -2096,6 +2154,22 @@
           },
           "project": {
             "type": "string"
+          },
+          "prompt": {
+            "description": "Only a try agent: the text of its first prompt.",
+            "example": "Try the running project of task TEN-301. Run `tenbox try show TEN-301` first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime": {
+            "description": "Only a try agent: the name of the project runtime run of the same task that it calls.",
+            "example": "project-runtime-ten-301-1213-101500",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "setup": {
             "type": "string"
@@ -3123,7 +3197,8 @@
         "enum": [
           "worker-agent",
           "check-run",
-          "project-runtime"
+          "project-runtime",
+          "try-agent"
         ],
         "type": "string"
       },
@@ -5452,7 +5527,7 @@
                 }
               }
             },
-            "description": "The lane: its goal and its phases in order, each with its tasks. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
+            "description": "The lane: its goal, its phases in order, each with its tasks, the fields of its last handoff and the projects of its tasks with their repos. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
           },
           "400": {
             "content": {
@@ -5588,6 +5663,99 @@
               }
             },
             "description": "The user is not a member of the organization"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lanes/{lane}/phases": {
+      "post": {
+        "description": "Plans the next phase of the lane: Tenport gives it the next number and writes lane.phase_planned, so two clients that plan at once get two numbers",
+        "operationId": "plan_phase",
+        "parameters": [
+          {
+            "description": "The lane id, such as thin-tenbox",
+            "in": "path",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPhase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanePhasePlanned"
+                }
+              }
+            },
+            "description": "The phase is planned: the lane.phase_planned that Tenport wrote, with its number"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a lane id or an organization id, an empty name or done_when, or one that is too long"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the organization"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization has no such lane"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The lane is closed"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -7983,7 +8151,7 @@
                 }
               }
             },
-            "description": "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events"
+            "description": "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. With no full checks in the manifest, the step after the gate is `try` or `pr-worker` by the same Try rules as after a green full check, never `check`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events"
           },
           "400": {
             "content": {

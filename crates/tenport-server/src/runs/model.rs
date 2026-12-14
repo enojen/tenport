@@ -87,8 +87,15 @@ impl ClassName {
     }
 }
 
+impl ClassName {
+    pub fn of_try_agent() -> Self {
+        Self(TRY_AGENT_CLASS.to_owned())
+    }
+}
+
 const CHECK_RUN_CLASS: &str = "build";
 const PROJECT_RUNTIME_CLASS: &str = "build";
+const TRY_AGENT_CLASS: &str = "build";
 
 fn is_dns_label(raw: &str) -> bool {
     let starts_well = raw.chars().next().is_some_and(|c| c.is_ascii_lowercase());
@@ -166,6 +173,7 @@ pub enum RunKind {
     WorkerAgent,
     CheckRun,
     ProjectRuntime,
+    TryAgent,
 }
 
 impl RunKind {
@@ -174,6 +182,7 @@ impl RunKind {
             Self::WorkerAgent => "worker-agent",
             Self::CheckRun => "check-run",
             Self::ProjectRuntime => "project-runtime",
+            Self::TryAgent => "try-agent",
         }
     }
 
@@ -181,6 +190,7 @@ impl RunKind {
         match label {
             None | Some("worker-agent") => Some(Self::WorkerAgent),
             Some("check-run") => Some(Self::CheckRun),
+            Some("try-agent") => Some(Self::TryAgent),
             Some(_) => None,
         }
     }
