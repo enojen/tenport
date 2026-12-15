@@ -29,6 +29,7 @@ use crate::fakes::{FakeGithub, FakeRequests};
 use crate::pull_requests::PullRequests;
 use crate::run_credentials::{InjectorToken, RunCredentials};
 use crate::runs::Runs;
+use crate::steps::Steps;
 use crate::tracker::Trackers;
 
 pub use limits::{Limiter, Limits};
@@ -39,6 +40,7 @@ pub struct AppState {
     pub db: Db,
     pub cluster: Arc<dyn Cluster>,
     pub runs: Arc<Runs>,
+    pub steps: Arc<Steps>,
     pub run_credentials: Arc<RunCredentials>,
     pub trackers: Arc<Trackers>,
     pub pull_requests: Arc<PullRequests>,

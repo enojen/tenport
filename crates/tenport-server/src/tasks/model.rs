@@ -3,11 +3,12 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use super::state::NextStep;
 use crate::events::EventId;
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
 use crate::pull_requests::{CiResult, PullRequestNumber};
-use crate::runs::Branch;
+use crate::runs::{Branch, RunName};
 use crate::tracker::TrackerUrl;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
@@ -87,6 +88,10 @@ pub enum TasksEvent {
     TryScenarioFinished(TryScenarioFinished),
     #[serde(rename = "runtime.failed")]
     RuntimeFailed(RuntimeFailed),
+    #[serde(rename = "step.run_started")]
+    StepRunStarted(StepRunStarted),
+    #[serde(rename = "step.run_failed")]
+    StepRunFailed(StepRunFailed),
     #[serde(rename = "pr.opened")]
     PrOpened(PrOpened),
     #[serde(rename = "pr.ready_for_review")]
@@ -120,6 +125,14 @@ impl TasksEvent {
         matches!(self, Self::TryScenarioFinished(_) | Self::TryFinished(_))
     }
 
+    pub fn ends_a_step(&self) -> bool {
+        match self {
+            Self::GatePassed(_) | Self::TryFinished(_) | Self::RuntimeFailed(_) => true,
+            Self::CheckFinished(check) => check.tier == Some(CheckTier::Full),
+            _ => false,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::TaskCreated(_) => "task.created",
@@ -143,6 +156,8 @@ impl TasksEvent {
             Self::TryLogsRead(_) => "try.logs_read",
             Self::TryScenarioFinished(_) => "try.scenario_finished",
             Self::RuntimeFailed(_) => "runtime.failed",
+            Self::StepRunStarted(_) => "step.run_started",
+            Self::StepRunFailed(_) => "step.run_failed",
             Self::PrOpened(_) => "pr.opened",
             Self::PrReadyForReview(_) => "pr.ready_for_review",
             Self::PrCiFinished(_) => "pr.ci_finished",
@@ -186,6 +201,8 @@ impl TasksEvent {
             | Self::TryLogsRead(TryLogsRead { project, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { project, .. })
             | Self::RuntimeFailed(RuntimeFailed { project, .. })
+            | Self::StepRunStarted(StepRunStarted { project, .. })
+            | Self::StepRunFailed(StepRunFailed { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
             | Self::PrReadyForReview(PrReadyForReview { project, .. })
             | Self::PrCiFinished(PrCiFinished { project, .. })
@@ -251,6 +268,8 @@ impl TasksEvent {
             | Self::TryLogsRead(TryLogsRead { task, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { task, .. })
             | Self::RuntimeFailed(RuntimeFailed { task, .. })
+            | Self::StepRunStarted(StepRunStarted { task, .. })
+            | Self::StepRunFailed(StepRunFailed { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
             | Self::PrReadyForReview(PrReadyForReview { task, .. })
             | Self::PrCiFinished(PrCiFinished { task, .. })
@@ -311,6 +330,27 @@ pub enum RunsOn {
     #[default]
     Local,
     Cluster,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StepRunStarted {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    pub step: NextStep,
+    #[schema(value_type = String, example = "check-run-ten-301-1213-101500")]
+    pub run: RunName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StepRunFailed {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    pub step: NextStep,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

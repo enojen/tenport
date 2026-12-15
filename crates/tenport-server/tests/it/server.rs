@@ -17,6 +17,7 @@ use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{Buildkit, ProjectRuntimeSettings, RunTemplate, Runs};
+use tenport_server::steps::{RuntimeWait, Steps};
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
 
@@ -101,10 +102,13 @@ impl TestServer {
             run_credentials.clone(),
             pull_requests.clone(),
         );
+        let runs = Arc::new(runs);
+        let steps = Arc::new(Steps::new(runs.clone(), RUNTIME_WAIT));
         let app = router(AppState {
             db: db.clone(),
             cluster: cluster.clone(),
-            runs: Arc::new(runs),
+            runs,
+            steps,
             run_credentials,
             trackers,
             pull_requests: pull_requests.clone(),
@@ -202,6 +206,11 @@ fn runs_on(
         },
     )
 }
+
+const RUNTIME_WAIT: RuntimeWait = RuntimeWait {
+    timeout: Duration::from_secs(3),
+    poll: Duration::from_millis(20),
+};
 
 pub const BUILDKIT_IDLE: Duration = Duration::from_secs(30 * 60);
 

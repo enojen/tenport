@@ -42,6 +42,8 @@ pub struct TaskState {
     #[schema(value_type = Option<String>)]
     pub base: Option<Branch>,
     pub worktree: Option<WorktreeHead>,
+    #[serde(skip)]
+    pub started_step: Option<NextStep>,
     #[serde(flatten)]
     pub since_gate: SinceGate,
 }
@@ -215,7 +217,7 @@ impl GateGap {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum NextStep {
     #[serde(rename = "worker")]
     Worker,
@@ -315,6 +317,9 @@ pub(super) fn read<T: DeserializeOwned>(
 impl TaskState {
     pub(super) fn apply(&mut self, reported: &Reported) {
         self.keep_worktree(&reported.event);
+        if reported.event.ends_a_step() {
+            self.started_step = None;
+        }
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
             TasksEvent::SessionStarted(e) => {
@@ -367,6 +372,7 @@ impl TaskState {
                 self.apply_read(e.sha.as_ref(), &e.fields, Self::answer_card)
             }
             TasksEvent::PrOpened(_) => self.since_gate.pull_request_since_gate = true,
+            TasksEvent::StepRunStarted(started) => self.started_step = Some(started.step),
             _ => {}
         }
     }
@@ -590,6 +596,18 @@ impl Review {
     }
 }
 
+impl NextStep {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Worker => "worker",
+            Self::Check => "check",
+            Self::Try => "try",
+            Self::PrWorker => "pr-worker",
+            Self::None => "none",
+        }
+    }
+}
+
 impl TaskState {
     pub fn open_card(&self) -> Option<OpenCard> {
         let open = self.cards.iter().rev().find(|card| card.answer.is_none())?;
@@ -731,11 +749,15 @@ impl TaskState {
         })
     }
 
-    fn needs_try(&self, gate: &CommitSha) -> bool {
-        let has_scenarios = matches!(
+    pub fn has_try_scenarios(&self) -> bool {
+        matches!(
             &self.try_record,
             Some(TryRecord::Scenarios { scenarios }) if !scenarios.is_empty()
-        );
+        )
+    }
+
+    fn needs_try(&self, gate: &CommitSha) -> bool {
+        let has_scenarios = self.has_try_scenarios();
         let ran_at_gate = !self.try_written_since_last_run
             && self
                 .since_gate

@@ -76,6 +76,12 @@ dns_label!(
     "a class is lower-case letters, digits and -, as in classes.yaml"
 );
 impl ClassName {
+    pub fn of_worker_agent() -> Self {
+        Self(WORKER_AGENT_CLASS.to_owned())
+    }
+}
+
+impl ClassName {
     pub fn of_check_run() -> Self {
         Self(CHECK_RUN_CLASS.to_owned())
     }
@@ -93,6 +99,7 @@ impl ClassName {
     }
 }
 
+const WORKER_AGENT_CLASS: &str = "build";
 const CHECK_RUN_CLASS: &str = "build";
 const PROJECT_RUNTIME_CLASS: &str = "build";
 const TRY_AGENT_CLASS: &str = "build";

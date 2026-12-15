@@ -77,6 +77,8 @@ pub enum HttpError {
     #[error("{0}")]
     MachineBusy(String),
     #[error("{0}")]
+    StepAlreadyStarted(String),
+    #[error("{0}")]
     BoxNotStarted(String),
     #[error("{0}")]
     JobGone(String),
@@ -116,6 +118,7 @@ impl HttpError {
             | Self::TryFinished(_)
             | Self::TaskInProgress { .. }
             | Self::MachineBusy(_)
+            | Self::StepAlreadyStarted(_)
             | Self::BoxNotStarted(_)
             | Self::JobGone(_) => StatusCode::CONFLICT,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
@@ -194,6 +197,7 @@ impl HttpError {
             Self::TryFinished(_) => "try-finished",
             Self::TaskInProgress { .. } => "task-in-progress",
             Self::MachineBusy(_) => "machine-busy",
+            Self::StepAlreadyStarted(_) => "step-already-started",
             Self::BoxNotStarted(_) => "box-not-started",
             Self::JobGone(_) => "job-gone",
             Self::BadGateway(_) => "bad-gateway",

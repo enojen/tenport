@@ -21,8 +21,9 @@ use crate::accounts::Email;
 use crate::agents::AgentId;
 use crate::cluster::{ClusterError, LogReader};
 use crate::name::Name;
-use crate::projects::ProjectId;
+use crate::projects::{self, ProjectId};
 use crate::runs::{self, Branch, ClassName, Command, RunKind, RunName, RunPhase, RunsError};
+use crate::steps::{StepTask, StepsError};
 use crate::tasks::{CommitSha, TaskId};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -105,7 +106,7 @@ pub struct Run {
         (status = BAD_REQUEST, description = "The body is not a valid run: an unknown command, class or service, a field the kind does not take or needs, or a tenbox.yaml at the sha of a check run that is missing, not valid or has no full tier; or the user has no agent (code no-agent); for a project runtime also a compose.yaml outside the supported subset or with no project, or a Tenport without TENPORT_REGISTRY or TENPORT_TRY_SIDECAR_IMAGE", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token names another task or project", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "The run names an agent the user does not have", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "A Job of the task still runs (code machine-busy)", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "A Job of the task still runs (code machine-busy), or Tenport started the run of this step of a cluster task itself (code step-already-started)", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn start_run(
@@ -113,7 +114,18 @@ pub async fn start_run(
     caller: Caller,
     Json(body): Json<NewRun>,
 ) -> Result<(StatusCode, Json<Run>), HttpError> {
+    let kind = body.kind;
     let new = new_run(body)?;
+    let at = StepTask {
+        project: new.project().clone(),
+        task: new.task().clone(),
+        own_run: None,
+    };
+    projects::require_member(&state.db, caller.user_id(), &at.project).await?;
+    state
+        .steps
+        .require_step_not_started(&state.db, kind, &at)
+        .await?;
     let start = async move {
         match caller {
             Caller::User(user) => state.runs.start(&state.db, &user.id, new).await,
@@ -299,6 +311,22 @@ fn log_chunks(
         reader.as_mut().consume(chunk.len());
         Ok((!chunk.is_empty()).then_some((chunk, (reader, permit))))
     })
+}
+
+impl From<StepsError> for HttpError {
+    fn from(error: StepsError) -> Self {
+        match error {
+            StepsError::AlreadyStarted { .. } => Self::StepAlreadyStarted(error.to_string()),
+            StepsError::Runs(error) => error.into(),
+            StepsError::Projects(error) => error.into(),
+            StepsError::Tasks(error) => error.into(),
+            StepsError::NoStarter { .. }
+            | StepsError::NoEmail
+            | StepsError::NoBase
+            | StepsError::NoGate { .. } => Self::Conflict(error.to_string()),
+            other => Self::internal(other),
+        }
+    }
 }
 
 impl From<RunsError> for HttpError {

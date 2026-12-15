@@ -26,8 +26,9 @@ use crate::runs::{Branch, RunCaller, Runs, RunsError};
 pub use model::{
     CheckFinished, CheckTier, CommitSha, CommitStatusWritten, GatePassed, LastChecks, PrCiFinished,
     PrClosed, PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview,
-    PrSynchronized, RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError,
-    TaskStarted, TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
+    PrSynchronized, RunsOn, RuntimeFailed, StartedTask, StepRunFailed, StepRunStarted, TaskClosed,
+    TaskCreated, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent, TrackerStatusChange,
+    TrackerStatusChanged, TrackerTaskStatus,
 };
 pub use state::{
     Card, Finding, GateGap, Intent, LastCheck, NewWord, NextStep, OpenCard, Proof, Review,
@@ -37,6 +38,7 @@ pub use state::{
 pub use try_rules::TryRefusal;
 
 const CHECK_FINISHED: &str = "check.finished";
+const TASK_STARTED: &str = "task.started";
 const CHECK_OUTPUT_LIMIT_BYTES: usize = 65536;
 const ALL_EVENTS: i64 = i64::MAX;
 const TASK_IN_PROGRESS: &str = "the task is in progress";
@@ -53,6 +55,8 @@ pub enum TasksError {
     GateEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it reads the pull request on GitHub")]
     ServerEventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}, when it starts the run of a step")]
+    StepEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it writes the commit status on GitHub")]
     CommitStatusEventNotAllowed { kind: &'static str },
     #[error("the gate refuses {task}: missing {}", named_gaps(missing, unproved))]
@@ -250,10 +254,36 @@ pub async fn fold_task(
     project: &ProjectId,
     task: &TaskId,
 ) -> Result<TaskState, TasksError> {
-    let events = list_events(db, user, project, task, None, ALL_EVENTS).await?;
-    Ok(state::fold(
-        events.iter().map(|positioned| &positioned.value),
-    ))
+    projects::require_member(db, user, project).await?;
+    fold_task_of_server(db, project, task).await
+}
+
+pub async fn fold_task_of_server(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<TaskState, TasksError> {
+    let subject = model::task_subject(project, task);
+    let entries = events::list_of_subject(db, &subject, None, ALL_EVENTS).await?;
+    let reported: Vec<Reported> = entries
+        .into_iter()
+        .filter_map(positioned_reported)
+        .map(|positioned| positioned.value)
+        .collect();
+    Ok(state::fold(&reported))
+}
+
+pub async fn find_user_who_started(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<UserId>, TasksError> {
+    let subject = model::task_subject(project, task);
+    let started = events::list_of_subject_and_kind(db, &subject, TASK_STARTED).await?;
+    Ok(started.last().and_then(|entry| match &entry.actor {
+        Actor::User(user) => Some(user.clone()),
+        _ => None,
+    }))
 }
 
 pub fn worktree_of(state: &TaskState, given: Option<WorktreeHead>) -> Option<WorktreeHead> {
@@ -485,6 +515,8 @@ pub(crate) async fn apply(
         | TasksEvent::TryLogsRead(_)
         | TasksEvent::TryScenarioFinished(_)
         | TasksEvent::RuntimeFailed(_)
+        | TasksEvent::StepRunStarted(_)
+        | TasksEvent::StepRunFailed(_)
         | TasksEvent::CardOpened(_)
         | TasksEvent::CardAnswered(_)
         | TasksEvent::CardExpired(_) => Ok(()),
@@ -570,6 +602,9 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
             Err(TasksError::PullRequestEventNotAllowed { kind })
         }
         TasksEvent::GatePassed(_) => Err(TasksError::GateEventNotAllowed { kind }),
+        TasksEvent::StepRunStarted(_) | TasksEvent::StepRunFailed(_) => {
+            Err(TasksError::StepEventNotAllowed { kind })
+        }
         TasksEvent::PrCiFinished(_)
         | TasksEvent::PrMerged(_)
         | TasksEvent::PrClosed(_)

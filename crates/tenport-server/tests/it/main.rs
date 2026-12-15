@@ -17,6 +17,7 @@ mod run_tokens;
 mod runs;
 mod secrets;
 mod server;
+mod steps;
 mod tasks;
 mod tracker;
 mod tries;

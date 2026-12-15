@@ -111,6 +111,20 @@ pub async fn find_user_by_token_hash(
     .await
 }
 
+pub async fn find_user_by_id(
+    executor: impl SqliteExecutor<'_>,
+    id: &UserId,
+) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as!(
+        User,
+        r#"select id as "id: _", name as "name: _", email as "email: _", github as "github: _"
+           from users where id = ?"#,
+        id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
 pub async fn list_memberships_of_user(
     executor: impl SqliteExecutor<'_>,
     user: &UserId,
