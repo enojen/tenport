@@ -59,7 +59,8 @@ A request takes ids, not names. `GET /me` gives the id of the organization `Try`
 ## The Try paths
 
 A run waits in its fake job until the scenario ends the job; Tenport records the end at the next
-tick, as it does every minute on Kubernetes.
+tick. `POST /try/tick` runs a tick at once, and the server's timer runs one every 30 seconds, as
+on Kubernetes.
 
 | Path | What it does |
 | --- | --- |
