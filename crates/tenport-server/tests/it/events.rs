@@ -317,21 +317,23 @@ async fn a_check_finished_keeps_its_tier_ok_and_summary() {
 }
 
 #[tokio::test]
-async fn a_check_finished_without_tier_ok_or_summary_is_stored() {
+async fn a_check_finished_without_summary_and_checks_is_a_bad_request_and_stores_nothing() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = add_project(&server, &token).await;
     let mut event = check_finished(FIRST_ID, &project);
-    for field in ["tier", "ok", "summary"] {
+    for field in ["summary", "checks"] {
         event.as_object_mut().unwrap().remove(field);
     }
     let response = post_events(&server, &token, json!([event])).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.text().await.unwrap();
+    assert!(body.contains("check.finished"), "{body}");
+    assert!(body.contains("summary"), "{body}");
 
     let events = events_of_ten_1(&server, &token, &project).await;
 
-    assert_eq!(events[0]["type"], "check.finished");
-    assert!(events[0].get("tier").is_none(), "{}", events[0]);
+    assert_eq!(events, json!([]));
 }
 
 #[tokio::test]
