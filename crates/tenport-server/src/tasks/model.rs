@@ -77,6 +77,8 @@ pub enum TasksEvent {
     TryFinished(TryFinished),
     #[serde(rename = "try.call_made")]
     TryCallMade(TryCallMade),
+    #[serde(rename = "try.command_run")]
+    TryCommandRun(TryCommandRun),
     #[serde(rename = "try.db_queried")]
     TryDbQueried(TryDbQueried),
     #[serde(rename = "try.logs_read")]
@@ -136,6 +138,7 @@ impl TasksEvent {
             Self::GatePassed(_) => "gate.passed",
             Self::TryFinished(_) => "try.finished",
             Self::TryCallMade(_) => "try.call_made",
+            Self::TryCommandRun(_) => "try.command_run",
             Self::TryDbQueried(_) => "try.db_queried",
             Self::TryLogsRead(_) => "try.logs_read",
             Self::TryScenarioFinished(_) => "try.scenario_finished",
@@ -178,6 +181,7 @@ impl TasksEvent {
             | Self::GatePassed(GatePassed { project, .. })
             | Self::TryFinished(TryFinished { project, .. })
             | Self::TryCallMade(TryCallMade { project, .. })
+            | Self::TryCommandRun(TryCommandRun { project, .. })
             | Self::TryDbQueried(TryDbQueried { project, .. })
             | Self::TryLogsRead(TryLogsRead { project, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { project, .. })
@@ -212,6 +216,7 @@ impl TasksEvent {
             | Self::GatePassed(GatePassed { fields, .. })
             | Self::TryFinished(TryFinished { fields, .. })
             | Self::TryCallMade(TryCallMade { fields, .. })
+            | Self::TryCommandRun(TryCommandRun { fields, .. })
             | Self::TryDbQueried(TryDbQueried { fields, .. })
             | Self::TryLogsRead(TryLogsRead { fields, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { fields, .. })
@@ -241,6 +246,7 @@ impl TasksEvent {
             | Self::GatePassed(GatePassed { task, .. })
             | Self::TryFinished(TryFinished { task, .. })
             | Self::TryCallMade(TryCallMade { task, .. })
+            | Self::TryCommandRun(TryCommandRun { task, .. })
             | Self::TryDbQueried(TryDbQueried { task, .. })
             | Self::TryLogsRead(TryLogsRead { task, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { task, .. })
@@ -356,6 +362,8 @@ task_event_with_fields!(
     GatePassed,
     TryFinished,
     TryCallMade,
+    #[doc = "One command that the try agent ran in a Try with no service to start. It has command (the command line), exit_code, output (at most 50 lines and 64 KiB, cut like the other Try records), truncated, started_at, duration_ms and scenario. It counts as a record of its scenario, as try.call_made does."]
+    TryCommandRun,
     TryDbQueried,
     TryLogsRead,
     TryScenarioFinished,

@@ -480,6 +480,7 @@ pub(crate) async fn apply(
         | TasksEvent::GatePassed(_)
         | TasksEvent::TryFinished(_)
         | TasksEvent::TryCallMade(_)
+        | TasksEvent::TryCommandRun(_)
         | TasksEvent::TryDbQueried(_)
         | TasksEvent::TryLogsRead(_)
         | TasksEvent::TryScenarioFinished(_)

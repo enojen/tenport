@@ -130,7 +130,7 @@ async fn an_unknown_type_is_a_bad_request() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
-const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 17] = [
+const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 18] = [
     "session.started",
     "session.stopped",
     "intent.written",
@@ -142,6 +142,7 @@ const TASK_EVENT_TYPES_WITH_FIELDS: [&str; 17] = [
     "try.written",
     "try.finished",
     "try.call_made",
+    "try.command_run",
     "try.db_queried",
     "try.logs_read",
     "try.scenario_finished",
