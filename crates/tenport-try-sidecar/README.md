@@ -2,8 +2,9 @@
 
 The Tenbox try agent tries a project with its own tools (`curl`, `jq`). Its calls must still be
 recorded, and it must read the project's database. The try sidecar does both, for every project:
-it knows nothing of Tenport. Tenbox starts it next to the project; the project shares the
-sidecar's network and publishes no port, so every call goes through the sidecar.
+it knows nothing of Tenport. On a computer Tenbox starts it next to the project, and on the
+cluster it is a container of the `project-runtime` run. The project shares the sidecar's network
+and publishes no port, so every call goes through the sidecar.
 
 One static Rust binary on `scratch`.
 
