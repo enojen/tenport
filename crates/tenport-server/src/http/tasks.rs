@@ -14,7 +14,7 @@ use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use super::sse::{self, FollowedTask};
-use crate::accounts::{self, OrganizationId, UserId};
+use crate::accounts::{self, OrganizationId};
 use crate::events::{Actor, EventId, EventsError, Positioned};
 use crate::github::GithubError;
 use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
@@ -311,13 +311,15 @@ enum LaneDraft {
 }
 
 impl ReportedLaneDraft {
-    async fn place(self, state: &AppState, user: &UserId) -> Result<ReportedLaneEvent, HttpError> {
-        let event = match self.event {
-            LaneDraft::Placed(event) => event,
-            LaneDraft::Unplaced(event) => {
-                let organization = accounts::resolve_organization(&state.db, user, None).await?;
-                event.place(&organization)?
-            }
+    fn is_unplaced(&self) -> bool {
+        matches!(self.event, LaneDraft::Unplaced(_))
+    }
+
+    fn place(self, only: Option<&OrganizationId>) -> Result<ReportedLaneEvent, HttpError> {
+        let event = match (self.event, only) {
+            (LaneDraft::Unplaced(event), Some(organization)) => event.place(organization)?,
+            (LaneDraft::Unplaced(_), None) => return Err(HttpError::internal(MissingOrganization)),
+            (LaneDraft::Placed(event), _) => event,
         };
         Ok(ReportedLaneEvent {
             id: self.id,
@@ -326,6 +328,10 @@ impl ReportedLaneDraft {
         })
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("a lane event without organization was placed before the organization was resolved")]
+struct MissingOrganization;
 
 #[derive(Serialize, ToSchema)]
 pub struct StoredEvent {
@@ -394,10 +400,14 @@ async fn record_lane_events(
     let Caller::User(user) = caller else {
         return Err(HttpError::Forbidden(LANE_EVENTS_OF_RUN.to_owned()));
     };
-    let mut lane_events = Vec::new();
-    for draft in lane_drafts {
-        lane_events.push(draft.place(state, &user.id).await?);
-    }
+    let only = match lane_drafts.iter().any(ReportedLaneDraft::is_unplaced) {
+        true => Some(accounts::resolve_organization(&state.db, &user.id, None).await?),
+        false => None,
+    };
+    let lane_events = lane_drafts
+        .into_iter()
+        .map(|draft| draft.place(only.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
     let recorded = lanes::record_events(&state.db, &user.id, lane_events).await?;
     Ok(Json(Recorded {
         stored: recorded.stored,
