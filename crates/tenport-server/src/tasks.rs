@@ -1,5 +1,6 @@
 mod check_outcomes;
 mod model;
+mod readable_events;
 mod review_messages;
 mod state;
 mod store;
@@ -80,6 +81,8 @@ pub enum TasksError {
         task: TaskId,
         branch: Option<Branch>,
     },
+    #[error("{kind} cannot be read: {reason}")]
+    UnreadableEvent { kind: &'static str, reason: String },
     #[error("{kind}: output is longer than {limit} bytes")]
     OutputTooLong { kind: &'static str, limit: usize },
     #[error(transparent)]
@@ -172,6 +175,8 @@ async fn record_events_of(
 ) -> Result<Recorded, TasksError> {
     require_allowed_events(&reported)?;
     require_member_of_all(db, sender.user, &reported).await?;
+    let reported = judged_all(reported);
+    readable_events::require_readable_events(&reported)?;
     require_try_rules(db, &reported).await?;
     let entries: Vec<Entry> = reported
         .into_iter()
@@ -179,7 +184,7 @@ async fn record_events_of(
             id: reported.id,
             at: reported.at,
             actor: sender.actor.clone(),
-            event: Event::Tasks(judged(reported.event)),
+            event: Event::Tasks(reported.event),
         })
         .collect();
     let appended = match events::append_entries(db, &entries).await {
@@ -193,6 +198,16 @@ async fn record_events_of(
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+fn judged_all(reported: Vec<Reported>) -> Vec<Reported> {
+    reported
+        .into_iter()
+        .map(|reported| Reported {
+            event: judged(reported.event),
+            ..reported
+        })
+        .collect()
 }
 
 fn judged(event: TasksEvent) -> TasksEvent {

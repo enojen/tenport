@@ -420,7 +420,9 @@ fn fast_check(project: &ProjectId, summary: &str, at: OffsetDateTime) -> Reporte
         "type": "check.finished",
         "project": project,
         "task": "TEN-1",
+        "sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
         "tier": "fast",
+        "ok": true,
         "summary": summary
     });
     Reported {
