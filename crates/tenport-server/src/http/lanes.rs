@@ -12,7 +12,7 @@ use super::auth::CurrentUser;
 use super::error::{HttpError, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
-use crate::accounts::{OrganizationId, UserId};
+use crate::accounts::{self, OrganizationId, UserId};
 use crate::events::{EventId, EventsError, Positioned};
 use crate::lanes::{
     self, DecisionLevel, DecisionSource, LaneId, LanePhasePlanned, LaneTaskProgress, LaneTaskState,
@@ -36,8 +36,9 @@ pub fn routes() -> OpenApiRouter<AppState> {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct LaneOrganization {
-    #[param(value_type = String, example = "o-k3x9qa")]
-    organization: OrganizationId,
+    #[doc = "The organization of the lane; left out, the only organization of the user"]
+    #[param(value_type = Option<String>, example = "o-k3x9qa")]
+    organization: Option<OrganizationId>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -184,7 +185,8 @@ pub async fn list_lanes(
     CurrentUser(user): CurrentUser,
     Query(query): Query<LaneOrganization>,
 ) -> Result<Json<Vec<LaneSummary>>, HttpError> {
-    let found = lanes::list(&state.db, &user.id, &query.organization).await?;
+    let organization = resolve_organization(&state, &user.id, query.organization).await?;
+    let found = lanes::list(&state.db, &user.id, &organization).await?;
     Ok(Json(found.into_iter().map(LaneSummary::from).collect()))
 }
 
@@ -206,14 +208,16 @@ pub async fn read_lane(
     Path(lane): Path<LaneId>,
     Query(query): Query<LaneOrganization>,
 ) -> Result<Json<Lane>, HttpError> {
-    let found = lanes::find(&state.db, &user.id, &query.organization, &lane).await?;
+    let organization = resolve_organization(&state, &user.id, query.organization).await?;
+    let found = lanes::find(&state.db, &user.id, &organization, &lane).await?;
     Ok(Json(found.into()))
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewLaneTask {
-    #[schema(value_type = String, example = "o-k3x9qa")]
-    organization: OrganizationId,
+    #[doc = "The organization of the lane; left out, the only organization of the user"]
+    #[schema(value_type = Option<String>, example = "o-k3x9qa")]
+    organization: Option<OrganizationId>,
     #[schema(value_type = i64, example = 1)]
     phase: PhaseNumber,
     #[doc = "The name of the project in the organization of the lane"]
@@ -261,8 +265,9 @@ pub async fn add_lane_task(
     Path(lane): Path<LaneId>,
     Json(body): Json<NewLaneTask>,
 ) -> Result<(StatusCode, Json<AddedLaneTask>), HttpError> {
+    let organization = resolve_organization(&state, &user.id, body.organization).await?;
     let place = lanes::LaneTaskPlace {
-        organization: body.organization,
+        organization,
         lane,
         phase: body.phase,
         project_name: body.project_name,
@@ -342,8 +347,9 @@ async fn open_tracker_task(
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewTaskOrder {
-    #[schema(value_type = String, example = "o-k3x9qa")]
-    organization: OrganizationId,
+    #[doc = "The organization of the lane; left out, the only organization of the user"]
+    #[schema(value_type = Option<String>, example = "o-k3x9qa")]
+    organization: Option<OrganizationId>,
     #[doc = "The project of the task that waits, by its name"]
     #[schema(value_type = String, example = "tenbox")]
     project_name: Name,
@@ -393,8 +399,9 @@ pub async fn order_lane_tasks(
     Path(lane): Path<LaneId>,
     Json(body): Json<NewTaskOrder>,
 ) -> Result<Json<TaskOrder>, HttpError> {
+    let organization = resolve_organization(&state, &user.id, body.organization).await?;
     let order = lanes::NamedTaskOrder {
-        organization: body.organization,
+        organization,
         lane,
         project_name: body.project_name,
         task: body.task,
@@ -414,8 +421,9 @@ pub async fn order_lane_tasks(
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewPhase {
-    #[schema(value_type = String, example = "o-k3x9qa")]
-    organization: OrganizationId,
+    #[doc = "The organization of the lane; left out, the only organization of the user"]
+    #[schema(value_type = Option<String>, example = "o-k3x9qa")]
+    organization: Option<OrganizationId>,
     #[schema(value_type = String, example = "Delete the old flow")]
     name: Name,
     #[schema(value_type = String, example = "No command of the old flow is left")]
@@ -443,8 +451,9 @@ pub async fn plan_phase(
     Path(lane): Path<LaneId>,
     Json(body): Json<NewPhase>,
 ) -> Result<(StatusCode, Json<LanePhasePlanned>), HttpError> {
+    let organization = resolve_organization(&state, &user.id, body.organization).await?;
     let new = lanes::NewPhase {
-        organization: body.organization,
+        organization,
         lane,
         name: body.name,
         done_when: body.done_when,
@@ -475,10 +484,11 @@ pub async fn list_lane_events(
 ) -> Result<Paged<StoredLaneEvent>, HttpError> {
     let page = Page::try_from(page)?;
     let after = page.parse_after(str::parse::<i64>)?;
+    let organization = resolve_organization(&state, &user.id, query.organization).await?;
     let found = lanes::list_events(
         &state.db,
         &user.id,
-        &query.organization,
+        &organization,
         &lane,
         after,
         page.rows_to_read(),
@@ -488,6 +498,14 @@ pub async fn list_lane_events(
     Ok(Paged::new(events, &page, &uri, |event| {
         event.position.to_string()
     }))
+}
+
+async fn resolve_organization(
+    state: &AppState,
+    user: &UserId,
+    named: Option<OrganizationId>,
+) -> Result<OrganizationId, HttpError> {
+    Ok(accounts::resolve_organization(&state.db, user, named).await?)
 }
 
 impl From<lanes::LaneSummary> for LaneSummary {

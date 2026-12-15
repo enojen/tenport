@@ -1,6 +1,10 @@
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use tenport_server::accounts::{Role, Token};
+use tenport_server::accounts::{
+    AccountsEvent, MemberAdded, OrganizationAdded, OrganizationId, Role, Token, UserId,
+};
+use tenport_server::events::{Actor, Event, append_all};
+use tenport_server::name::Name;
 use uuid::Uuid;
 
 use crate::github_webhooks::{events_of_type, post_webhook};
@@ -1443,4 +1447,154 @@ async fn planning_a_phase_of_a_closed_or_an_unknown_lane_is_refused() {
     let unknown = plan(&server, &org, "no-such-lane", "Events").await;
     assert_eq!(closed.status(), StatusCode::CONFLICT);
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+}
+
+async fn without_organization(
+    server: &TestServer,
+    token: &Token,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> reqwest::Response {
+    let request = reqwest::Client::new()
+        .request(method, server.url(path))
+        .bearer_auth(token.expose());
+    match body {
+        Some(body) => request.json(&body).send().await.unwrap(),
+        None => request.send().await.unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_lane_request_without_organization_uses_the_only_organization_of_the_user() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    post_ok(&server, &org, vec![opened(&org)]).await;
+    let token = &org.token;
+    let lanes = without_organization(&server, token, reqwest::Method::GET, "/lanes", None).await;
+    assert_eq!(lanes.status(), StatusCode::OK);
+    let lanes: Value = lanes.json().await.unwrap();
+    assert_eq!(lanes[0]["lane"], LANE);
+    let path = format!("/lanes/{LANE}");
+    let lane = without_organization(&server, token, reqwest::Method::GET, &path, None).await;
+    assert_eq!(lane.status(), StatusCode::OK);
+    let lane: Value = lane.json().await.unwrap();
+    assert_eq!(lane["organization"], org.organization);
+    let path = format!("/lanes/{LANE}/events");
+    let events = without_organization(&server, token, reqwest::Method::GET, &path, None).await;
+    assert_eq!(events.status(), StatusCode::OK);
+    let path = format!("/lanes/{LANE}/phases");
+    let body = json!({ "name": "Phase 1", "done_when": "The tests pass" });
+    let planned =
+        without_organization(&server, token, reqwest::Method::POST, &path, Some(body)).await;
+    assert_eq!(planned.status(), StatusCode::CREATED);
+    let planned: Value = planned.json().await.unwrap();
+    assert_eq!(planned["organization"], org.organization);
+}
+
+async fn join_second_organization(server: &TestServer, token: &Token, name: &str) -> String {
+    let me: Value = reqwest::Client::new()
+        .get(server.url("/me"))
+        .bearer_auth(token.expose())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let user = UserId::parse(me["id"].as_str().unwrap()).unwrap();
+    let organization = OrganizationId::random();
+    let added = OrganizationAdded {
+        id: organization.clone(),
+        name: Name::parse(name).unwrap(),
+    };
+    let member = MemberAdded {
+        organization: organization.clone(),
+        user,
+        role: Role::Admin,
+    };
+    let events = vec![
+        Event::Accounts(AccountsEvent::OrganizationAdded(added)),
+        Event::Accounts(AccountsEvent::MemberAdded(member)),
+    ];
+    append_all(&server.db, Actor::Server, events).await.unwrap();
+    organization.to_string()
+}
+
+#[tokio::test]
+async fn a_lane_request_without_organization_of_a_user_in_two_organizations_answers_400_with_them()
+{
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let second = join_second_organization(&server, &org.token, "Other").await;
+    let token = &org.token;
+    let list = without_organization(&server, token, reqwest::Method::GET, "/lanes", None).await;
+    assert_eq!(list.status(), StatusCode::BAD_REQUEST);
+    let problem: Value = list.json().await.unwrap();
+    assert_eq!(problem["code"], "bad-request");
+    assert_eq!(
+        problem["organizations"],
+        json!([
+            { "id": second, "name": "Other" },
+            { "id": org.organization, "name": "Wegobi" },
+        ])
+    );
+    let path = format!("/lanes/{LANE}/phases");
+    let body = json!({ "name": "Phase 1", "done_when": "The tests pass" });
+    let planned =
+        without_organization(&server, token, reqwest::Method::POST, &path, Some(body)).await;
+    assert_eq!(planned.status(), StatusCode::BAD_REQUEST);
+    let named = get(&server, token, &second, "").await;
+    assert_eq!(named.status(), StatusCode::NOT_FOUND);
+}
+
+fn without_organization_field(mut event: Value) -> Value {
+    event.as_object_mut().unwrap().remove("organization");
+    event
+}
+
+#[tokio::test]
+async fn a_lane_event_without_organization_gets_the_only_organization_of_the_user() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let events = vec![
+        without_organization_field(opened(&org)),
+        without_organization_field(planned(&org, 1)),
+    ];
+    post_ok(&server, &org, events).await;
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(lane["organization"], org.organization);
+    assert_eq!(lane["phases"][0]["phase"], 1);
+    let stored = get(&server, &org.token, &org.organization, "/events").await;
+    let stored: Value = stored.json().await.unwrap();
+    assert_eq!(stored[0]["organization"], org.organization);
+}
+
+#[tokio::test]
+async fn a_lane_event_without_organization_of_a_user_in_two_organizations_answers_400() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    join_second_organization(&server, &org.token, "Other").await;
+    let response = post(
+        &server,
+        &org.token,
+        vec![without_organization_field(opened(&org))],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["organizations"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_event_that_is_not_a_lane_event_does_not_become_one_without_organization() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    let response = post(
+        &server,
+        &org.token,
+        vec![event("lane.unknown", json!({ "lane": LANE }))],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
