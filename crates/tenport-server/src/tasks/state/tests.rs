@@ -647,6 +647,25 @@ fn the_fold_keeps_the_scenario_reports_and_the_try_records_since_the_last_gate()
 }
 
 #[test]
+fn the_fold_keeps_the_scenario_and_the_start_of_a_command_run_since_the_last_gate() {
+    let command = event(
+        "try.command_run",
+        json!({
+            "sha": SHA, "command": "kubectl diff -f app.yaml", "exit_code": 0,
+            "output": "no diff", "truncated": false,
+            "started_at": "2026-12-09T10:00:00Z", "duration_ms": 120, "scenario": 3
+        }),
+    );
+    let state = serde_json::to_value(fold(std::slice::from_ref(&command))).unwrap();
+    assert_eq!(state["recorded_scenarios_since_gate"], json!([3]));
+    assert_eq!(
+        state["try_record_times_since_gate"],
+        json!(["2026-12-09T10:00:00Z"])
+    );
+    assert_eq!(fold(&[command, gate(SHA)]).since_gate, SinceGate::default());
+}
+
+#[test]
 fn the_next_step_is_try_after_a_green_full_check_with_scenarios_until_a_try_run_of_this_sha() {
     let green = full_check(true, SHA);
     let written = scenarios(&["s"]);

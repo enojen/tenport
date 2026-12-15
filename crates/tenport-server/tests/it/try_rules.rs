@@ -49,6 +49,20 @@ fn call_made(n: usize, project: &str, scenario: i64, logs: &[&str]) -> Value {
     )
 }
 
+fn command_run(n: usize, project: &str, scenario: i64) -> Value {
+    task_event(
+        n,
+        "try.command_run",
+        project,
+        json!({
+            "sha": SHA, "command": "kubectl diff -f app.yaml", "exit_code": 0,
+            "output": "no diff", "truncated": false,
+            "started_at": format!("2026-12-09T10:00:{n:02}Z"), "duration_ms": 120,
+            "scenario": scenario
+        }),
+    )
+}
+
 fn scenario_finished(n: usize, project: &str, scenario: i64) -> Value {
     task_event(
         n,
@@ -276,4 +290,24 @@ async fn a_try_record_after_a_finished_try_run_opens_a_new_try_run_at_the_same_s
 
     let again = send(&server, &token, vec![try_finished(15, &project)]).await;
     refused(again, "try-finished").await;
+}
+
+#[tokio::test]
+async fn a_scenario_report_with_only_a_command_run_of_its_scenario_is_stored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let written = send(&server, &token, vec![scenarios_written(1, &project)]).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
+    let run = vec![command_run(3, &project, 1)];
+    assert_eq!(send(&server, &token, run).await.status(), StatusCode::OK);
+
+    let response = send(&server, &token, vec![scenario_finished(4, &project, 1)]).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        event_types(&server).await,
+        ["try.written", "try.command_run", "try.scenario_finished"]
+    );
 }
