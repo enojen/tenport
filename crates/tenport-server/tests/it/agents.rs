@@ -292,3 +292,80 @@ async fn a_user_with_no_agent_cannot_start_a_run() {
     assert_eq!(problem["code"], "no-agent");
     assert!(server.cluster.jobs().is_empty());
 }
+
+async fn put_login_of_name(server: &TestServer, token: &Token, body: Value) -> Response {
+    reqwest::Client::new()
+        .put(server.url("/agents/login"))
+        .bearer_auth(token.expose())
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_login_is_written_to_the_agent_with_the_name() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    added_agent(&server, &token, "personal").await;
+    let work = added_agent(&server, &token, "work").await;
+    let id = work["id"].as_str().unwrap();
+
+    let response = put_login_of_name(
+        &server,
+        &token,
+        json!({ "agent_name": "work", "value": LOGIN }),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let written: Value = response.json().await.unwrap();
+    assert_eq!(written["agent"], id);
+    assert_eq!(
+        agent_secret(&server, id),
+        Some(vec![("credentials.json".to_owned(), LOGIN.to_owned())])
+    );
+}
+
+#[tokio::test]
+async fn the_login_without_a_name_goes_to_the_default_agent() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let personal = added_agent(&server, &token, "personal").await;
+    let work = added_agent(&server, &token, "work").await;
+
+    let response = put_login_of_name(&server, &token, json!({ "value": LOGIN })).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let written: Value = response.json().await.unwrap();
+    assert_eq!(written["agent"], personal["id"]);
+    assert_eq!(agent_secret(&server, work["id"].as_str().unwrap()), None);
+}
+
+#[tokio::test]
+async fn a_login_for_an_unknown_name_or_no_agent_is_refused() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+
+    let no_agent = put_login_of_name(&server, &token, json!({ "value": LOGIN })).await;
+    assert_eq!(no_agent.status(), StatusCode::BAD_REQUEST);
+
+    let id = added_agent(&server, &token, "personal").await["id"].clone();
+    let unknown = put_login_of_name(
+        &server,
+        &token,
+        json!({ "agent_name": "ghost", "value": LOGIN }),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    assert_eq!(agent_secret(&server, id.as_str().unwrap()), None);
+
+    let other = server.add_user("Wegobi", "ayse", Role::Admin).await;
+    let not_mine = put_login_of_name(
+        &server,
+        &other,
+        json!({ "agent_name": "personal", "value": LOGIN }),
+    )
+    .await;
+    assert_eq!(not_mine.status(), StatusCode::NOT_FOUND);
+}

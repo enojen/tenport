@@ -14,6 +14,11 @@ pub use model::{
     AgentsEvent, LoginChanged, LoginState, agent_secret,
 };
 
+pub struct NamedLogin<'a> {
+    pub agent_name: Option<&'a Name>,
+    pub login: &'a AgentLogin,
+}
+
 const UNIQUE_NAME: &str = "agents.name";
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +27,8 @@ pub enum AgentsError {
     NameTaken { name: Name },
     #[error("the user has no agent {agent}")]
     NotFound { agent: AgentId },
+    #[error("the user has no agent named {name}")]
+    NameNotFound { name: Name },
     #[error("the user has no agent; add one first")]
     NoAgent,
     #[error(transparent)]
@@ -89,6 +96,24 @@ pub async fn write_login(
         agent: written.id,
         changed,
     })
+}
+
+pub async fn write_login_by_name(
+    db: &Db,
+    cluster: &dyn Cluster,
+    user: &UserId,
+    request: NamedLogin<'_>,
+) -> Result<LoginState, AgentsError> {
+    let agent = match request.agent_name {
+        Some(name) => {
+            store::find_agent_of_user_by_name(db, user, name)
+                .await?
+                .ok_or_else(|| AgentsError::NameNotFound { name: name.clone() })?
+                .id
+        }
+        None => named_or_default(db, user, None).await?,
+    };
+    write_login(db, cluster, user, &agent, request.login).await
 }
 
 pub async fn named_or_default(
