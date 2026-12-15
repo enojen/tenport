@@ -2,6 +2,7 @@ use axum::extract::{OriginalUri, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -13,6 +14,7 @@ use super::error::{HttpError, NotMember, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path, Query};
 use super::page::{Page, PageQuery, Paged};
 use super::sse::{self, FollowedTask};
+use crate::accounts::{self, OrganizationId, UserId};
 use crate::events::{Actor, EventId, EventsError, Positioned};
 use crate::github::GithubError;
 use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
@@ -260,6 +262,69 @@ pub struct ReportedEvent {
 pub enum ReportedBody {
     Task(TasksEvent),
     Lane(LanesEvent),
+    #[serde(skip_serializing)]
+    LaneWithoutOrganization(LaneEventWithoutOrganization),
+}
+
+const LANE_EVENT_PREFIX: &str = "lane.";
+const ORGANIZATION_FIELD: &str = "organization";
+
+#[derive(Deserialize)]
+#[serde(try_from = "Map<String, Value>")]
+pub struct LaneEventWithoutOrganization(Map<String, Value>);
+
+impl TryFrom<Map<String, Value>> for LaneEventWithoutOrganization {
+    type Error = String;
+
+    fn try_from(fields: Map<String, Value>) -> Result<Self, String> {
+        let is_lane_event = fields
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.starts_with(LANE_EVENT_PREFIX));
+        if !is_lane_event || fields.contains_key(ORGANIZATION_FIELD) {
+            return Err("not a lane event without organization".to_owned());
+        }
+        Ok(Self(fields))
+    }
+}
+
+impl LaneEventWithoutOrganization {
+    fn place(mut self, organization: &OrganizationId) -> Result<LanesEvent, HttpError> {
+        self.0.insert(
+            ORGANIZATION_FIELD.to_owned(),
+            Value::String(organization.to_string()),
+        );
+        serde_json::from_value(Value::Object(self.0))
+            .map_err(|error| HttpError::BadRequest(error.to_string()))
+    }
+}
+
+struct ReportedLaneDraft {
+    id: EventId,
+    at: OffsetDateTime,
+    event: LaneDraft,
+}
+
+enum LaneDraft {
+    Placed(LanesEvent),
+    Unplaced(LaneEventWithoutOrganization),
+}
+
+impl ReportedLaneDraft {
+    async fn place(self, state: &AppState, user: &UserId) -> Result<ReportedLaneEvent, HttpError> {
+        let event = match self.event {
+            LaneDraft::Placed(event) => event,
+            LaneDraft::Unplaced(event) => {
+                let organization = accounts::resolve_organization(&state.db, user, None).await?;
+                event.place(&organization)?
+            }
+        };
+        Ok(ReportedLaneEvent {
+            id: self.id,
+            at: self.at,
+            event,
+        })
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -284,6 +349,7 @@ pub struct Recorded {
 #[utoipa::path(
     post,
     path = "/events",
+    description = "A lane event may leave out `organization`: Tenport gives it the only organization of the user, and the stored event keeps the field. A user in none or in more than one organization gets 400 with their organizations",
     security(("bearer" = [])),
     request_body = Vec<ReportedEvent>,
     responses(
@@ -320,7 +386,7 @@ async fn record_lane_events(
     state: &AppState,
     caller: &Caller,
     task_events: Vec<Reported>,
-    lane_events: Vec<ReportedLaneEvent>,
+    lane_drafts: Vec<ReportedLaneDraft>,
 ) -> Result<Json<Recorded>, HttpError> {
     if !task_events.is_empty() {
         return Err(HttpError::BadRequest(MIXED_EVENTS.to_owned()));
@@ -328,6 +394,10 @@ async fn record_lane_events(
     let Caller::User(user) = caller else {
         return Err(HttpError::Forbidden(LANE_EVENTS_OF_RUN.to_owned()));
     };
+    let mut lane_events = Vec::new();
+    for draft in lane_drafts {
+        lane_events.push(draft.place(state, &user.id).await?);
+    }
     let recorded = lanes::record_events(&state.db, &user.id, lane_events).await?;
     Ok(Json(Recorded {
         stored: recorded.stored,
@@ -335,7 +405,7 @@ async fn record_lane_events(
     }))
 }
 
-fn split_events(body: Vec<ReportedEvent>) -> (Vec<Reported>, Vec<ReportedLaneEvent>) {
+fn split_events(body: Vec<ReportedEvent>) -> (Vec<Reported>, Vec<ReportedLaneDraft>) {
     let mut task_events = Vec::new();
     let mut lane_events = Vec::new();
     for reported in body {
@@ -345,10 +415,15 @@ fn split_events(body: Vec<ReportedEvent>) -> (Vec<Reported>, Vec<ReportedLaneEve
                 at: reported.at,
                 event,
             }),
-            ReportedBody::Lane(event) => lane_events.push(ReportedLaneEvent {
+            ReportedBody::Lane(event) => lane_events.push(ReportedLaneDraft {
                 id: reported.id,
                 at: reported.at,
-                event,
+                event: LaneDraft::Placed(event),
+            }),
+            ReportedBody::LaneWithoutOrganization(event) => lane_events.push(ReportedLaneDraft {
+                id: reported.id,
+                at: reported.at,
+                event: LaneDraft::Unplaced(event),
             }),
         }
     }

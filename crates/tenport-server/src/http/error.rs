@@ -10,6 +10,7 @@ use utoipa::openapi::schema::{ObjectBuilder, Type};
 use utoipa::openapi::{self, Content, Ref, RefOr, ResponseBuilder};
 use utoipa::{ToResponse, ToSchema};
 
+use crate::accounts::{AccountsError, Membership};
 use crate::tasks::GateGap;
 
 #[cfg(test)]
@@ -41,6 +42,11 @@ pub enum HttpError {
     DatabaseDown(#[source] sqlx::Error),
     #[error("{0}")]
     BadRequest(String),
+    #[error("{detail}")]
+    OrganizationNotChosen {
+        detail: String,
+        organizations: Vec<OrganizationChoice>,
+    },
     #[error("{0}")]
     NotFound(String),
     #[error("a valid bearer token is needed")]
@@ -104,7 +110,9 @@ impl HttpError {
             Self::DatabaseDown(_) | Self::Timeout { .. } | Self::GithubRateLimited { .. } => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
-            Self::BadRequest(_) | Self::NoAgent(_) => StatusCode::BAD_REQUEST,
+            Self::BadRequest(_) | Self::NoAgent(_) | Self::OrganizationNotChosen { .. } => {
+                StatusCode::BAD_REQUEST
+            }
             Self::Unauthorized | Self::BadWebhookSignature(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_)
@@ -171,6 +179,15 @@ impl HttpError {
         }
     }
 
+    fn organization_refusal(&self) -> OrganizationRefusal {
+        match self {
+            Self::OrganizationNotChosen { organizations, .. } => OrganizationRefusal {
+                organizations: Some(organizations.clone()),
+            },
+            _ => OrganizationRefusal::default(),
+        }
+    }
+
     fn code(&self) -> &'static str {
         match self {
             Self::NoRoute { .. } | Self::NotFound(_) => "not-found",
@@ -181,7 +198,7 @@ impl HttpError {
             Self::TooManyEventStreams { .. } => "too-many-event-streams",
             Self::Timeout { .. } => "timeout",
             Self::DatabaseDown(_) => "database-down",
-            Self::BadRequest(_) => "bad-request",
+            Self::BadRequest(_) | Self::OrganizationNotChosen { .. } => "bad-request",
             Self::NoAgent(_) => "no-agent",
             Self::Unauthorized | Self::BadWebhookSignature(_) => "unauthorized",
             Self::Forbidden(_) => "forbidden",
@@ -199,6 +216,31 @@ impl HttpError {
             Self::BadGateway(_) => "bad-gateway",
             Self::GithubRateLimited { .. } => "github-rate-limited",
             Self::Internal(_) => "internal",
+        }
+    }
+}
+
+impl From<AccountsError> for HttpError {
+    fn from(error: AccountsError) -> Self {
+        let detail = error.to_string();
+        match error {
+            AccountsError::OrganizationNotChosen { organizations } => Self::OrganizationNotChosen {
+                detail,
+                organizations: organizations
+                    .into_iter()
+                    .map(OrganizationChoice::from)
+                    .collect(),
+            },
+            other => Self::internal(other),
+        }
+    }
+}
+
+impl From<Membership> for OrganizationChoice {
+    fn from(membership: Membership) -> Self {
+        Self {
+            id: membership.organization.into(),
+            name: membership.organization_name.into(),
         }
     }
 }
@@ -272,6 +314,23 @@ pub struct Problem {
     scenario_refusal: ScenarioRefusal,
     #[serde(flatten)]
     start_refusal: StartRefusal,
+    #[serde(flatten)]
+    organization_refusal: OrganizationRefusal,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OrganizationChoice {
+    #[schema(example = "o-k3x9qa")]
+    id: String,
+    #[schema(example = "Wegobi")]
+    name: String,
+}
+
+#[derive(Default, Serialize, ToSchema)]
+pub struct OrganizationRefusal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "Only when the request names no organization and the user is in none or in more than one: the organizations of the user, to name one of them"]
+    organizations: Option<Vec<OrganizationChoice>>,
 }
 
 #[derive(Default, Serialize, ToSchema)]
@@ -316,6 +375,7 @@ impl IntoResponse for HttpError {
             gate_refusal: self.gate_refusal(),
             scenario_refusal: self.scenario_refusal(),
             start_refusal: self.start_refusal(),
+            organization_refusal: self.organization_refusal(),
         };
         let retry_after = self.retry_after();
         let mut response = (
