@@ -18,6 +18,7 @@ use crate::events::{
 use crate::name::Name;
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
+use crate::tracker::TrackerUrl;
 
 pub use model::{
     DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
@@ -36,6 +37,18 @@ pub enum LanesError {
     NotFound {
         organization: OrganizationId,
         lane: LaneId,
+    },
+    #[error("{reason}")]
+    Refused { reason: String },
+    #[error("the organization {organization} has no project named {name}")]
+    NoProject {
+        organization: OrganizationId,
+        name: Name,
+    },
+    #[error("the organization {organization} has more than one project named {name}")]
+    ProjectNameTaken {
+        organization: OrganizationId,
+        name: Name,
     },
     #[error(transparent)]
     Accounts(#[from] AccountsError),
@@ -79,6 +92,137 @@ pub async fn record_events(
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+#[derive(Debug, Clone)]
+pub struct LaneTaskPlace {
+    pub organization: OrganizationId,
+    pub lane: LaneId,
+    pub phase: PhaseNumber,
+    pub project_name: Name,
+}
+
+pub async fn find_task_project(
+    db: &Db,
+    user: &UserId,
+    place: &LaneTaskPlace,
+) -> Result<ProjectId, LanesError> {
+    let LaneTaskPlace {
+        organization,
+        lane,
+        phase,
+        project_name,
+    } = place;
+    require_open_lane(db, user, organization, lane).await?;
+    match store::find_phase_state(db, organization, lane, *phase).await? {
+        None => Err(refused_by_lane("the lane has no such phase")),
+        Some(PhaseState::Finished) => Err(refused_by_lane("the phase is finished")),
+        Some(_) => project_named(db, organization, project_name).await,
+    }
+}
+
+pub async fn find_task_url(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<TrackerUrl>, LanesError> {
+    Ok(store::find_task_url(db, project, task).await?)
+}
+
+pub async fn add_task(
+    db: &Db,
+    user: &UserId,
+    added: LaneTaskAdded,
+) -> Result<LaneTaskAdded, LanesError> {
+    let event = Event::Lanes(LanesEvent::TaskAdded(added.clone()));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(added)
+}
+
+#[derive(Debug, Clone)]
+pub struct NamedTaskOrder {
+    pub organization: OrganizationId,
+    pub lane: LaneId,
+    pub project_name: Name,
+    pub task: TaskId,
+    pub on_project_name: Name,
+    pub on_task: TaskId,
+    pub removed: bool,
+}
+
+pub async fn order_tasks(
+    db: &Db,
+    user: &UserId,
+    order: NamedTaskOrder,
+) -> Result<LaneTaskAfterAdded, LanesError> {
+    require_open_lane(db, user, &order.organization, &order.lane).await?;
+    let after = LaneTaskAfterAdded {
+        project: project_named(db, &order.organization, &order.project_name).await?,
+        on_project: project_named(db, &order.organization, &order.on_project_name).await?,
+        organization: order.organization,
+        lane: order.lane,
+        task: order.task,
+        on_task: order.on_task,
+    };
+    let event = if order.removed {
+        LanesEvent::TaskAfterRemoved(removed_order(after.clone()))
+    } else {
+        LanesEvent::TaskAfterAdded(after.clone())
+    };
+    events::append(db, Actor::User(user.clone()), Event::Lanes(event)).await?;
+    Ok(after)
+}
+
+fn removed_order(after: LaneTaskAfterAdded) -> LaneTaskAfterRemoved {
+    LaneTaskAfterRemoved {
+        organization: after.organization,
+        lane: after.lane,
+        project: after.project,
+        task: after.task,
+        on_project: after.on_project,
+        on_task: after.on_task,
+    }
+}
+
+async fn require_open_lane(
+    db: &Db,
+    user: &UserId,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<(), LanesError> {
+    require_member(db, user, organization).await?;
+    let found = store::find_lane(db, organization, lane)
+        .await?
+        .ok_or_else(|| not_found(organization, lane))?;
+    match found.closed_at {
+        Some(_) => Err(refused_by_lane("the lane is closed")),
+        None => Ok(()),
+    }
+}
+
+async fn project_named(
+    db: &Db,
+    organization: &OrganizationId,
+    name: &Name,
+) -> Result<ProjectId, LanesError> {
+    let mut found = store::list_projects_named(db, organization, name).await?;
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(LanesError::NoProject {
+            organization: organization.clone(),
+            name: name.clone(),
+        }),
+        _ => Err(LanesError::ProjectNameTaken {
+            organization: organization.clone(),
+            name: name.clone(),
+        }),
+    }
+}
+
+fn refused_by_lane(reason: &str) -> LanesError {
+    LanesError::Refused {
+        reason: reason.to_owned(),
+    }
 }
 
 const NOT_THE_NEXT_PHASE: &str = "the phase is not the next number of the lane";

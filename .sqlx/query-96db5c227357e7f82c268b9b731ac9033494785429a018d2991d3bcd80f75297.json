@@ -1,0 +1,76 @@
+{
+  "db_name": "SQLite",
+  "query": "select at as \"at!: OffsetDateTime\", text as \"text!: String\",\n       phase as \"phase?: PhaseNumber\", project as \"project?: ProjectId\",\n       task as \"task?: TaskId\", source as \"source!: DecisionSource\"\nfrom (\n    select events.at, events.id, events.type as source,\n           json_extract(events.body, '$.text') as text,\n           json_extract(events.body, '$.phase') as phase,\n           cast(null as text) as project, cast(null as text) as task\n    from events\n    where events.subject = ? and events.type = 'lane.decision_made'\n    union all\n    select events.at, events.id, events.type,\n           json_extract(events.body, '$.text'),\n           null, lane_tasks.project_id, lane_tasks.task_id\n    from lane_tasks\n    join events on events.subject = 'task:' || lane_tasks.project_id || '/' || lane_tasks.task_id\n    where events.type = 'decision.made'\n      and lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n    union all\n    select answered.at, answered.id, answered.type,\n           'Question: ' || json_extract(opened.body, '$.question')\n               || char(10) || 'Answer: ' || json_extract(answered.body, '$.answer'),\n           null, lane_tasks.project_id, lane_tasks.task_id\n    from lane_tasks\n    join events as answered\n         on answered.subject = 'task:' || lane_tasks.project_id || '/' || lane_tasks.task_id\n    join events as opened on opened.id = json_extract(answered.body, '$.card')\n                         and opened.type = 'card.opened'\n    where answered.type = 'card.answered'\n      and lane_tasks.organization_id = ? and lane_tasks.lane_id = ?\n)\nwhere text is not null\norder by julianday(at), id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "at!: OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "name": "text!: String",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "phase?: PhaseNumber",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "project?: ProjectId",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_tasks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "task?: TaskId",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_tasks",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "source!: DecisionSource",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "96db5c227357e7f82c268b9b731ac9033494785429a018d2991d3bcd80f75297"
+}

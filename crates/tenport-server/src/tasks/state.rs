@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 
 use super::Reported;
 use super::model::{
-    CheckFinished, CheckTier, CommitSha, RunsOn, TaskStarted, TasksEvent, TryCallMade, TryDbQueried,
+    CheckFinished, CheckTier, CommitSha, RunsOn, TaskStarted, TasksEvent, TryCallMade,
+    TryCommandRun, TryDbQueried,
 };
 use super::try_rules::{CallOfLines, log_errors, merged};
 use crate::events::EventId;
@@ -340,6 +341,7 @@ impl TaskState {
                 self.apply_read(e.sha.as_ref(), &e.fields, Self::finish_try)
             }
             TasksEvent::TryCallMade(TryCallMade { sha, fields, .. })
+            | TasksEvent::TryCommandRun(TryCommandRun { sha, fields, .. })
             | TasksEvent::TryDbQueried(TryDbQueried { sha, fields, .. }) => {
                 self.apply_read(sha.as_ref(), fields, Self::record_try_step)
             }
