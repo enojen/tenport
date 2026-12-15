@@ -24,9 +24,9 @@ pub use model::{
     DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
     LaneDecisionTask, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
     LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject,
-    LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved,
-    LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
-    PhaseSummary,
+    LaneState, LaneStates, LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded,
+    LaneTaskAfterRemoved, LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase,
+    PhaseNumber, PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -473,17 +473,27 @@ pub(crate) async fn apply(
     conn: &mut SqliteConnection,
     event: &LanesEvent,
     stamp: &Stamp<'_>,
+    states: &mut LaneStates,
 ) -> Result<(), ApplyError> {
+    let (organization, lane) = (event.organization(), event.lane());
     if let LanesEvent::LaneOpened(opened) = event {
         let inserted = store::insert_lane(conn, opened, stamp).await?;
-        return refuse_unless(inserted, "the lane exists already");
+        refuse_unless(inserted, "the lane exists already")?;
+        states.set(organization, lane, LaneState::Open);
+        return Ok(());
     }
-    let lane = store::find_lane(&mut *conn, event.organization(), event.lane()).await?;
-    let lane = lane.ok_or_else(|| refused(NO_SUCH_LANE))?;
-    refuse_unless(lane.closed_at.is_none(), "the lane is closed")?;
+    match lane_state(conn, states, organization, lane).await? {
+        LaneState::Missing => return Err(refused(NO_SUCH_LANE)),
+        LaneState::Closed => return Err(refused("the lane is closed")),
+        LaneState::Open => {}
+    }
     match event {
         LanesEvent::LaneOpened(_) => Ok(()),
-        LanesEvent::LaneClosed(closed) => apply_lane_closed(conn, closed, stamp).await,
+        LanesEvent::LaneClosed(closed) => {
+            apply_lane_closed(conn, closed, stamp).await?;
+            states.set(organization, lane, LaneState::Closed);
+            Ok(())
+        }
         LanesEvent::PhasePlanned(planned) => refuse_unless(
             store::insert_phase(conn, planned, stamp).await?,
             NOT_THE_NEXT_PHASE,
@@ -504,6 +514,24 @@ pub(crate) async fn apply(
             Ok(())
         }
     }
+}
+
+async fn lane_state(
+    conn: &mut SqliteConnection,
+    states: &mut LaneStates,
+    organization: &OrganizationId,
+    lane: &LaneId,
+) -> Result<LaneState, ApplyError> {
+    if let Some(known) = states.get(organization, lane) {
+        return Ok(known);
+    }
+    let state = match store::find_lane(&mut *conn, organization, lane).await? {
+        None => LaneState::Missing,
+        Some(row) if row.closed_at.is_some() => LaneState::Closed,
+        Some(_) => LaneState::Open,
+    };
+    states.set(organization, lane, state);
+    Ok(state)
 }
 
 async fn apply_lane_closed(
