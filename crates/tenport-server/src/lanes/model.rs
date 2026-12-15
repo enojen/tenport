@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -483,5 +485,25 @@ impl LaneDecision {
             (None, Some(_)) => DecisionLevel::Phase,
             (None, None) => DecisionLevel::Lane,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneState {
+    Missing,
+    Open,
+    Closed,
+}
+
+#[derive(Debug, Default)]
+pub struct LaneStates(HashMap<(OrganizationId, LaneId), LaneState>);
+
+impl LaneStates {
+    pub fn get(&self, organization: &OrganizationId, lane: &LaneId) -> Option<LaneState> {
+        self.0.get(&(organization.clone(), lane.clone())).copied()
+    }
+
+    pub fn set(&mut self, organization: &OrganizationId, lane: &LaneId, state: LaneState) {
+        self.0.insert((organization.clone(), lane.clone()), state);
     }
 }

@@ -117,8 +117,9 @@ pub async fn append_entries(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>,
 async fn append_once(db: &Db, entries: &[Entry]) -> Result<Vec<Appended>, EventsError> {
     let mut tx = db.begin().await?;
     let mut appended = Vec::with_capacity(entries.len());
+    let mut lane_states = lanes::LaneStates::default();
     for entry in entries {
-        appended.push(write(&mut tx, entry).await?);
+        appended.push(write(&mut tx, entry, &mut lane_states).await?);
     }
     tx.commit().await?;
     Ok(appended)
@@ -175,12 +176,16 @@ fn new_entry(actor: Actor, event: Event, at: OffsetDateTime) -> Entry {
     }
 }
 
-async fn write(conn: &mut SqliteConnection, entry: &Entry) -> Result<Appended, EventsError> {
+async fn write(
+    conn: &mut SqliteConnection,
+    entry: &Entry,
+    lane_states: &mut lanes::LaneStates,
+) -> Result<Appended, EventsError> {
     let row = row(entry)?;
     if !store::insert_event(conn, &row).await? {
         return duplicate(conn, &row, entry.id).await;
     }
-    apply(conn, entry, &row)
+    apply(conn, entry, &row, lane_states)
         .await
         .map_err(|error| applied_error(error, entry.id))?;
     Ok(Appended::New)
@@ -201,6 +206,7 @@ async fn apply(
     conn: &mut SqliteConnection,
     entry: &Entry,
     row: &store::Row,
+    lane_states: &mut lanes::LaneStates,
 ) -> Result<(), ApplyError> {
     let stamp = Stamp {
         id: &row.id,
@@ -214,7 +220,7 @@ async fn apply(
         Event::Tasks(event) => tasks::apply(conn, event, &stamp).await?,
         Event::Runs(event) => runs::apply(conn, event, &stamp).await?,
         Event::Reports(event) => reports::apply(conn, event, &stamp).await?,
-        Event::Lanes(event) => lanes::apply(conn, event, &stamp).await?,
+        Event::Lanes(event) => lanes::apply(conn, event, &stamp, lane_states).await?,
     }
     Ok(())
 }
