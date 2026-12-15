@@ -96,3 +96,36 @@ fn the_progress_of_a_task_is_the_furthest_of_its_events() {
     };
     assert_eq!(progress(closed), LaneTaskProgress::Closed);
 }
+
+#[tokio::test]
+async fn the_decisions_of_a_lane_are_read_without_a_scan_of_the_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::open(&dir.path().join("tenport.db"))
+        .await
+        .unwrap();
+    let sql = format!(
+        "explain query plan {}",
+        include_str!("list_decisions_of_lane.sql")
+    );
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind("lane:o/l")
+        .bind("o")
+        .bind("l")
+        .bind("o")
+        .bind("l")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    let details: Vec<&str> = plan.iter().map(|row| row.3.as_str()).collect();
+    let scans: Vec<&&str> = details
+        .iter()
+        .filter(|detail| detail.starts_with("SCAN") && !detail.contains("subquery"))
+        .collect();
+    assert!(scans.is_empty(), "{details:#?}");
+    assert!(
+        details
+            .iter()
+            .any(|detail| detail.contains("events_by_subject_position")),
+        "{details:#?}"
+    );
+}
