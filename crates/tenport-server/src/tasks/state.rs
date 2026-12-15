@@ -245,17 +245,17 @@ pub fn fold<'a>(events: impl IntoIterator<Item = &'a Reported>) -> TaskState {
 }
 
 #[derive(Deserialize)]
-struct Session {
+pub(super) struct Session {
     session: String,
 }
 
 #[derive(Deserialize)]
-struct Text {
+pub(super) struct Text {
     text: String,
 }
 
 #[derive(Deserialize)]
-struct WrittenTry {
+pub(super) struct WrittenTry {
     #[serde(default)]
     none: bool,
     reason: Option<String>,
@@ -263,7 +263,7 @@ struct WrittenTry {
 }
 
 #[derive(Deserialize)]
-struct TryStep {
+pub(super) struct TryStep {
     started_at: Option<String>,
     scenario: Option<i64>,
     method: Option<String>,
@@ -273,7 +273,7 @@ struct TryStep {
 }
 
 #[derive(Deserialize)]
-struct FinishedTry {
+pub(super) struct FinishedTry {
     sha: CommitSha,
     errors: Vec<String>,
     #[serde(default)]
@@ -281,7 +281,7 @@ struct FinishedTry {
 }
 
 #[derive(Deserialize)]
-struct FinishedScenario {
+pub(super) struct FinishedScenario {
     sha: CommitSha,
     scenario: i64,
     errors: Vec<String>,
@@ -290,13 +290,13 @@ struct FinishedScenario {
 }
 
 #[derive(Deserialize)]
-struct CardQuestion {
+pub(super) struct CardQuestion {
     question: String,
     options: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct CardAnswer {
+pub(super) struct CardAnswer {
     card: String,
     answer: String,
 }
@@ -305,11 +305,18 @@ pub(super) fn read<T: DeserializeOwned>(
     sha: Option<&CommitSha>,
     fields: &Map<String, Value>,
 ) -> Option<T> {
+    try_read(sha, fields).ok()
+}
+
+pub(super) fn try_read<T: DeserializeOwned>(
+    sha: Option<&CommitSha>,
+    fields: &Map<String, Value>,
+) -> Result<T, serde_json::Error> {
     let mut all = fields.clone();
     if let Some(sha) = sha {
         all.insert("sha".to_owned(), Value::String(sha.to_string()));
     }
-    serde_json::from_value(Value::Object(all)).ok()
+    serde_json::from_value(Value::Object(all))
 }
 
 impl TaskState {
@@ -559,7 +566,7 @@ impl TaskState {
 }
 
 impl LastCheck {
-    fn of(finished: &CheckFinished) -> Option<Self> {
+    pub(super) fn of(finished: &CheckFinished) -> Option<Self> {
         Some(Self {
             sha: finished.sha.clone()?,
             tier: finished.tier?,
@@ -575,7 +582,7 @@ impl LastCheck {
 }
 
 impl WrittenTry {
-    fn record(self) -> Option<TryRecord> {
+    pub(super) fn record(self) -> Option<TryRecord> {
         match (self.none, self.reason, self.scenarios) {
             (true, Some(reason), _) => Some(TryRecord::NoTry { none: true, reason }),
             (_, _, Some(scenarios)) => Some(TryRecord::Scenarios { scenarios }),

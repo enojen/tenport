@@ -52,6 +52,7 @@ fn failed_full_check(project: &str) -> Value {
     let mut check = event(FULL_ID, "check.finished", project);
     check["tier"] = json!("full");
     check["ok"] = json!(false);
+    check["summary"] = json!("red");
     check["sha"] = json!(HEAD);
     check
 }
@@ -92,31 +93,6 @@ async fn a_full_check_that_failed_writes_tenbox_full_failure() {
         statuses_after_writing(&server, HEAD, 1).await,
         vec![json!({ "state": "failure", "context": "tenbox/full", "description": "red" })]
     );
-}
-
-#[tokio::test]
-async fn a_check_without_a_sha_writes_no_commit_status() {
-    let server = TestServer::start().await;
-    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    let project = installed_project(&server, &token).await;
-    let mut without_sha = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 pass");
-    without_sha["sha"] = Value::Null;
-
-    post_events(
-        &server,
-        &token,
-        json!([without_sha, failed_full_check(&project)]),
-    )
-    .await;
-
-    statuses_after_writing(&server, HEAD, 1).await;
-    let contexts: Vec<Value> = server
-        .github
-        .all_statuses()
-        .iter()
-        .map(|status| status["context"].clone())
-        .collect();
-    assert_eq!(contexts, vec![json!("tenbox/full")]);
 }
 
 #[tokio::test]

@@ -350,23 +350,36 @@ macro_rules! task_event_with_fields {
 }
 
 task_event_with_fields!(
+    #[doc = "Needs `session`."]
     SessionStarted,
+    #[doc = "Needs `session`."]
     SessionStopped,
+    #[doc = "Needs `goal`, `behaviours` and `new_files`."]
     IntentWritten,
+    #[doc = "Needs `text`."]
     DecisionMade,
+    #[doc = "Needs `text`."]
     NoteAdded,
+    #[doc = "Needs `behaviour`, `file`, `test` and `failure`."]
     ProofRecorded,
-    #[doc = "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review."]
+    #[doc = "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review. Without message it needs `items`, `new_words` and `findings`; else it is refused with 400."]
     ReviewFinished,
+    #[doc = "Needs `scenarios`, or `none` true with `reason`."]
     TryWritten,
     GatePassed,
+    #[doc = "Needs `sha` and `errors`."]
     TryFinished,
+    #[doc = "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400."]
     TryCallMade,
     #[doc = "One command that the try agent ran in a Try with no service to start. It has command (the command line), exit_code, output (at most 50 lines and 64 KiB, cut like the other Try records), truncated, started_at, duration_ms and scenario. It counts as a record of its scenario, as try.call_made does."]
     TryCommandRun,
+    #[doc = "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400."]
     TryDbQueried,
+    #[doc = "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400."]
     TryLogsRead,
+    #[doc = "Needs `sha`, `scenario` and `errors`."]
     TryScenarioFinished,
+    #[doc = "Needs `sha` and `reason`."]
     RuntimeFailed,
     #[doc = "A question of the worker. It has `question` and `options`, and no `card` field of its own: the card is known by the `id` of this event, which `card.answered` and `card.expired` name in their `card` field."]
     CardOpened,
@@ -377,6 +390,7 @@ task_event_with_fields!(
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[doc = "Needs `sha`, `tier`, and either `ok` and `summary`, or `checks` to write them from; else it is refused with 400."]
 pub struct CheckFinished {
     #[schema(value_type = String)]
     pub project: ProjectId,

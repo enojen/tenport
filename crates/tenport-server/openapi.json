@@ -274,6 +274,7 @@
       },
       "CheckFinished": {
         "additionalProperties": {},
+        "description": "Needs `sha`, `tier`, and either `ok` and `summary`, or `checks` to write them from; else it is refused with 400.",
         "properties": {
           "checks": {
             "description": "The raw outcome of each check, as the client ran it. When it is set and ok is absent, Tenport writes ok, summary and output from it before it stores the event.",
@@ -492,6 +493,7 @@
       },
       "DecisionMade": {
         "additionalProperties": {},
+        "description": "Needs `text`.",
         "properties": {
           "project": {
             "type": "string"
@@ -791,6 +793,7 @@
       },
       "IntentWritten": {
         "additionalProperties": {},
+        "description": "Needs `goal`, `behaviours` and `new_files`.",
         "properties": {
           "project": {
             "type": "string"
@@ -2301,6 +2304,7 @@
       },
       "NoteAdded": {
         "additionalProperties": {},
+        "description": "Needs `text`.",
         "properties": {
           "project": {
             "type": "string"
@@ -2768,6 +2772,7 @@
       },
       "ProofRecorded": {
         "additionalProperties": {},
+        "description": "Needs `behaviour`, `file`, `test` and `failure`.",
         "properties": {
           "project": {
             "type": "string"
@@ -3093,7 +3098,7 @@
       },
       "ReviewFinished": {
         "additionalProperties": {},
-        "description": "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review.",
+        "description": "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review. Without message it needs `items`, `new_words` and `findings`; else it is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -3319,6 +3324,7 @@
       },
       "RuntimeFailed": {
         "additionalProperties": {},
+        "description": "Needs `sha` and `reason`.",
         "properties": {
           "project": {
             "type": "string"
@@ -3433,6 +3439,7 @@
       },
       "SessionStarted": {
         "additionalProperties": {},
+        "description": "Needs `session`.",
         "properties": {
           "project": {
             "type": "string"
@@ -3457,6 +3464,7 @@
       },
       "SessionStopped": {
         "additionalProperties": {},
+        "description": "Needs `session`.",
         "properties": {
           "project": {
             "type": "string"
@@ -4782,6 +4790,7 @@
       },
       "TryCallMade": {
         "additionalProperties": {},
+        "description": "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -4831,6 +4840,7 @@
       },
       "TryDbQueried": {
         "additionalProperties": {},
+        "description": "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -4884,6 +4894,7 @@
       },
       "TryFinished": {
         "additionalProperties": {},
+        "description": "Needs `sha` and `errors`.",
         "properties": {
           "project": {
             "type": "string"
@@ -4908,6 +4919,7 @@
       },
       "TryLogsRead": {
         "additionalProperties": {},
+        "description": "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -4995,6 +5007,7 @@
       },
       "TryScenarioFinished": {
         "additionalProperties": {},
+        "description": "Needs `sha`, `scenario` and `errors`.",
         "properties": {
           "project": {
             "type": "string"
@@ -5019,6 +5032,7 @@
       },
       "TryWritten": {
         "additionalProperties": {},
+        "description": "Needs `scenarios`, or `none` true with `reason`.",
         "properties": {
           "project": {
             "type": "string"
@@ -5297,7 +5311,7 @@
                 }
               }
             },
-            "description": "The body is not a list of valid events, or it has task events and lane events together"
+            "description": "The body is not a list of valid events, or it has task events and lane events together, or a task event has fields that the fold of the task state cannot read (it names the event and the missing or wrong field; see the fields each event type needs in its schema). Nothing is stored"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

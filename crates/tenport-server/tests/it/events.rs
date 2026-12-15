@@ -162,8 +162,28 @@ fn task_event_with_fields(id: &str, kind: &str, project: &str) -> Value {
         "task": "TEN-1",
         "sha": SHA,
         "text": "any shape",
-        "items": [1, 2],
-        "card": { "question": "Which one?", "options": ["a", "b"] }
+        "session": "s-1",
+        "goal": "a goal",
+        "behaviours": ["b"],
+        "new_files": [],
+        "behaviour": "b",
+        "file": "f.rs",
+        "test": "t",
+        "failure": "f",
+        "tier": "fast",
+        "ok": true,
+        "summary": "all 1 check(s) pass",
+        "scenarios": [],
+        "errors": [],
+        "scenario": 1,
+        "reason": "r",
+        "items": [],
+        "new_words": [],
+        "findings": [],
+        "question": "Which one?",
+        "options": ["a", "b"],
+        "card": "c-1",
+        "answer": "a"
     })
 }
 
@@ -203,18 +223,16 @@ async fn the_fields_of_an_event_are_stored_and_read_back_as_sent() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = add_project(&server, &token).await;
     let event = task_event_with_fields(FIRST_ID, "card.opened", &project);
-    let response = post_events(&server, &token, json!([event])).await;
+    let response = post_events(&server, &token, json!([event.clone()])).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = stored_body(&server, FIRST_ID).await;
-    let expected = json!({
-        "type": "card.opened",
-        "project": project,
-        "task": "TEN-1",
-        "sha": SHA,
-        "text": "any shape",
-        "items": [1, 2],
-        "card": { "question": "Which one?", "options": ["a", "b"] }
-    });
+    let mut expected = event;
+    for sent_beside_the_body in ["id", "at"] {
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove(sent_beside_the_body);
+    }
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
     assert_eq!(body.matches("\"type\"").count(), 1, "{body}");
     let read_back: Event = serde_json::from_str(&body).unwrap();
@@ -317,21 +335,23 @@ async fn a_check_finished_keeps_its_tier_ok_and_summary() {
 }
 
 #[tokio::test]
-async fn a_check_finished_without_tier_ok_or_summary_is_stored() {
+async fn a_check_finished_without_summary_and_checks_is_a_bad_request_and_stores_nothing() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = add_project(&server, &token).await;
     let mut event = check_finished(FIRST_ID, &project);
-    for field in ["tier", "ok", "summary"] {
+    for field in ["summary", "checks"] {
         event.as_object_mut().unwrap().remove(field);
     }
     let response = post_events(&server, &token, json!([event])).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.text().await.unwrap();
+    assert!(body.contains("check.finished"), "{body}");
+    assert!(body.contains("summary"), "{body}");
 
     let events = events_of_ten_1(&server, &token, &project).await;
 
-    assert_eq!(events[0]["type"], "check.finished");
-    assert!(events[0].get("tier").is_none(), "{}", events[0]);
+    assert_eq!(events, json!([]));
 }
 
 #[tokio::test]
@@ -477,4 +497,69 @@ async fn a_followed_event_list_of_a_project_the_user_is_not_in_is_forbidden() {
     let response = follow_ten_1(&server, &other, &format!("project={project}")).await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_event_that_the_task_state_cannot_read_is_a_bad_request_naming_the_field() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let cases = [
+        ("check.finished", "sha", "sha"),
+        ("check.finished", "tier", "tier"),
+        ("review.finished", "items", "items"),
+        ("review.finished", "findings", "findings"),
+        ("session.started", "session", "session"),
+        ("intent.written", "goal", "goal"),
+        ("decision.made", "text", "text"),
+        ("proof.recorded", "failure", "failure"),
+        ("try.finished", "errors", "errors"),
+        ("try.scenario_finished", "scenario", "scenario"),
+        ("runtime.failed", "reason", "reason"),
+        ("card.opened", "question", "question"),
+        ("card.answered", "answer", "answer"),
+    ];
+    for (kind, removed, named) in cases {
+        let mut event = task_event_with_fields(FIRST_ID, kind, &project);
+        event.as_object_mut().unwrap().remove(removed);
+        let response = post_events(&server, &token, json!([event])).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "{kind} {removed}"
+        );
+        let body = response.text().await.unwrap();
+        assert!(body.contains(kind), "{body}");
+        assert!(body.contains(named), "{body}");
+    }
+    assert_eq!(events_of_ten_1(&server, &token, &project).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_try_written_with_no_record_is_a_bad_request() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut event = task_event_with_fields(FIRST_ID, "try.written", &project);
+    event.as_object_mut().unwrap().remove("scenarios");
+    let response = post_events(&server, &token, json!([event])).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_review_finished_with_a_message_and_a_check_finished_with_checks_are_stored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = add_project(&server, &token).await;
+    let mut review = task_event_with_fields(FIRST_ID, "review.finished", &project);
+    for field in ["items", "new_words", "findings"] {
+        review.as_object_mut().unwrap().remove(field);
+    }
+    review["message"] = json!("no problems");
+    let mut check = check_finished(SECOND_ID, &project);
+    for field in ["ok", "summary"] {
+        check.as_object_mut().unwrap().remove(field);
+    }
+    let response = post_events(&server, &token, json!([review, check])).await;
+    assert_eq!(response.status(), StatusCode::OK);
 }
