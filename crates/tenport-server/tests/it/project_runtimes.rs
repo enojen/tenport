@@ -410,3 +410,23 @@ async fn a_pod_that_ended_is_removed_and_its_run_finished_at_the_tick() {
     assert_eq!(state["phase"], "Failed");
     assert_eq!(state["reason"], "DeadlineExceeded");
 }
+
+#[tokio::test]
+async fn the_service_and_the_policy_of_a_project_runtime_select_the_pods_of_its_project_only() {
+    let (server, token, project) = server_with_project_runtime_files().await;
+
+    let run = started(&server, &token, &project).await;
+
+    let objects = server
+        .cluster
+        .project_runtime(&PodName::new(run.as_str()))
+        .unwrap();
+    let service = objects.service.spec.unwrap().selector.unwrap();
+    assert_eq!(service.get("project-id"), Some(&project));
+    let policy = objects.network_policy.spec.unwrap();
+    let pods = policy.pod_selector.unwrap().match_labels.unwrap();
+    assert_eq!(pods.get("project-id"), Some(&project));
+    let from = policy.ingress.unwrap()[0].from.clone().unwrap();
+    let agents = from[0].pod_selector.clone().unwrap().match_labels.unwrap();
+    assert_eq!(agents.get("project-id"), Some(&project));
+}
