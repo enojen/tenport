@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use super::changes::{commit_sha, has_finished_ci};
 use super::ci::{ci_of, outcomes};
 use super::expected_ci::expects_ci;
@@ -8,6 +11,15 @@ use crate::db::Db;
 use crate::tasks::CommitSha;
 
 impl PullRequests {
+    pub async fn refresh_open_pull_requests_every(self: Arc<Self>, db: Db, period: Duration) {
+        loop {
+            if let Err(error) = self.refresh_open_pull_requests(&db).await {
+                tracing::warn!(%error, "cannot read the open pull requests again from GitHub");
+            }
+            tokio::time::sleep(period).await;
+        }
+    }
+
     pub async fn refresh_open_pull_requests(&self, db: &Db) -> Result<(), PullRequestsError> {
         for pr in store::list_open_pull_requests(db).await? {
             if let Err(error) = self.refresh(db, &pr).await {

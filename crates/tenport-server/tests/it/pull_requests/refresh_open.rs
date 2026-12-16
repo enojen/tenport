@@ -1,4 +1,6 @@
 use super::*;
+use std::time::Duration;
+
 use crate::github_webhooks::{events_of_type, pr_changes_with};
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
@@ -112,4 +114,27 @@ async fn a_merge_of_a_task_that_is_closed_already_writes_no_second_task_closed()
 
     assert_eq!(pr_changes_with(&server, "merge_commit_sha").await.len(), 1);
     assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_merge_whose_webhook_never_came_is_written_at_a_later_round() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    let rounds = tokio::spawn(
+        server
+            .pull_requests
+            .clone()
+            .refresh_open_pull_requests_every(server.db.clone(), Duration::from_millis(50)),
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    rounds.abort();
+
+    let merged = pr_changes_with(&server, "merge_commit_sha").await;
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0]["project"], project);
 }

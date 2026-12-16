@@ -27,6 +27,7 @@ const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
 const BUILDKIT_IDLE_PERIOD: Duration = Duration::from_secs(60);
 const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
 const COMMIT_STATUSES_PERIOD: Duration = Duration::from_secs(60);
+const OPEN_PULL_REQUESTS_PERIOD: Duration = Duration::from_secs(3600);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -164,10 +165,11 @@ async fn serve() -> anyhow::Result<()> {
             .clone()
             .write_commit_statuses_every(db.clone(), COMMIT_STATUSES_PERIOD),
     );
-    tokio::spawn(refresh_open_pull_requests(
-        pull_requests.clone(),
-        db.clone(),
-    ));
+    tokio::spawn(
+        pull_requests
+            .clone()
+            .refresh_open_pull_requests_every(db.clone(), OPEN_PULL_REQUESTS_PERIOD),
+    );
     let state = AppState {
         db,
         cluster,
@@ -253,12 +255,6 @@ async fn add_try_user(db: &db::Db, token: Token) -> anyhow::Result<()> {
     accounts::add_user_with_token(db, Actor::Server, try_user, token).await?;
     tracing::info!("TENPORT_MODE is try: the try user is added");
     Ok(())
-}
-
-async fn refresh_open_pull_requests(pull_requests: Arc<PullRequests>, db: db::Db) {
-    if let Err(error) = pull_requests.refresh_open_pull_requests(&db).await {
-        tracing::warn!(%error, "cannot read the open pull requests again from GitHub");
-    }
 }
 
 async fn stopped(mut terminate: Signal) {
