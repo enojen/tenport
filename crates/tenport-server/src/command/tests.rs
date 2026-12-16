@@ -47,15 +47,24 @@ fn user_add_needs_a_name_a_login_and_an_org() {
     let missing = |text: &str| parse(&args(text)).err();
     assert_eq!(
         missing("user add --github can --organization demo"),
-        Some(CommandError::Missing("--name"))
+        Some(CommandError::Missing {
+            command: "user add",
+            flag: "--name"
+        })
     );
     assert_eq!(
         missing("user add --name Can --organization demo"),
-        Some(CommandError::Missing("--github"))
+        Some(CommandError::Missing {
+            command: "user add",
+            flag: "--github"
+        })
     );
     assert_eq!(
         missing("user add --name Can --github can"),
-        Some(CommandError::Missing("--organization"))
+        Some(CommandError::Missing {
+            command: "user add",
+            flag: "--organization"
+        })
     );
 }
 
@@ -97,5 +106,9 @@ fn token_add_and_token_delete_read_the_github_login() {
 
     assert!(matches!(added, Ok(Command::TokenAdd(github)) if github.as_str() == "ayse-k"));
     assert!(matches!(deleted, Ok(Command::TokenDelete(github)) if github.as_str() == "ayse-k"));
-    assert_eq!(without.err(), Some(CommandError::Missing("--github")));
+    let missing = CommandError::Missing {
+        command: "token delete",
+        flag: "--github",
+    };
+    assert_eq!(without.err(), Some(missing));
 }

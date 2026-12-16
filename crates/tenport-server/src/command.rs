@@ -11,8 +11,11 @@ pub const USAGE: &str = "usage: tenport
        tenport token add --github <login>
        tenport token delete --github <login>";
 
-const TOKEN_NAME: &str = "user add";
-pub const ADDED_TOKEN_NAME: &str = "token add";
+const USER_ADD: &str = "user add";
+const TOKEN_ADD: &str = "token add";
+const TOKEN_DELETE: &str = "token delete";
+const TOKEN_NAME: &str = USER_ADD;
+pub const ADDED_TOKEN_NAME: &str = TOKEN_ADD;
 
 #[derive(Debug)]
 pub enum Command {
@@ -32,8 +35,11 @@ pub enum CommandError {
     UnknownFlag(String),
     #[error("{0} is given twice")]
     Twice(String),
-    #[error("the command needs {0}")]
-    Missing(&'static str),
+    #[error("{command} needs {flag}")]
+    Missing {
+        command: &'static str,
+        flag: &'static str,
+    },
     #[error("{flag}: {reason}")]
     BadValue { flag: &'static str, reason: String },
 }
@@ -43,10 +49,10 @@ pub fn parse(args: &[String]) -> Result<Command, CommandError> {
         [] => Ok(Command::Serve),
         [user, add, flags @ ..] if user == "user" && add == "add" => user_add(flags),
         [token, add, flags @ ..] if token == "token" && add == "add" => {
-            github_of(flags).map(Command::TokenAdd)
+            github_of(TOKEN_ADD, flags).map(Command::TokenAdd)
         }
         [token, delete, flags @ ..] if token == "token" && delete == "delete" => {
-            github_of(flags).map(Command::TokenDelete)
+            github_of(TOKEN_DELETE, flags).map(Command::TokenDelete)
         }
         _ => Err(CommandError::Unknown(args.join(" "))),
     }
@@ -54,6 +60,7 @@ pub fn parse(args: &[String]) -> Result<Command, CommandError> {
 
 fn user_add(args: &[String]) -> Result<Command, CommandError> {
     let mut flags = Flags::read(
+        USER_ADD,
         args,
         &["--name", "--github", "--organization", "--email", "--role"],
     )?;
@@ -72,8 +79,8 @@ fn user_add(args: &[String]) -> Result<Command, CommandError> {
     }))
 }
 
-fn github_of(args: &[String]) -> Result<GithubLogin, CommandError> {
-    Flags::read(args, &["--github"])?.required("--github", GithubLogin::parse)
+fn github_of(command: &'static str, args: &[String]) -> Result<GithubLogin, CommandError> {
+    Flags::read(command, args, &["--github"])?.required("--github", GithubLogin::parse)
 }
 
 fn role(raw: &str) -> Result<Role, &'static str> {
@@ -84,10 +91,17 @@ fn role(raw: &str) -> Result<Role, &'static str> {
     }
 }
 
-struct Flags<'a>(HashMap<&'static str, &'a str>);
+struct Flags<'a> {
+    command: &'static str,
+    values: HashMap<&'static str, &'a str>,
+}
 
 impl<'a> Flags<'a> {
-    fn read(args: &'a [String], known: &[&'static str]) -> Result<Self, CommandError> {
+    fn read(
+        command: &'static str,
+        args: &'a [String],
+        known: &[&'static str],
+    ) -> Result<Self, CommandError> {
         let mut values = HashMap::new();
         let mut rest = args.iter();
         while let Some(flag) = rest.next() {
@@ -102,7 +116,7 @@ impl<'a> Flags<'a> {
                 return Err(CommandError::Twice(flag.clone()));
             }
         }
-        Ok(Self(values))
+        Ok(Self { command, values })
     }
 
     fn optional<T, E: ToString>(
@@ -110,7 +124,7 @@ impl<'a> Flags<'a> {
         flag: &'static str,
         parse: impl Fn(&str) -> Result<T, E>,
     ) -> Result<Option<T>, CommandError> {
-        self.0
+        self.values
             .remove(flag)
             .map(|raw| {
                 parse(raw).map_err(|error| CommandError::BadValue {
@@ -126,7 +140,8 @@ impl<'a> Flags<'a> {
         flag: &'static str,
         parse: impl Fn(&str) -> Result<T, E>,
     ) -> Result<T, CommandError> {
+        let command = self.command;
         self.optional(flag, parse)?
-            .ok_or(CommandError::Missing(flag))
+            .ok_or(CommandError::Missing { command, flag })
     }
 }
