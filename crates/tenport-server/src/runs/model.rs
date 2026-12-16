@@ -200,6 +200,8 @@ pub struct RunStarted {
     pub class: ClassName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub build_image: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

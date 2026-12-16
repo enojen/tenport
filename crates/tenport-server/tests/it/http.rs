@@ -286,6 +286,7 @@ async fn record_run(server: &TestServer, project: &str, run: &str) {
         command: Some(CommandName::Build),
         class: ClassName::parse("build").unwrap(),
         agent: None,
+        build_image: false,
     };
     let event = Event::Runs(RunsEvent::RunStarted(started));
     events::append(&server.db, Actor::Server, event)

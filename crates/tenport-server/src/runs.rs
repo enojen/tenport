@@ -316,6 +316,7 @@ impl Runs {
             command: launch.command,
             class: launch.class,
             agent: launch.agent,
+            build_image: launch.build_image,
         };
         let token_added = RunTokenAdded {
             project: project.id,

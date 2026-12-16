@@ -174,7 +174,7 @@ async fn serve() -> anyhow::Result<()> {
     );
     tokio::spawn(
         runs.clone()
-            .scale_down_buildkit_when_idle_every(db.clone(), BUILDKIT_IDLE_PERIOD),
+            .scale_buildkit_to_the_check_runs_every(db.clone(), BUILDKIT_IDLE_PERIOD),
     );
     tokio::spawn(
         trackers

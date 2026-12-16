@@ -50,6 +50,7 @@ impl Runs {
             command: None,
             class: new.class,
             agent: None,
+            build_image: false,
         };
         let event = Event::Runs(RunsEvent::RunStarted(started));
         if let Err(error) = events::append(db, Actor::User(user.clone()), event).await {
