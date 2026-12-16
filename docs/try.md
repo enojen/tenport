@@ -84,8 +84,8 @@ A pull request that is merged:
    `GET /try/requests?service=github` has `POST /repos/<repo>/pulls` with status 201.
 4. `POST /try/github/pulls/<number>/merge`, then the `pull_request` webhook
    `{"action": "closed", "number": <number>, "pull_request": {"number": <number>}, "repository": {"full_name": "<repo>"}}`,
-   signed with the webhook secret, answers 204, and the table `events` has `pr.merged` with
-   `head_in_base: true`.
+   signed with the webhook secret, answers 204, and the table `events` has `pr.changed` with
+   `state: merged` and `head_in_base: true`.
 
 ## A task at the gate
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::github_webhooks::{events_of_type, pr_changes_with};
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
@@ -15,25 +16,12 @@ async fn refresh_open_pull_requests(server: &TestServer) {
         .unwrap();
 }
 
-async fn events_of_type(server: &TestServer, kind: &str) -> Vec<Value> {
-    let bodies: Vec<String> =
-        sqlx::query_scalar("select body from events where type = ? order by rowid")
-            .bind(kind)
-            .fetch_all(&server.db)
-            .await
-            .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
-}
-
 fn check_run(status: &str, conclusion: Option<&str>) -> Value {
     json!({ "name": "build", "status": status, "conclusion": conclusion })
 }
 
 #[tokio::test]
-async fn a_merge_that_tenport_missed_writes_pr_merged_once() {
+async fn a_merge_that_tenport_missed_writes_the_merge_once() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = opened_pull_request(&server, &token).await;
@@ -44,12 +32,13 @@ async fn a_merge_that_tenport_missed_writes_pr_merged_once() {
     refresh_open_pull_requests(&server).await;
 
     assert_eq!(
-        events_of_type(&server, "pr.merged").await,
+        pr_changes_with(&server, "merge_commit_sha").await,
         vec![json!({
-            "type": "pr.merged",
+            "type": "pr.changed",
             "project": project,
             "task": "TEN-301",
             "number": 12,
+            "state": "merged",
             "merge_commit_sha": MERGE_COMMIT,
             "head_in_base": true
         })]
@@ -79,13 +68,13 @@ async fn a_push_and_a_ci_that_tenport_missed_are_written() {
     refresh_open_pull_requests(&server).await;
 
     assert_eq!(
-        events_of_type(&server, "pr.synchronized").await[0]["head_sha"],
+        pr_changes_with(&server, "head_sha").await[0]["head_sha"],
         NEW_HEAD
     );
-    let finished = events_of_type(&server, "pr.ci_finished").await;
+    let finished = pr_changes_with(&server, "ci").await;
     assert_eq!(finished.len(), 1);
     assert_eq!(finished[0]["project"], project.as_str());
-    assert_eq!(finished[0]["sha"], NEW_HEAD);
+    assert_eq!(finished[0]["head_sha"], NEW_HEAD);
     assert_eq!(finished[0]["ci"], "pass");
 }
 
@@ -100,7 +89,7 @@ async fn a_pull_request_that_fails_does_not_stop_the_others() {
 
     refresh_open_pull_requests(&server).await;
 
-    assert_eq!(events_of_type(&server, "pr.merged").await.len(), 1);
+    assert_eq!(pr_changes_with(&server, "merge_commit_sha").await.len(), 1);
 }
 
 #[tokio::test]
@@ -121,6 +110,6 @@ async fn a_merge_of_a_task_that_is_closed_already_writes_no_second_task_closed()
 
     refresh_open_pull_requests(&server).await;
 
-    assert_eq!(events_of_type(&server, "pr.merged").await.len(), 1);
+    assert_eq!(pr_changes_with(&server, "merge_commit_sha").await.len(), 1);
     assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
 }

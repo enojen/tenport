@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::FakeCluster;
 
-use crate::github_webhooks::{events_of_type, post_webhook, pull_request_changed};
+use crate::github_webhooks::{post_webhook, pr_changes_with, pull_request_changed};
 use crate::pull_requests::{
     HEAD, MERGE_COMMIT, NEW_HEAD, post_pull_request, task_with_checks, wanted,
 };
@@ -290,7 +290,7 @@ async fn a_merge_shows_the_pull_request_merged_with_its_head_in_its_base() {
     assert_eq!(pull["state"], "closed");
     assert_eq!(pull["merge_commit_sha"], MERGE_COMMIT);
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
-    let merged = events_of_type(&server, "pr.merged").await;
+    let merged = pr_changes_with(&server, "merge_commit_sha").await;
     assert_eq!(merged[0]["merge_commit_sha"], MERGE_COMMIT);
     assert_eq!(merged[0]["head_in_base"], true);
 }

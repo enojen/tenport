@@ -25,10 +25,9 @@ use crate::pull_requests;
 use crate::runs::{Branch, RunCaller, Runs, RunsError};
 
 pub use model::{
-    CheckFinished, CheckTier, CommitSha, CommitStatusWritten, GatePassed, LastChecks, PrCiFinished,
-    PrClosed, PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview,
-    PrSynchronized, RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError,
-    TaskStarted, TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
+    CheckFinished, CheckTier, CommitSha, CommitStatusWritten, GatePassed, LastChecks, PrOpened,
+    RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError, TaskStarted,
+    TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
 };
 pub use state::{
     Card, Finding, GateGap, Intent, LastCheck, NewWord, NextStep, OpenCard, Proof, Review,
@@ -504,23 +503,7 @@ pub(crate) async fn apply(
         | TasksEvent::CardAnswered(_)
         | TasksEvent::CardExpired(_) => Ok(()),
         TasksEvent::PrOpened(opened) => pull_requests::apply_opened(conn, opened, stamp).await,
-        TasksEvent::PrReadyForReview(ready) => {
-            pull_requests::apply_ready_for_review(conn, ready).await
-        }
-        TasksEvent::PrCiFinished(finished) => {
-            pull_requests::apply_ci_finished(conn, finished).await
-        }
-        TasksEvent::PrMerged(merged) => pull_requests::apply_merged(conn, merged).await,
-        TasksEvent::PrClosed(closed) => pull_requests::apply_closed(conn, closed).await,
-        TasksEvent::PrSynchronized(synchronized) => {
-            pull_requests::apply_synchronized(conn, synchronized).await
-        }
-        TasksEvent::PrConvertedToDraft(converted) => {
-            pull_requests::apply_converted_to_draft(conn, converted).await
-        }
-        TasksEvent::PrMergeableChanged(changed) => {
-            pull_requests::apply_mergeable_changed(conn, changed).await
-        }
+        TasksEvent::PrChanged(changed) => pull_requests::apply_changed(conn, changed).await,
         TasksEvent::TrackerStatusChanged(changed) => {
             Ok(store::delete_tracker_status_change(conn, changed).await?)
         }
@@ -581,16 +564,9 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         TasksEvent::TaskDeleted(_) => Err(TasksError::EventNotAllowed { kind }),
         TasksEvent::TrackerStatusChanged(_) => Err(TasksError::TrackerEventNotAllowed { kind }),
         TasksEvent::CommitStatusWritten(_) => Err(TasksError::CommitStatusEventNotAllowed { kind }),
-        TasksEvent::PrOpened(_) | TasksEvent::PrReadyForReview(_) => {
-            Err(TasksError::PullRequestEventNotAllowed { kind })
-        }
+        TasksEvent::PrOpened(_) => Err(TasksError::PullRequestEventNotAllowed { kind }),
         TasksEvent::GatePassed(_) => Err(TasksError::GateEventNotAllowed { kind }),
-        TasksEvent::PrCiFinished(_)
-        | TasksEvent::PrMerged(_)
-        | TasksEvent::PrClosed(_)
-        | TasksEvent::PrSynchronized(_)
-        | TasksEvent::PrConvertedToDraft(_)
-        | TasksEvent::PrMergeableChanged(_) => Err(TasksError::ServerEventNotAllowed { kind }),
+        TasksEvent::PrChanged(_) => Err(TasksError::ServerEventNotAllowed { kind }),
         TasksEvent::CheckFinished(check) => require_output_within_limit(kind, check),
         _ => Ok(()),
     }

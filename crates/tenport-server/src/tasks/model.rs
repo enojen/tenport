@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 use crate::events::{EventId, event_enum};
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
-use crate::pull_requests::{CiResult, PullRequestNumber};
+use crate::pull_requests::{PrChanged, PullRequestNumber};
 use crate::runs::Branch;
 use crate::tracker::TrackerUrl;
 
@@ -68,13 +68,7 @@ event_enum! {
         "try.scenario_finished" => TryScenarioFinished(TryScenarioFinished),
         "runtime.failed" => RuntimeFailed(RuntimeFailed),
         "pr.opened" => PrOpened(PrOpened),
-        "pr.ready_for_review" => PrReadyForReview(PrReadyForReview),
-        "pr.ci_finished" => PrCiFinished(PrCiFinished),
-        "pr.merged" => PrMerged(PrMerged),
-        "pr.closed" => PrClosed(PrClosed),
-        "pr.synchronized" => PrSynchronized(PrSynchronized),
-        "pr.converted_to_draft" => PrConvertedToDraft(PrConvertedToDraft),
-        "pr.mergeable_changed" => PrMergeableChanged(PrMergeableChanged),
+        "pr.changed" => PrChanged(PrChanged),
         "card.opened" => CardOpened(CardOpened),
         "card.answered" => CardAnswered(CardAnswered),
         "card.expired" => CardExpired(CardExpired),
@@ -116,13 +110,7 @@ impl TasksEvent {
             | Self::TryScenarioFinished(TryScenarioFinished { project, .. })
             | Self::RuntimeFailed(RuntimeFailed { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
-            | Self::PrReadyForReview(PrReadyForReview { project, .. })
-            | Self::PrCiFinished(PrCiFinished { project, .. })
-            | Self::PrMerged(PrMerged { project, .. })
-            | Self::PrClosed(PrClosed { project, .. })
-            | Self::PrSynchronized(PrSynchronized { project, .. })
-            | Self::PrConvertedToDraft(PrConvertedToDraft { project, .. })
-            | Self::PrMergeableChanged(PrMergeableChanged { project, .. })
+            | Self::PrChanged(PrChanged { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. })
             | Self::CardExpired(CardExpired { project, .. }) => project,
@@ -181,13 +169,7 @@ impl TasksEvent {
             | Self::TryScenarioFinished(TryScenarioFinished { task, .. })
             | Self::RuntimeFailed(RuntimeFailed { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
-            | Self::PrReadyForReview(PrReadyForReview { task, .. })
-            | Self::PrCiFinished(PrCiFinished { task, .. })
-            | Self::PrMerged(PrMerged { task, .. })
-            | Self::PrClosed(PrClosed { task, .. })
-            | Self::PrSynchronized(PrSynchronized { task, .. })
-            | Self::PrConvertedToDraft(PrConvertedToDraft { task, .. })
-            | Self::PrMergeableChanged(PrMergeableChanged { task, .. })
+            | Self::PrChanged(PrChanged { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. })
             | Self::CardExpired(CardExpired { task, .. }) => task,
@@ -385,87 +367,6 @@ pub struct PrOpened {
     pub draft: Option<bool>,
     #[serde(flatten)]
     pub fields: Map<String, Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrReadyForReview {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrCiFinished {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
-    pub sha: CommitSha,
-    pub ci: CiResult,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrMerged {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
-    pub merge_commit_sha: CommitSha,
-    pub head_in_base: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrClosed {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrSynchronized {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
-    pub head_sha: CommitSha,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrConvertedToDraft {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrMergeableChanged {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    pub mergeable: bool,
-    #[schema(example = "clean")]
-    pub mergeable_state: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]

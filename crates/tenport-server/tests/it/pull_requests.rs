@@ -246,7 +246,7 @@ async fn ready_marks_an_open_draft_ready() {
     .unwrap();
     let ready: Vec<&Value> = events
         .iter()
-        .filter(|event| event["type"] == "pr.ready_for_review")
+        .filter(|event| event["type"] == "pr.changed" && event["draft"] == false)
         .collect();
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0]["number"], 12);
@@ -275,59 +275,23 @@ async fn the_answer_of_an_update_is_the_stored_pull_request() {
 }
 
 #[tokio::test]
-async fn a_client_cannot_send_pr_ready_for_review() {
+async fn a_client_cannot_send_pr_changed() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
-    let mut ready = event(STARTED_ID, "pr.ready_for_review", &project);
-    ready["number"] = json!(12);
+    let mut changed = event(STARTED_ID, "pr.changed", &project);
+    changed["number"] = json!(12);
+    changed["draft"] = json!(false);
 
     let response = reqwest::Client::new()
         .post(server.url("/events"))
         .bearer_auth(token.expose())
-        .json(&json!([ready]))
+        .json(&json!([changed]))
         .send()
         .await
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn a_client_cannot_send_the_pr_events_that_tenport_writes() {
-    let server = TestServer::start().await;
-    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    let project = project_of(&server, &token).await;
-    let mut finished = event(STARTED_ID, "pr.ci_finished", &project);
-    finished["number"] = json!(12);
-    finished["sha"] = json!(HEAD);
-    finished["ci"] = json!("pass");
-    let mut merged = event(FAST_ID, "pr.merged", &project);
-    merged["number"] = json!(12);
-    merged["merge_commit_sha"] = json!(MERGE_COMMIT);
-    merged["head_in_base"] = json!(true);
-    let mut closed = event(FULL_ID, "pr.closed", &project);
-    closed["number"] = json!(12);
-    let mut synchronized = event(STARTED_ID, "pr.synchronized", &project);
-    synchronized["number"] = json!(12);
-    synchronized["head_sha"] = json!(HEAD);
-    let mut converted = event(FAST_ID, "pr.converted_to_draft", &project);
-    converted["number"] = json!(12);
-    let mut mergeable = event(FULL_ID, "pr.mergeable_changed", &project);
-    mergeable["number"] = json!(12);
-    mergeable["mergeable"] = json!(true);
-    mergeable["mergeable_state"] = json!("clean");
-
-    for sent in [finished, merged, closed, synchronized, converted, mergeable] {
-        let response = reqwest::Client::new()
-            .post(server.url("/events"))
-            .bearer_auth(token.expose())
-            .json(&json!([sent]))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
 }
 
 #[tokio::test]
