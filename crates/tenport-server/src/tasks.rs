@@ -23,11 +23,12 @@ use crate::lanes;
 use crate::projects::{self, ProjectId, ProjectsError};
 use crate::pull_requests;
 use crate::runs::{Branch, RunCaller, Runs, RunsError};
+use crate::tracker::{self, TrackerTaskStatus};
 
 pub use model::{
     CheckFinished, CheckTier, CommitSha, CommitStatusWritten, GatePassed, LastChecks, PrOpened,
     RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError, TaskStarted,
-    TasksEvent, TrackerStatusChange, TrackerStatusChanged, TrackerTaskStatus,
+    TasksEvent,
 };
 pub use state::{
     Card, Finding, GateGap, Intent, LastCheck, NewWord, NextStep, OpenCard, Proof, Review,
@@ -456,7 +457,7 @@ pub(crate) async fn apply(
                 store::insert_task(conn, started, stamp).await?,
                 TASK_IN_PROGRESS,
             )?;
-            queue_status_change(
+            tracker::queue_status_change(
                 conn,
                 &started.project,
                 &started.task,
@@ -470,7 +471,7 @@ pub(crate) async fn apply(
                 close_task(conn, closed, stamp).await?,
                 "the task is not open",
             )?;
-            queue_status_change(
+            tracker::queue_status_change(
                 conn,
                 &closed.project,
                 &closed.task,
@@ -505,27 +506,12 @@ pub(crate) async fn apply(
         TasksEvent::PrOpened(opened) => pull_requests::apply_opened(conn, opened, stamp).await,
         TasksEvent::PrChanged(changed) => pull_requests::apply_changed(conn, changed).await,
         TasksEvent::TrackerStatusChanged(changed) => {
-            Ok(store::delete_tracker_status_change(conn, changed).await?)
+            tracker::apply_status_changed(conn, changed).await
         }
         TasksEvent::CommitStatusWritten(written) => {
             pull_requests::apply_commit_status_written(conn, written).await
         }
     }
-}
-
-async fn queue_status_change(
-    conn: &mut SqliteConnection,
-    project: &ProjectId,
-    task: &TaskId,
-    status: TrackerTaskStatus,
-    stamp: &Stamp<'_>,
-) -> Result<(), ApplyError> {
-    let tracker = projects::find_tracker_of_project(&mut *conn, project).await?;
-    let named = tracker.is_some_and(|tracker| tracker.statuses.name_of(status).is_some());
-    if named {
-        store::insert_tracker_status_change(conn, project, task, status, stamp).await?;
-    }
-    Ok(())
 }
 
 async fn close_task(
@@ -546,10 +532,6 @@ pub async fn close_of_issue(db: &Db, closed: TaskClosed) -> Result<(), TasksErro
         Err(EventsError::Refused { .. }) => Ok(()),
         appended => appended.map(drop).map_err(TasksError::from),
     }
-}
-
-pub async fn list_tracker_status_changes(db: &Db) -> Result<Vec<TrackerStatusChange>, TasksError> {
-    Ok(store::list_tracker_status_changes(db).await?)
 }
 
 fn require_allowed_events(reported: &[Reported]) -> Result<(), TasksError> {

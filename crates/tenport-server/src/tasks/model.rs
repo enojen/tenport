@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::events::{EventId, event_enum};
@@ -8,7 +7,7 @@ use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
 use crate::pull_requests::{PrChanged, PullRequestNumber};
 use crate::runs::Branch;
-use crate::tracker::TrackerUrl;
+use crate::tracker::{TrackerStatusChanged, TrackerUrl};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[serde(try_from = "String", into = "String")]
@@ -405,27 +404,6 @@ impl CommitSha {
 
 parsed_text!(CommitSha, CommitShaError);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
-pub enum TrackerTaskStatus {
-    InProgress,
-    Done,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct TrackerStatusChanged {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
-    pub event: EventId,
-    pub status: TrackerTaskStatus,
-    #[schema(example = "in progress")]
-    pub result: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CommitStatusWritten {
     #[schema(value_type = String)]
@@ -442,15 +420,6 @@ pub struct CommitStatusWritten {
     pub state: String,
     #[schema(example = "success")]
     pub result: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrackerStatusChange {
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub status: TrackerTaskStatus,
-    pub event: EventId,
-    pub at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

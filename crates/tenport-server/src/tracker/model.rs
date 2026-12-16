@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::events::EventId;
 use crate::name::{Name, parsed_text};
-use crate::tasks::{TaskId, TrackerTaskStatus};
+use crate::projects::ProjectId;
+use crate::tasks::TaskId;
 
 const URL_SCHEMES: [&str; 2] = ["https://", "http://"];
 const MAX_LIST_ID_LENGTH: usize = 64;
@@ -254,4 +256,34 @@ impl NewTrackerTask {
 pub struct CreatedTrackerTask {
     pub id: String,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum TrackerTaskStatus {
+    InProgress,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TrackerStatusChanged {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
+    pub event: EventId,
+    pub status: TrackerTaskStatus,
+    #[schema(example = "in progress")]
+    pub result: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerStatusChange {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub status: TrackerTaskStatus,
+    pub event: EventId,
+    pub at: OffsetDateTime,
 }
