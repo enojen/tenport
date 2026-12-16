@@ -1031,3 +1031,18 @@ fn the_fold_adds_the_errors_of_the_last_report_of_each_scenario_at_its_sha_to_th
         ["scenario 2 (add an item): POST /items gives 500"]
     );
 }
+
+#[test]
+fn a_task_that_starts_again_after_a_delete_has_none_of_its_old_state() {
+    let green = full_check(true, SHA);
+    let opened = event(
+        "pr.opened",
+        json!({ "number": 12, "url": "https://github.com/a/b/pull/12" }),
+    );
+    let before = [gate(SHA), green, opened];
+    assert_eq!(step_of(&before), NextStep::None);
+
+    let deleted = event("task.deleted", json!({}));
+
+    assert_eq!(step_of(&with(&before, &[deleted])), NextStep::Worker);
+}
