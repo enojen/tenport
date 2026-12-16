@@ -31,7 +31,8 @@ One static Rust binary on `scratch`.
   `GET /changes`.
 - `GET /scenario`: `{ scenario }`, the started scenario, null before the first.
 - `POST /db` `{ sql }`: `{ rows }`. The query runs on a new copy of the database (with its `-wal`
-  and `-shm` files), so a write changes only the copy. A wrong query is a 400 `{ error }`; a
+  and `-shm` files), so a write changes only the copy. A query with the word `attach` or `vacuum` is refused, because
+  it reaches a file that is not the copy. A wrong query is a 400 `{ error }`; a
   project with no `--database` is a 404.
 - `POST /plan` `{ sql }`: `{ rows }`, the rows of `EXPLAIN QUERY PLAN <sql>` on a copy of the
   database. It writes no record. A query may keep its unbound `?`.

@@ -204,3 +204,46 @@ async fn no_change_gives_no_table() {
 
     assert_eq!(json!(changes), json!([]));
 }
+
+#[tokio::test]
+async fn a_query_cannot_write_the_database_through_attach() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let mut open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let sql = format!(
+        "attach database '{}' as real; delete from real.teams",
+        path.display()
+    );
+
+    let _ = database.query(&sql).await;
+    let _ = database.plan(&format!("select 1; {sql}")).await;
+
+    let left: i64 = sqlx::query_scalar("select count(*) from teams")
+        .fetch_one(&mut open)
+        .await
+        .unwrap();
+    assert_eq!(left, 3);
+}
+
+#[tokio::test]
+async fn refuses_a_query_that_reaches_another_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let _open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+
+    let attach = database.query("ATTACH 'other.db' as other").await;
+    let vacuum = database.plan("select 1; vacuum into 'other.db'").await;
+    let column = database.query("select 1 as attached").await;
+
+    assert!(matches!(
+        attach,
+        Err(DatabaseError::ReachesAnotherFile("attach"))
+    ));
+    assert!(matches!(
+        vacuum,
+        Err(DatabaseError::ReachesAnotherFile("vacuum"))
+    ));
+    assert!(column.is_ok());
+}

@@ -14,7 +14,11 @@ pub enum DatabaseError {
     Copy(#[from] std::io::Error),
     #[error("{0}")]
     Query(#[from] sqlx::Error),
+    #[error("a query with the word {0} is refused: it reaches a file that is not the copy")]
+    ReachesAnotherFile(&'static str),
 }
+
+const WORDS_THAT_REACH_ANOTHER_FILE: [&str; 2] = ["attach", "vacuum"];
 
 pub struct Database {
     path: PathBuf,
@@ -31,6 +35,7 @@ impl Database {
     }
 
     pub async fn query(&self, sql: &str) -> Result<Vec<Map<String, Value>>, DatabaseError> {
+        require_only_the_copy(sql)?;
         let copy = tempfile::tempdir()?;
         let mut connection = connect_copy(&self.path, copy.path()).await?;
         fetch_rows(&mut connection, sql).await
@@ -91,6 +96,19 @@ impl TableChanges {
     fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
     }
+}
+
+fn require_only_the_copy(sql: &str) -> Result<(), DatabaseError> {
+    let refused = sql
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .find_map(word_that_reaches_another_file);
+    refused.map_or(Ok(()), |word| Err(DatabaseError::ReachesAnotherFile(word)))
+}
+
+fn word_that_reaches_another_file(word: &str) -> Option<&'static str> {
+    WORDS_THAT_REACH_ANOTHER_FILE
+        .into_iter()
+        .find(|refused| refused.eq_ignore_ascii_case(word))
 }
 
 async fn connect_copy(database: &Path, dir: &Path) -> Result<SqliteConnection, DatabaseError> {
