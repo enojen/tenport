@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::events::event_enum;
 use crate::id::short_id;
 use crate::name::{Name, parsed_text};
 use crate::projects::{ProjectId, Repo};
@@ -67,26 +68,17 @@ pub enum ReportState {
     Dismissed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum ReportsEvent {
-    #[serde(rename = "report.filed")]
-    ReportFiled(ReportFiled),
-    #[serde(rename = "report.issue_opened")]
-    IssueOpened(IssueOpened),
-    #[serde(rename = "report.dismissed")]
-    ReportDismissed(ReportDismissed),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type")]
+    pub enum ReportsEvent {
+        "report.filed" => ReportFiled(ReportFiled),
+        "report.issue_opened" => IssueOpened(IssueOpened),
+        "report.dismissed" => ReportDismissed(ReportDismissed),
+    }
 }
 
 impl ReportsEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::ReportFiled(_) => "report.filed",
-            Self::IssueOpened(_) => "report.issue_opened",
-            Self::ReportDismissed(_) => "report.dismissed",
-        }
-    }
-
     pub fn subject(&self) -> String {
         let report = match self {
             Self::ReportFiled(filed) => &filed.id,

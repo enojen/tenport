@@ -4,6 +4,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::accounts::OrganizationId;
+use crate::events::event_enum;
 use crate::name::{Name, parsed_text};
 use crate::projects::{ProjectId, Repo};
 use crate::tasks::TaskId;
@@ -143,53 +144,26 @@ pub fn lane_subject(organization: &OrganizationId, lane: &LaneId) -> String {
     format!("lane:{organization}/{lane}")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "type")]
-pub enum LanesEvent {
-    #[serde(rename = "lane.opened")]
-    LaneOpened(LaneOpened),
-    #[serde(rename = "lane.closed")]
-    LaneClosed(LaneClosed),
-    #[serde(rename = "lane.phase_planned")]
-    PhasePlanned(LanePhasePlanned),
-    #[serde(rename = "lane.phase_started")]
-    PhaseStarted(LanePhaseStarted),
-    #[serde(rename = "lane.phase_finished")]
-    PhaseFinished(LanePhaseFinished),
-    #[serde(rename = "lane.phase_skipped")]
-    PhaseSkipped(LanePhaseSkipped),
-    #[serde(rename = "lane.task_added")]
-    TaskAdded(LaneTaskAdded),
-    #[serde(rename = "lane.task_after_added")]
-    TaskAfterAdded(LaneTaskAfterAdded),
-    #[serde(rename = "lane.task_after_removed")]
-    TaskAfterRemoved(LaneTaskAfterRemoved),
-    #[serde(rename = "lane.decision_made")]
-    DecisionMade(LaneDecisionMade),
-    #[serde(rename = "lane.note_added")]
-    NoteAdded(LaneNoteAdded),
-    #[serde(rename = "lane.handoff_written")]
-    HandoffWritten(LaneHandoffWritten),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+    #[serde(tag = "type")]
+    pub enum LanesEvent {
+        "lane.opened" => LaneOpened(LaneOpened),
+        "lane.closed" => LaneClosed(LaneClosed),
+        "lane.phase_planned" => PhasePlanned(LanePhasePlanned),
+        "lane.phase_started" => PhaseStarted(LanePhaseStarted),
+        "lane.phase_finished" => PhaseFinished(LanePhaseFinished),
+        "lane.phase_skipped" => PhaseSkipped(LanePhaseSkipped),
+        "lane.task_added" => TaskAdded(LaneTaskAdded),
+        "lane.task_after_added" => TaskAfterAdded(LaneTaskAfterAdded),
+        "lane.task_after_removed" => TaskAfterRemoved(LaneTaskAfterRemoved),
+        "lane.decision_made" => DecisionMade(LaneDecisionMade),
+        "lane.note_added" => NoteAdded(LaneNoteAdded),
+        "lane.handoff_written" => HandoffWritten(LaneHandoffWritten),
+    }
 }
 
 impl LanesEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::LaneOpened(_) => "lane.opened",
-            Self::LaneClosed(_) => "lane.closed",
-            Self::PhasePlanned(_) => "lane.phase_planned",
-            Self::PhaseStarted(_) => "lane.phase_started",
-            Self::PhaseFinished(_) => "lane.phase_finished",
-            Self::PhaseSkipped(_) => "lane.phase_skipped",
-            Self::TaskAdded(_) => "lane.task_added",
-            Self::TaskAfterAdded(_) => "lane.task_after_added",
-            Self::TaskAfterRemoved(_) => "lane.task_after_removed",
-            Self::DecisionMade(_) => "lane.decision_made",
-            Self::NoteAdded(_) => "lane.note_added",
-            Self::HandoffWritten(_) => "lane.handoff_written",
-        }
-    }
-
     pub fn subject(&self) -> String {
         lane_subject(self.organization(), self.lane())
     }

@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::events::EventId;
+use crate::events::{EventId, event_enum};
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
 use crate::pull_requests::{CiResult, PullRequestNumber};
@@ -42,121 +42,50 @@ impl TaskId {
 
 parsed_text!(TaskId, TaskIdError);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "type")]
-pub enum TasksEvent {
-    #[serde(rename = "task.created")]
-    TaskCreated(TaskCreated),
-    #[serde(rename = "task.started")]
-    TaskStarted(TaskStarted),
-    #[serde(rename = "task.closed")]
-    TaskClosed(TaskClosed),
-    #[serde(rename = "task.deleted")]
-    TaskDeleted(TaskDeleted),
-    #[serde(rename = "session.started")]
-    SessionStarted(SessionStarted),
-    #[serde(rename = "session.stopped")]
-    SessionStopped(SessionStopped),
-    #[serde(rename = "intent.written")]
-    IntentWritten(IntentWritten),
-    #[serde(rename = "decision.made")]
-    DecisionMade(DecisionMade),
-    #[serde(rename = "note.added")]
-    NoteAdded(NoteAdded),
-    #[serde(rename = "check.finished")]
-    CheckFinished(CheckFinished),
-    #[serde(rename = "proof.recorded")]
-    ProofRecorded(ProofRecorded),
-    #[serde(rename = "review.finished")]
-    ReviewFinished(ReviewFinished),
-    #[serde(rename = "try.written")]
-    TryWritten(TryWritten),
-    #[serde(rename = "gate.passed")]
-    GatePassed(GatePassed),
-    #[serde(rename = "try.finished")]
-    TryFinished(TryFinished),
-    #[serde(rename = "try.call_made")]
-    TryCallMade(TryCallMade),
-    #[serde(rename = "try.command_run")]
-    TryCommandRun(TryCommandRun),
-    #[serde(rename = "try.db_queried")]
-    TryDbQueried(TryDbQueried),
-    #[serde(rename = "try.logs_read")]
-    TryLogsRead(TryLogsRead),
-    #[serde(rename = "try.scenario_finished")]
-    TryScenarioFinished(TryScenarioFinished),
-    #[serde(rename = "runtime.failed")]
-    RuntimeFailed(RuntimeFailed),
-    #[serde(rename = "pr.opened")]
-    PrOpened(PrOpened),
-    #[serde(rename = "pr.ready_for_review")]
-    PrReadyForReview(PrReadyForReview),
-    #[serde(rename = "pr.ci_finished")]
-    PrCiFinished(PrCiFinished),
-    #[serde(rename = "pr.merged")]
-    PrMerged(PrMerged),
-    #[serde(rename = "pr.closed")]
-    PrClosed(PrClosed),
-    #[serde(rename = "pr.synchronized")]
-    PrSynchronized(PrSynchronized),
-    #[serde(rename = "pr.converted_to_draft")]
-    PrConvertedToDraft(PrConvertedToDraft),
-    #[serde(rename = "pr.mergeable_changed")]
-    PrMergeableChanged(PrMergeableChanged),
-    #[serde(rename = "card.opened")]
-    CardOpened(CardOpened),
-    #[serde(rename = "card.answered")]
-    CardAnswered(CardAnswered),
-    #[serde(rename = "card.expired")]
-    CardExpired(CardExpired),
-    #[serde(rename = "task.tracker_status_changed")]
-    TrackerStatusChanged(TrackerStatusChanged),
-    #[serde(rename = "task.commit_status_written")]
-    CommitStatusWritten(CommitStatusWritten),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+    #[serde(tag = "type")]
+    pub enum TasksEvent {
+        "task.created" => TaskCreated(TaskCreated),
+        "task.started" => TaskStarted(TaskStarted),
+        "task.closed" => TaskClosed(TaskClosed),
+        "task.deleted" => TaskDeleted(TaskDeleted),
+        "session.started" => SessionStarted(SessionStarted),
+        "session.stopped" => SessionStopped(SessionStopped),
+        "intent.written" => IntentWritten(IntentWritten),
+        "decision.made" => DecisionMade(DecisionMade),
+        "note.added" => NoteAdded(NoteAdded),
+        "check.finished" => CheckFinished(CheckFinished),
+        "proof.recorded" => ProofRecorded(ProofRecorded),
+        "review.finished" => ReviewFinished(ReviewFinished),
+        "try.written" => TryWritten(TryWritten),
+        "gate.passed" => GatePassed(GatePassed),
+        "try.finished" => TryFinished(TryFinished),
+        "try.call_made" => TryCallMade(TryCallMade),
+        "try.command_run" => TryCommandRun(TryCommandRun),
+        "try.db_queried" => TryDbQueried(TryDbQueried),
+        "try.logs_read" => TryLogsRead(TryLogsRead),
+        "try.scenario_finished" => TryScenarioFinished(TryScenarioFinished),
+        "runtime.failed" => RuntimeFailed(RuntimeFailed),
+        "pr.opened" => PrOpened(PrOpened),
+        "pr.ready_for_review" => PrReadyForReview(PrReadyForReview),
+        "pr.ci_finished" => PrCiFinished(PrCiFinished),
+        "pr.merged" => PrMerged(PrMerged),
+        "pr.closed" => PrClosed(PrClosed),
+        "pr.synchronized" => PrSynchronized(PrSynchronized),
+        "pr.converted_to_draft" => PrConvertedToDraft(PrConvertedToDraft),
+        "pr.mergeable_changed" => PrMergeableChanged(PrMergeableChanged),
+        "card.opened" => CardOpened(CardOpened),
+        "card.answered" => CardAnswered(CardAnswered),
+        "card.expired" => CardExpired(CardExpired),
+        "task.tracker_status_changed" => TrackerStatusChanged(TrackerStatusChanged),
+        "task.commit_status_written" => CommitStatusWritten(CommitStatusWritten),
+    }
 }
 
 impl TasksEvent {
     pub fn has_try_rules(&self) -> bool {
         matches!(self, Self::TryScenarioFinished(_) | Self::TryFinished(_))
-    }
-
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::TaskCreated(_) => "task.created",
-            Self::TaskStarted(_) => "task.started",
-            Self::TaskClosed(_) => "task.closed",
-            Self::TaskDeleted(_) => "task.deleted",
-            Self::SessionStarted(_) => "session.started",
-            Self::SessionStopped(_) => "session.stopped",
-            Self::IntentWritten(_) => "intent.written",
-            Self::DecisionMade(_) => "decision.made",
-            Self::NoteAdded(_) => "note.added",
-            Self::CheckFinished(_) => "check.finished",
-            Self::ProofRecorded(_) => "proof.recorded",
-            Self::ReviewFinished(_) => "review.finished",
-            Self::TryWritten(_) => "try.written",
-            Self::GatePassed(_) => "gate.passed",
-            Self::TryFinished(_) => "try.finished",
-            Self::TryCallMade(_) => "try.call_made",
-            Self::TryCommandRun(_) => "try.command_run",
-            Self::TryDbQueried(_) => "try.db_queried",
-            Self::TryLogsRead(_) => "try.logs_read",
-            Self::TryScenarioFinished(_) => "try.scenario_finished",
-            Self::RuntimeFailed(_) => "runtime.failed",
-            Self::PrOpened(_) => "pr.opened",
-            Self::PrReadyForReview(_) => "pr.ready_for_review",
-            Self::PrCiFinished(_) => "pr.ci_finished",
-            Self::PrMerged(_) => "pr.merged",
-            Self::PrClosed(_) => "pr.closed",
-            Self::PrSynchronized(_) => "pr.synchronized",
-            Self::PrConvertedToDraft(_) => "pr.converted_to_draft",
-            Self::PrMergeableChanged(_) => "pr.mergeable_changed",
-            Self::CardOpened(_) => "card.opened",
-            Self::CardAnswered(_) => "card.answered",
-            Self::CardExpired(_) => "card.expired",
-            Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
-            Self::CommitStatusWritten(_) => "task.commit_status_written",
-        }
     }
 
     pub fn subject(&self) -> String {

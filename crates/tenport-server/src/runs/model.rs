@@ -5,6 +5,7 @@ use utoipa::ToSchema;
 use crate::accounts::{TokenHash, UserId};
 use crate::agents::AgentId;
 use crate::cluster::{JobName, JobPhase, PodName};
+use crate::events::event_enum;
 use crate::name::parsed_text;
 use crate::projects::ProjectId;
 use crate::tasks::TaskId;
@@ -134,26 +135,17 @@ impl Branch {
 
 parsed_text!(Branch, BranchError);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum RunsEvent {
-    #[serde(rename = "run.started")]
-    RunStarted(RunStarted),
-    #[serde(rename = "run.finished")]
-    RunFinished(RunFinished),
-    #[serde(rename = "run_token.added")]
-    RunTokenAdded(RunTokenAdded),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type")]
+    pub enum RunsEvent {
+        "run.started" => RunStarted(RunStarted),
+        "run.finished" => RunFinished(RunFinished),
+        "run_token.added" => RunTokenAdded(RunTokenAdded),
+    }
 }
 
 impl RunsEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::RunStarted(_) => "run.started",
-            Self::RunFinished(_) => "run.finished",
-            Self::RunTokenAdded(_) => "run_token.added",
-        }
-    }
-
     pub fn subject(&self) -> String {
         match self {
             Self::RunStarted(started) => format!("run:{}", started.run),
