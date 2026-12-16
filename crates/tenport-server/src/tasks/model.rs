@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::events::{EventId, event_enum};
@@ -74,6 +75,13 @@ event_enum! {
         "task.tracker_status_changed" => TrackerStatusChanged(TrackerStatusChanged),
         "task.commit_status_written" => CommitStatusWritten(CommitStatusWritten),
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Reported {
+    pub id: EventId,
+    pub at: OffsetDateTime,
+    pub event: TasksEvent,
 }
 
 impl TasksEvent {
