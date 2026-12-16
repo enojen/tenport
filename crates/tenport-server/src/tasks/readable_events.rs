@@ -1,5 +1,5 @@
 use super::model::{CheckFinished, TasksEvent};
-use super::state::{LastCheck, TaskFields};
+use super::state::TaskFields;
 use super::{Reported, TasksError};
 
 pub fn require_readable_events(reported: &[Reported]) -> Result<(), TasksError> {
@@ -22,9 +22,6 @@ fn unreadable_reason(event: &TasksEvent) -> Option<String> {
 }
 
 fn unreadable_check(finished: &CheckFinished) -> Option<String> {
-    if LastCheck::of(finished).is_some() {
-        return None;
-    }
     let missing = [
         ("sha", finished.sha.is_none()),
         ("tier", finished.tier.is_none()),
@@ -35,6 +32,9 @@ fn unreadable_check(finished: &CheckFinished) -> Option<String> {
     .filter(|(_, absent)| *absent)
     .map(|(field, _)| format!("`{field}`"))
     .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return None;
+    }
     Some(format!(
         "missing {}, or `checks` to write them from",
         missing.join(", ")

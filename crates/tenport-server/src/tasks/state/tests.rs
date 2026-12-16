@@ -53,6 +53,11 @@ fn check(tier: &str, ok: bool, at: &str) -> Reported {
     )
 }
 
+fn made_before(mut reported: Reported, minutes: i64) -> Reported {
+    reported.at -= time::Duration::minutes(minutes);
+    reported
+}
+
 fn full_check(ok: bool, at: &str) -> Reported {
     check("full", ok, at)
 }
@@ -362,6 +367,23 @@ fn a_last_fast_check_that_is_red_of_another_sha_or_missing_is_the_fast_check_gap
             vec![GateGap::FastCheck]
         );
     }
+}
+
+#[test]
+fn a_check_that_comes_late_does_not_take_the_place_of_a_check_made_after_it() {
+    let late_fast = made_before(check("fast", false, SHA), 5);
+    let late_full = made_before(full_check(true, SHA), 5);
+    let events = with(
+        &ready_events(),
+        &[full_check(false, SHA), late_fast, late_full],
+    );
+    let state = fold(&events);
+    assert!(state.last_fast_check.as_ref().unwrap().ok);
+    assert!(!state.last_full_check.as_ref().unwrap().ok);
+    assert!(!state.since_gate.full_check_since_gate.as_ref().unwrap().ok);
+    let last = state.last_check.as_ref().unwrap();
+    assert_eq!((last.tier, last.ok), (CheckTier::Full, false));
+    assert_eq!(state.gate_gaps(&worktree(SHA, true)), vec![]);
 }
 
 #[test]
@@ -878,6 +900,7 @@ fn the_fold_says_a_task_runs_on_the_cluster_only_when_task_started_says_runs_on_
 
 #[test]
 fn the_last_check_keeps_the_output_of_a_check_finished() {
+    let ready = ready_events();
     let full = event(
         "check.finished",
         json!({
@@ -885,7 +908,7 @@ fn the_last_check_keeps_the_output_of_a_check_finished() {
             "output": "check e2e: exit 3\nboom"
         }),
     );
-    let state = fold(&with(&ready_events(), &[full]));
+    let state = fold(&with(&ready, &[full]));
     assert_eq!(
         state.last_check.unwrap().output.as_deref(),
         Some("check e2e: exit 3\nboom")
