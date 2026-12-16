@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use tenport_server::accounts::{GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{Cluster, FakeCluster, KubeCluster, StatefulSetRef};
-use tenport_server::command::{self, Command, USAGE};
+use tenport_server::command::{self, ADDED_TOKEN_NAME, Command, USAGE};
 use tenport_server::config::{Config, Mode};
 use tenport_server::events::Actor;
 use tenport_server::fakes::{FakeClickUp, FakeGithub, FakeRequests};
@@ -43,6 +43,8 @@ async fn main() -> ExitCode {
     let result = match command {
         Command::Serve => serve().await,
         Command::UserAdd(new_user) => add_user(new_user).await,
+        Command::TokenAdd(github) => add_token(github).await,
+        Command::TokenDelete(github) => delete_tokens(github).await,
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -57,8 +59,27 @@ async fn add_user(new_user: accounts::NewUser) -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let db = db::open(&config.database).await?;
     let added = accounts::add_user(&db, Actor::Server, new_user).await?;
+    write_result(&added)
+}
+
+async fn add_token(github: GithubLogin) -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    let db = db::open(&config.database).await?;
+    let name = Name::parse(ADDED_TOKEN_NAME)?;
+    let added = accounts::add_token(&db, Actor::Server, &github, name).await?;
+    write_result(&added)
+}
+
+async fn delete_tokens(github: GithubLogin) -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    let db = db::open(&config.database).await?;
+    let deleted = accounts::delete_tokens(&db, Actor::Server, &github).await?;
+    write_result(&deleted)
+}
+
+fn write_result(result: &impl serde::Serialize) -> anyhow::Result<()> {
     let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, &added)?;
+    serde_json::to_writer(&mut out, result)?;
     writeln!(out)?;
     Ok(())
 }

@@ -88,3 +88,14 @@ fn a_wrong_flag_or_value_is_refused() {
         Some("unknown command: user remove")
     );
 }
+
+#[test]
+fn token_add_and_token_delete_read_the_github_login() {
+    let added = parse(&args("token add --github Ayse-K"));
+    let deleted = parse(&args("token delete --github Ayse-K"));
+    let without = parse(&args("token delete"));
+
+    assert!(matches!(added, Ok(Command::TokenAdd(github)) if github.as_str() == "ayse-k"));
+    assert!(matches!(deleted, Ok(Command::TokenDelete(github)) if github.as_str() == "ayse-k"));
+    assert_eq!(without.err(), Some(CommandError::Missing("--github")));
+}

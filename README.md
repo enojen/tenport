@@ -100,7 +100,9 @@ docker compose up --build       # Tenport in try mode on localhost:18080, with f
 ```
 
 `tenport` with no arguments serves the API. `tenport user add --name <name> --github <login>
---organization <organization>` adds a user and prints its token once, as JSON.
+--organization <organization>` adds a user and prints its token once, as JSON. `tenport token
+add --github <login>` gives a user one more token, and `tenport token delete --github <login>`
+deletes every token of a user, for a token that leaked.
 
 The SQL is checked at compile time. `CLAUDE.md` says how to make the local database, add a
 migration and update `.sqlx/`. The HTTP tests in `crates/tenport-server/tests/it/` start a real

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select id as \"id: TokenId\" from tokens where user_id = ? order by created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: TokenId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tokens",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "715435162ba88b47c20bbea600d55c59f786e96cc37f85a0fb6c305a8fe95fdf"
+}

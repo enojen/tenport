@@ -7,14 +7,19 @@ use crate::name::Name;
 mod tests;
 
 pub const USAGE: &str = "usage: tenport
-       tenport user add --name <name> --github <login> --organization <organization> [--email <email>] [--role admin|member]";
+       tenport user add --name <name> --github <login> --organization <organization> [--email <email>] [--role admin|member]
+       tenport token add --github <login>
+       tenport token delete --github <login>";
 
 const TOKEN_NAME: &str = "user add";
+pub const ADDED_TOKEN_NAME: &str = "token add";
 
 #[derive(Debug)]
 pub enum Command {
     Serve,
     UserAdd(NewUser),
+    TokenAdd(GithubLogin),
+    TokenDelete(GithubLogin),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -27,7 +32,7 @@ pub enum CommandError {
     UnknownFlag(String),
     #[error("{0} is given twice")]
     Twice(String),
-    #[error("user add needs {0}")]
+    #[error("the command needs {0}")]
     Missing(&'static str),
     #[error("{flag}: {reason}")]
     BadValue { flag: &'static str, reason: String },
@@ -37,6 +42,12 @@ pub fn parse(args: &[String]) -> Result<Command, CommandError> {
     match args {
         [] => Ok(Command::Serve),
         [user, add, flags @ ..] if user == "user" && add == "add" => user_add(flags),
+        [token, add, flags @ ..] if token == "token" && add == "add" => {
+            github_of(flags).map(Command::TokenAdd)
+        }
+        [token, delete, flags @ ..] if token == "token" && delete == "delete" => {
+            github_of(flags).map(Command::TokenDelete)
+        }
         _ => Err(CommandError::Unknown(args.join(" "))),
     }
 }
@@ -59,6 +70,10 @@ fn user_add(args: &[String]) -> Result<Command, CommandError> {
         role,
         token_name: Name::parse(TOKEN_NAME).expect("the token name is a name"),
     }))
+}
+
+fn github_of(args: &[String]) -> Result<GithubLogin, CommandError> {
+    Flags::read(args, &["--github"])?.required("--github", GithubLogin::parse)
 }
 
 fn role(raw: &str) -> Result<Role, &'static str> {
