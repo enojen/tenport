@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use futures::TryStreamExt;
 
 use serde::Serialize;
 use serde_json::{Map, Number, Value};
@@ -14,11 +17,19 @@ pub enum DatabaseError {
     Copy(#[from] std::io::Error),
     #[error("{0}")]
     Query(#[from] sqlx::Error),
+    #[error("the query gives more than {0} rows; give it a limit")]
+    TooManyRows(usize),
+    #[error("the query ran longer than {0} seconds and was stopped")]
+    TooSlow(u64),
     #[error("a query with the word {0} is refused: it reaches a file that is not the copy")]
     ReachesAnotherFile(&'static str),
 }
 
 const WORDS_THAT_REACH_ANOTHER_FILE: [&str; 2] = ["attach", "vacuum"];
+const QUERY_TIME: Duration = Duration::from_secs(5);
+const QUERY_ROW_LIMIT: usize = 1000;
+const OPERATIONS_BETWEEN_TIME_CHECKS: i32 = 1000;
+const SQLITE_INTERRUPT: &str = "9";
 
 pub struct Database {
     path: PathBuf,
@@ -38,7 +49,10 @@ impl Database {
         require_only_the_copy(sql)?;
         let copy = tempfile::tempdir()?;
         let mut connection = connect_copy(&self.path, copy.path()).await?;
-        fetch_rows(&mut connection, sql).await
+        stop_after(&mut connection, QUERY_TIME).await?;
+        fetch_rows_within_the_limit(&mut connection, sql)
+            .await
+            .map_err(named_when_stopped)
     }
 
     pub async fn plan(&self, sql: &str) -> Result<Vec<Map<String, Value>>, DatabaseError> {
@@ -114,6 +128,41 @@ fn word_that_reaches_another_file(word: &str) -> Option<&'static str> {
 async fn connect_copy(database: &Path, dir: &Path) -> Result<SqliteConnection, DatabaseError> {
     let file = copy_with_wal(database, dir)?;
     Ok(SqliteConnectOptions::new().filename(file).connect().await?)
+}
+
+async fn stop_after(connection: &mut SqliteConnection, time: Duration) -> Result<(), sqlx::Error> {
+    let end = Instant::now() + time;
+    connection
+        .lock_handle()
+        .await?
+        .set_progress_handler(OPERATIONS_BETWEEN_TIME_CHECKS, move || Instant::now() < end);
+    Ok(())
+}
+
+async fn fetch_rows_within_the_limit(
+    connection: &mut SqliteConnection,
+    sql: &str,
+) -> Result<Vec<Map<String, Value>>, DatabaseError> {
+    let mut rows = sqlx::query(AssertSqlSafe(sql)).fetch(connection);
+    let mut found = Vec::new();
+    while let Some(row) = rows.try_next().await? {
+        if found.len() == QUERY_ROW_LIMIT {
+            return Err(DatabaseError::TooManyRows(QUERY_ROW_LIMIT));
+        }
+        found.push(row_json(&row));
+    }
+    Ok(found)
+}
+
+fn named_when_stopped(error: DatabaseError) -> DatabaseError {
+    match &error {
+        DatabaseError::Query(sqlx::Error::Database(database))
+            if database.code().as_deref() == Some(SQLITE_INTERRUPT) =>
+        {
+            DatabaseError::TooSlow(QUERY_TIME.as_secs())
+        }
+        _ => error,
+    }
 }
 
 async fn fetch_rows(
