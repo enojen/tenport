@@ -371,71 +371,114 @@ pub struct LaneDecisionMade {
     pub fields: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Lane {
+    #[schema(value_type = String, example = "o-k3x9qa")]
     pub organization: OrganizationId,
+    #[schema(value_type = String, example = "thin-tenbox")]
     pub id: LaneId,
+    #[schema(value_type = String)]
     pub goal: LaneText,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub opened_at: OffsetDateTime,
+    #[doc = "When the lane was closed, from lane.closed; none while the lane is open"]
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
     pub closed_at: Option<OffsetDateTime>,
+    #[doc = "Why the lane was closed, from lane.closed; none while the lane is open"]
+    #[schema(value_type = Option<String>)]
     pub close_reason: Option<LaneText>,
     pub phases: Vec<Phase>,
+    #[doc = "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane"]
     pub decisions: Vec<LaneDecision>,
+    #[doc = "The fields of the last lane.handoff_written, such as summary, next, traps and open_questions; none before the first handoff"]
+    #[schema(value_type = Option<Object>)]
     pub handoff: Option<Map<String, Value>>,
+    #[doc = "The projects that have a task in the lane, by name"]
     pub projects: Vec<LaneProject>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LaneProject {
+    #[schema(value_type = String)]
     pub id: ProjectId,
+    #[schema(value_type = String, example = "tenbox")]
     pub name: Name,
+    #[schema(value_type = String, example = "enojen/tenbox")]
     pub repo: Repo,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Phase {
+    #[schema(value_type = i64, example = 1)]
     pub phase: PhaseNumber,
+    #[schema(value_type = String)]
     pub name: Name,
+    #[schema(value_type = String)]
     pub done_when: LaneText,
     pub state: PhaseState,
+    #[schema(value_type = Option<String>)]
     pub evidence: Option<LaneText>,
+    #[schema(value_type = Option<String>)]
     pub skip_reason: Option<LaneText>,
     pub tasks: Vec<LaneTask>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LaneSummary {
+    #[schema(value_type = String, example = "thin-tenbox")]
     pub lane: LaneId,
+    #[schema(value_type = String)]
     pub goal: LaneText,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub opened_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub last_event_at: OffsetDateTime,
+    #[doc = "When the lane was closed, from lane.closed; none while the lane is open"]
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
     pub closed_at: Option<OffsetDateTime>,
+    #[doc = "Why the lane was closed, from lane.closed; none while the lane is open"]
+    #[schema(value_type = Option<String>)]
     pub close_reason: Option<LaneText>,
     pub phases: Vec<PhaseSummary>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct PhaseSummary {
+    #[schema(value_type = i64, example = 1)]
     pub phase: PhaseNumber,
+    #[schema(value_type = String)]
     pub name: Name,
     pub state: PhaseState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LaneTask {
+    #[schema(value_type = String)]
     pub project: ProjectId,
+    #[schema(value_type = String)]
     pub project_name: Name,
+    #[schema(value_type = String, example = "TEN-301")]
     pub task: TaskId,
+    #[schema(value_type = Option<String>)]
     pub title: Option<Name>,
+    #[schema(value_type = Option<String>)]
     pub url: Option<TrackerUrl>,
     pub state: LaneTaskState,
     pub progress: LaneTaskProgress,
+    #[doc = "The tasks this task waits for, from lane.task_after_added; empty when it waits for none"]
     pub after: Vec<LaneTaskAfter>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LaneTaskAfter {
+    #[schema(value_type = String)]
     pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
     pub task: TaskId,
 }
 
@@ -461,27 +504,22 @@ pub enum DecisionLevel {
     Task,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LaneDecision {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub at: OffsetDateTime,
+    #[doc = "The decision; for an answered card, `Question: ` and the question, a new line, `Answer: ` and the answer"]
     pub text: String,
+    pub level: DecisionLevel,
+    #[doc = "The phase of a decision of level phase; none otherwise"]
+    #[schema(value_type = Option<i64>, example = 1)]
     pub phase: Option<PhaseNumber>,
-    pub task: Option<LaneDecisionTask>,
+    #[doc = "The project of a decision of level task; none otherwise"]
+    #[schema(value_type = Option<String>)]
+    pub project: Option<ProjectId>,
+    #[doc = "The task of a decision of level task; none otherwise"]
+    #[schema(value_type = Option<String>, example = "TEN-301")]
+    pub task: Option<TaskId>,
     pub source: DecisionSource,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LaneDecisionTask {
-    pub project: ProjectId,
-    pub task: TaskId,
-}
-
-impl LaneDecision {
-    pub fn level(&self) -> DecisionLevel {
-        match (&self.task, self.phase) {
-            (Some(_), _) => DecisionLevel::Task,
-            (None, Some(_)) => DecisionLevel::Phase,
-            (None, None) => DecisionLevel::Lane,
-        }
-    }
 }

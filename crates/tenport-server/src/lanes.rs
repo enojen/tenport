@@ -22,11 +22,10 @@ use crate::tracker::TrackerUrl;
 
 pub use model::{
     DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
-    LaneDecisionTask, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject,
-    LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved,
-    LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
-    PhaseSummary,
+    LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened, LanePhaseFinished,
+    LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject, LaneSummary, LaneTask,
+    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
+    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -299,7 +298,7 @@ pub async fn find(
             .collect(),
         decisions: decisions.into_iter().map(lane_decision).collect(),
         handoff: handoff.as_deref().and_then(handoff_fields),
-        projects: projects.into_iter().map(lane_project).collect(),
+        projects,
     })
 }
 
@@ -310,25 +309,27 @@ fn handoff_fields(body: &str) -> Option<Map<String, Value>> {
     }
 }
 
-fn lane_project(row: store::LaneProjectRow) -> LaneProject {
-    LaneProject {
-        id: row.id,
-        name: row.name,
-        repo: row.repo,
-    }
-}
-
 fn lane_decision(row: store::DecisionRow) -> LaneDecision {
-    let task = match (row.project, row.task) {
-        (Some(project), Some(task)) => Some(LaneDecisionTask { project, task }),
-        _ => None,
+    let (project, task) = match (row.project, row.task) {
+        (Some(project), Some(task)) => (Some(project), Some(task)),
+        _ => (None, None),
     };
     LaneDecision {
         at: row.at,
         text: row.text,
+        level: decision_level(task.is_some(), row.phase.is_some()),
         phase: row.phase,
+        project,
         task,
         source: row.source,
+    }
+}
+
+fn decision_level(of_task: bool, of_phase: bool) -> DecisionLevel {
+    match (of_task, of_phase) {
+        (true, _) => DecisionLevel::Task,
+        (false, true) => DecisionLevel::Phase,
+        (false, false) => DecisionLevel::Lane,
     }
 }
 

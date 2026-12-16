@@ -3,8 +3,8 @@ use time::OffsetDateTime;
 
 use super::model::{
     DecisionSource, LaneClosed, LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned,
-    LanePhaseSkipped, LanePhaseStarted, LaneTaskAdded, LaneTaskAfterAdded, LaneTaskAfterRemoved,
-    LaneText, PhaseNumber, PhaseState,
+    LanePhaseSkipped, LanePhaseStarted, LaneProject, LaneTaskAdded, LaneTaskAfterAdded,
+    LaneTaskAfterRemoved, LaneText, PhaseNumber, PhaseState,
 };
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
@@ -601,20 +601,13 @@ pub async fn find_last_handoff(
     .await
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LaneProjectRow {
-    pub id: ProjectId,
-    pub name: Name,
-    pub repo: Repo,
-}
-
 pub async fn list_projects_of_lane(
     executor: impl SqliteExecutor<'_>,
     organization: &OrganizationId,
     lane: &LaneId,
-) -> Result<Vec<LaneProjectRow>, sqlx::Error> {
+) -> Result<Vec<LaneProject>, sqlx::Error> {
     sqlx::query_as!(
-        LaneProjectRow,
+        LaneProject,
         r#"select distinct projects.id as "id: ProjectId", projects.name as "name: Name",
                   projects.repo as "repo: Repo"
            from lane_tasks

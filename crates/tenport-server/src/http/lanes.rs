@@ -1,7 +1,6 @@
 use axum::extract::{OriginalUri, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -15,8 +14,8 @@ use super::page::{Page, PageQuery, Paged};
 use crate::accounts::{OrganizationId, UserId};
 use crate::events::{EventId, EventsError, Positioned};
 use crate::lanes::{
-    self, DecisionLevel, DecisionSource, LaneId, LanePhasePlanned, LaneTaskProgress, LaneTaskState,
-    LaneText, LanesError, LanesEvent, PhaseNumber, PhaseState, ReportedLaneEvent,
+    self, Lane, LaneId, LanePhasePlanned, LaneSummary, LaneText, LanesError, LanesEvent,
+    PhaseNumber, ReportedLaneEvent,
 };
 use crate::name::Name;
 use crate::projects::ProjectId;
@@ -38,121 +37,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
 pub struct LaneOrganization {
     #[param(value_type = String, example = "o-k3x9qa")]
     organization: OrganizationId,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct Lane {
-    #[schema(example = "o-k3x9qa")]
-    organization: String,
-    #[schema(example = "thin-tenbox")]
-    id: String,
-    goal: String,
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    opened_at: OffsetDateTime,
-    #[doc = "When the lane was closed, from lane.closed; none while the lane is open"]
-    #[serde(with = "time::serde::rfc3339::option")]
-    #[schema(value_type = Option<String>, format = DateTime)]
-    closed_at: Option<OffsetDateTime>,
-    #[doc = "Why the lane was closed, from lane.closed; none while the lane is open"]
-    close_reason: Option<String>,
-    phases: Vec<Phase>,
-    #[doc = "The decisions of the lane, its phases and its tasks in time order, from lane.decision_made, decision.made of a task of the lane and card.answered of a task of the lane"]
-    decisions: Vec<LaneDecision>,
-    #[doc = "The fields of the last lane.handoff_written, such as summary, next, traps and open_questions; none before the first handoff"]
-    #[schema(value_type = Option<Object>)]
-    handoff: Option<Map<String, Value>>,
-    #[doc = "The projects that have a task in the lane, by name"]
-    projects: Vec<LaneProject>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LaneProject {
-    id: String,
-    #[schema(example = "tenbox")]
-    name: String,
-    #[schema(example = "enojen/tenbox")]
-    repo: String,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LaneDecision {
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    at: OffsetDateTime,
-    #[doc = "The decision; for an answered card, `Question: ` and the question, a new line, `Answer: ` and the answer"]
-    text: String,
-    level: DecisionLevel,
-    #[doc = "The phase of a decision of level phase; none otherwise"]
-    #[schema(example = 1)]
-    phase: Option<i64>,
-    #[doc = "The project of a decision of level task; none otherwise"]
-    project: Option<String>,
-    #[doc = "The task of a decision of level task; none otherwise"]
-    #[schema(example = "TEN-301")]
-    task: Option<String>,
-    source: DecisionSource,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LaneSummary {
-    #[schema(example = "thin-tenbox")]
-    lane: String,
-    goal: String,
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    opened_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    last_event_at: OffsetDateTime,
-    #[doc = "When the lane was closed, from lane.closed; none while the lane is open"]
-    #[serde(with = "time::serde::rfc3339::option")]
-    #[schema(value_type = Option<String>, format = DateTime)]
-    closed_at: Option<OffsetDateTime>,
-    #[doc = "Why the lane was closed, from lane.closed; none while the lane is open"]
-    close_reason: Option<String>,
-    phases: Vec<PhaseSummary>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct PhaseSummary {
-    #[schema(example = 1)]
-    phase: i64,
-    name: String,
-    state: PhaseState,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct Phase {
-    #[schema(example = 1)]
-    phase: i64,
-    name: String,
-    done_when: String,
-    state: PhaseState,
-    evidence: Option<String>,
-    skip_reason: Option<String>,
-    tasks: Vec<LaneTask>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LaneTask {
-    project: String,
-    project_name: String,
-    #[schema(example = "TEN-301")]
-    task: String,
-    title: Option<String>,
-    url: Option<String>,
-    state: LaneTaskState,
-    progress: LaneTaskProgress,
-    #[doc = "The tasks this task waits for, from lane.task_after_added; empty when it waits for none"]
-    after: Vec<LaneTaskAfter>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LaneTaskAfter {
-    project: String,
-    #[schema(example = "TEN-301")]
-    task: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -185,7 +69,7 @@ pub async fn list_lanes(
     Query(query): Query<LaneOrganization>,
 ) -> Result<Json<Vec<LaneSummary>>, HttpError> {
     let found = lanes::list(&state.db, &user.id, &query.organization).await?;
-    Ok(Json(found.into_iter().map(LaneSummary::from).collect()))
+    Ok(Json(found))
 }
 
 #[utoipa::path(
@@ -207,7 +91,7 @@ pub async fn read_lane(
     Query(query): Query<LaneOrganization>,
 ) -> Result<Json<Lane>, HttpError> {
     let found = lanes::find(&state.db, &user.id, &query.organization, &lane).await?;
-    Ok(Json(found.into()))
+    Ok(Json(found))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -488,109 +372,6 @@ pub async fn list_lane_events(
     Ok(Paged::new(events, &page, &uri, |event| {
         event.position.to_string()
     }))
-}
-
-impl From<lanes::LaneSummary> for LaneSummary {
-    fn from(lane: lanes::LaneSummary) -> Self {
-        Self {
-            lane: lane.lane.into(),
-            goal: lane.goal.into(),
-            opened_at: lane.opened_at,
-            last_event_at: lane.last_event_at,
-            closed_at: lane.closed_at,
-            close_reason: lane.close_reason.map(String::from),
-            phases: lane.phases.into_iter().map(PhaseSummary::from).collect(),
-        }
-    }
-}
-
-impl From<lanes::PhaseSummary> for PhaseSummary {
-    fn from(phase: lanes::PhaseSummary) -> Self {
-        Self {
-            phase: phase.phase.get(),
-            name: phase.name.into(),
-            state: phase.state,
-        }
-    }
-}
-
-impl From<lanes::Lane> for Lane {
-    fn from(lane: lanes::Lane) -> Self {
-        Self {
-            organization: lane.organization.into(),
-            id: lane.id.into(),
-            goal: lane.goal.into(),
-            opened_at: lane.opened_at,
-            closed_at: lane.closed_at,
-            close_reason: lane.close_reason.map(String::from),
-            phases: lane.phases.into_iter().map(Phase::from).collect(),
-            decisions: lane.decisions.into_iter().map(LaneDecision::from).collect(),
-            handoff: lane.handoff,
-            projects: lane.projects.into_iter().map(LaneProject::from).collect(),
-        }
-    }
-}
-
-impl From<lanes::LaneProject> for LaneProject {
-    fn from(project: lanes::LaneProject) -> Self {
-        Self {
-            id: project.id.into(),
-            name: project.name.into(),
-            repo: project.repo.into(),
-        }
-    }
-}
-
-impl From<lanes::LaneDecision> for LaneDecision {
-    fn from(decision: lanes::LaneDecision) -> Self {
-        Self {
-            at: decision.at,
-            level: decision.level(),
-            text: decision.text,
-            phase: decision.phase.map(PhaseNumber::get),
-            project: decision.task.as_ref().map(|t| t.project.clone().into()),
-            task: decision.task.map(|t| t.task.into()),
-            source: decision.source,
-        }
-    }
-}
-
-impl From<lanes::Phase> for Phase {
-    fn from(phase: lanes::Phase) -> Self {
-        Self {
-            phase: phase.phase.get(),
-            name: phase.name.into(),
-            done_when: phase.done_when.into(),
-            state: phase.state,
-            evidence: phase.evidence.map(String::from),
-            skip_reason: phase.skip_reason.map(String::from),
-            tasks: phase.tasks.into_iter().map(LaneTask::from).collect(),
-        }
-    }
-}
-
-impl From<lanes::LaneTask> for LaneTask {
-    fn from(task: lanes::LaneTask) -> Self {
-        Self {
-            project: task.project.into(),
-            project_name: task.project_name.into(),
-            task: task.task.into(),
-            title: task.title.map(String::from),
-            url: task.url.map(String::from),
-            state: task.state,
-            progress: task.progress,
-            after: task.after.into_iter().map(LaneTaskAfter::from).collect(),
-        }
-    }
-}
-
-impl From<lanes::LaneTaskAfter> for LaneTaskAfter {
-    fn from(after: lanes::LaneTaskAfter) -> Self {
-        Self {
-            project: after.project.into(),
-            task: after.task.into(),
-        }
-    }
 }
 
 impl From<Positioned<ReportedLaneEvent>> for StoredLaneEvent {
