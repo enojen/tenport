@@ -301,6 +301,94 @@ pub(super) struct CardAnswer {
     answer: String,
 }
 
+pub(super) enum TaskFields {
+    SessionStarted(Session),
+    SessionStopped(Session),
+    IntentWritten(Intent),
+    DecisionMade(Text),
+    NoteAdded(Text),
+    ProofRecorded(Proof),
+    TryWritten(TryRecord),
+    TryFinished(FinishedTry),
+    TryStep(TryStep),
+    TryLogsRead(TryStep),
+    TryScenarioFinished(FinishedScenario),
+    RuntimeFailed(RuntimeFailure),
+    ReviewFinished(Review),
+    CardOpened(CardQuestion),
+    CardAnswered(CardAnswer),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum TaskFieldsError {
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("needs `none` true with `reason`, or `scenarios`")]
+    NoTryRecord,
+}
+
+impl TaskFields {
+    pub(super) fn read(event: &TasksEvent) -> Result<Option<Self>, TaskFieldsError> {
+        match event {
+            TasksEvent::SessionStarted(e) => {
+                read_as(e.sha.as_ref(), &e.fields, Self::SessionStarted)
+            }
+            TasksEvent::SessionStopped(e) => {
+                read_as(e.sha.as_ref(), &e.fields, Self::SessionStopped)
+            }
+            TasksEvent::IntentWritten(e) => read_as(e.sha.as_ref(), &e.fields, Self::IntentWritten),
+            TasksEvent::DecisionMade(e) => read_as(e.sha.as_ref(), &e.fields, Self::DecisionMade),
+            TasksEvent::NoteAdded(e) => read_as(e.sha.as_ref(), &e.fields, Self::NoteAdded),
+            TasksEvent::ProofRecorded(e) => read_as(e.sha.as_ref(), &e.fields, Self::ProofRecorded),
+            TasksEvent::TryWritten(e) => read_try_record(e.sha.as_ref(), &e.fields),
+            TasksEvent::TryFinished(e) => read_as(e.sha.as_ref(), &e.fields, Self::TryFinished),
+            TasksEvent::TryCallMade(TryCallMade { sha, fields, .. })
+            | TasksEvent::TryCommandRun(TryCommandRun { sha, fields, .. })
+            | TasksEvent::TryDbQueried(TryDbQueried { sha, fields, .. }) => {
+                read_as(sha.as_ref(), fields, Self::TryStep)
+            }
+            TasksEvent::TryLogsRead(e) => read_as(e.sha.as_ref(), &e.fields, Self::TryLogsRead),
+            TasksEvent::TryScenarioFinished(e) => {
+                read_as(e.sha.as_ref(), &e.fields, Self::TryScenarioFinished)
+            }
+            TasksEvent::RuntimeFailed(e) => read_as(e.sha.as_ref(), &e.fields, Self::RuntimeFailed),
+            TasksEvent::ReviewFinished(e) => {
+                read_as(e.sha.as_ref(), &e.fields, Self::ReviewFinished)
+            }
+            TasksEvent::CardOpened(e) => read_as(e.sha.as_ref(), &e.fields, Self::CardOpened),
+            TasksEvent::CardAnswered(e) => read_as(e.sha.as_ref(), &e.fields, Self::CardAnswered),
+            TasksEvent::TaskCreated(_)
+            | TasksEvent::TaskStarted(_)
+            | TasksEvent::TaskClosed(_)
+            | TasksEvent::TaskDeleted(_)
+            | TasksEvent::CheckFinished(_)
+            | TasksEvent::GatePassed(_)
+            | TasksEvent::PrOpened(_)
+            | TasksEvent::PrChanged(_)
+            | TasksEvent::CardExpired(_)
+            | TasksEvent::TrackerStatusChanged(_)
+            | TasksEvent::CommitStatusWritten(_) => Ok(None),
+        }
+    }
+}
+
+fn read_as<T: DeserializeOwned>(
+    sha: Option<&CommitSha>,
+    fields: &Map<String, Value>,
+    variant: impl FnOnce(T) -> TaskFields,
+) -> Result<Option<TaskFields>, TaskFieldsError> {
+    Ok(Some(variant(try_read(sha, fields)?)))
+}
+
+fn read_try_record(
+    sha: Option<&CommitSha>,
+    fields: &Map<String, Value>,
+) -> Result<Option<TaskFields>, TaskFieldsError> {
+    let written: WrittenTry = try_read(sha, fields)?;
+    let record = written.record().ok_or(TaskFieldsError::NoTryRecord)?;
+    Ok(Some(TaskFields::TryWritten(record)))
+}
+
 pub(super) fn read<T: DeserializeOwned>(
     sha: Option<&CommitSha>,
     fields: &Map<String, Value>,
@@ -308,7 +396,7 @@ pub(super) fn read<T: DeserializeOwned>(
     try_read(sha, fields).ok()
 }
 
-pub(super) fn try_read<T: DeserializeOwned>(
+fn try_read<T: DeserializeOwned>(
     sha: Option<&CommitSha>,
     fields: &Map<String, Value>,
 ) -> Result<T, serde_json::Error> {
@@ -324,74 +412,40 @@ impl TaskState {
         self.keep_worktree(&reported.event);
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
-            TasksEvent::SessionStarted(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::start_session)
-            }
-            TasksEvent::SessionStopped(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::stop_session)
-            }
-            TasksEvent::IntentWritten(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::write_intent)
-            }
-            TasksEvent::DecisionMade(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::make_decision)
-            }
-            TasksEvent::NoteAdded(e) => self.apply_read(e.sha.as_ref(), &e.fields, Self::add_note),
-            TasksEvent::ProofRecorded(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::record_proof)
-            }
             TasksEvent::CheckFinished(finished) => self.finish_check(finished),
-            TasksEvent::TryWritten(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::write_try)
-            }
-            TasksEvent::TryFinished(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::finish_try)
-            }
-            TasksEvent::TryCallMade(TryCallMade { sha, fields, .. })
-            | TasksEvent::TryCommandRun(TryCommandRun { sha, fields, .. })
-            | TasksEvent::TryDbQueried(TryDbQueried { sha, fields, .. }) => {
-                self.apply_read(sha.as_ref(), fields, Self::record_try_step)
-            }
-            TasksEvent::TryLogsRead(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::read_try_logs)
-            }
-            TasksEvent::TryScenarioFinished(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::finish_scenario)
-            }
-            TasksEvent::RuntimeFailed(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::fail_runtime)
-            }
-            TasksEvent::ReviewFinished(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::finish_review)
-            }
             TasksEvent::GatePassed(e) => self.pass_gate(e.sha.as_ref()),
-            TasksEvent::CardOpened(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, |state, question| {
-                    state.add_card(reported.id, question)
-                })
-            }
-            TasksEvent::CardAnswered(e) => {
-                self.apply_read(e.sha.as_ref(), &e.fields, Self::answer_card)
-            }
             TasksEvent::PrOpened(_) => self.since_gate.pull_request_since_gate = true,
-            _ => {}
+            event => {
+                if let Ok(Some(fields)) = TaskFields::read(event) {
+                    self.apply_fields(reported.id, fields);
+                }
+            }
+        }
+    }
+
+    fn apply_fields(&mut self, event: EventId, fields: TaskFields) {
+        match fields {
+            TaskFields::SessionStarted(session) => self.start_session(session),
+            TaskFields::SessionStopped(session) => self.stop_session(session),
+            TaskFields::IntentWritten(intent) => self.write_intent(intent),
+            TaskFields::DecisionMade(decision) => self.make_decision(decision),
+            TaskFields::NoteAdded(note) => self.add_note(note),
+            TaskFields::ProofRecorded(proof) => self.record_proof(proof),
+            TaskFields::TryWritten(record) => self.write_try(record),
+            TaskFields::TryFinished(finished) => self.finish_try(finished),
+            TaskFields::TryStep(step) => self.record_try_step(step),
+            TaskFields::TryLogsRead(step) => self.read_try_logs(step),
+            TaskFields::TryScenarioFinished(finished) => self.finish_scenario(finished),
+            TaskFields::RuntimeFailed(failure) => self.fail_runtime(failure),
+            TaskFields::ReviewFinished(review) => self.finish_review(review),
+            TaskFields::CardOpened(question) => self.add_card(event, question),
+            TaskFields::CardAnswered(answered) => self.answer_card(answered),
         }
     }
 
     fn keep_worktree(&mut self, event: &TasksEvent) {
         if let Some(worktree) = event.fields().and_then(|fields| read(None, fields)) {
             self.worktree = Some(worktree);
-        }
-    }
-
-    fn apply_read<T: DeserializeOwned>(
-        &mut self,
-        sha: Option<&CommitSha>,
-        fields: &Map<String, Value>,
-        change: impl FnOnce(&mut Self, T),
-    ) {
-        if let Some(value) = read(sha, fields) {
-            change(self, value);
         }
     }
 
@@ -441,12 +495,10 @@ impl TaskState {
         self.last_check = Some(check);
     }
 
-    fn write_try(&mut self, written: WrittenTry) {
-        if let Some(record) = written.record() {
-            self.try_record = Some(record);
-            self.try_written_since_last_run = true;
-            self.since_gate.scenario_reports_since_gate.clear();
-        }
+    fn write_try(&mut self, record: TryRecord) {
+        self.try_record = Some(record);
+        self.try_written_since_last_run = true;
+        self.since_gate.scenario_reports_since_gate.clear();
     }
 
     fn finish_try(&mut self, finished: FinishedTry) {

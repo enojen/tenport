@@ -1,10 +1,5 @@
-use serde::de::DeserializeOwned;
-
-use super::model::{CommitSha, TasksEvent};
-use super::state::{
-    CardAnswer, CardQuestion, FinishedScenario, FinishedTry, Intent, LastCheck, Proof, Review,
-    RuntimeFailure, Session, Text, TryStep, WrittenTry, try_read,
-};
+use super::model::{CheckFinished, TasksEvent};
+use super::state::{LastCheck, TaskFields};
 use super::{Reported, TasksError};
 
 pub fn require_readable_events(reported: &[Reported]) -> Result<(), TasksError> {
@@ -21,50 +16,12 @@ pub fn require_readable_events(reported: &[Reported]) -> Result<(), TasksError> 
 
 fn unreadable_reason(event: &TasksEvent) -> Option<String> {
     match event {
-        TasksEvent::SessionStarted(e) => reading::<Session>(e.sha.as_ref(), event),
-        TasksEvent::SessionStopped(e) => reading::<Session>(e.sha.as_ref(), event),
-        TasksEvent::IntentWritten(e) => reading::<Intent>(e.sha.as_ref(), event),
-        TasksEvent::DecisionMade(e) => reading::<Text>(e.sha.as_ref(), event),
-        TasksEvent::NoteAdded(e) => reading::<Text>(e.sha.as_ref(), event),
-        TasksEvent::ProofRecorded(e) => reading::<Proof>(e.sha.as_ref(), event),
-        TasksEvent::CheckFinished(_) => unreadable_check(event),
-        TasksEvent::TryWritten(e) => unreadable_try_record(e.sha.as_ref(), event),
-        TasksEvent::TryFinished(e) => reading::<FinishedTry>(e.sha.as_ref(), event),
-        TasksEvent::TryCallMade(e) => reading::<TryStep>(e.sha.as_ref(), event),
-        TasksEvent::TryCommandRun(e) => reading::<TryStep>(e.sha.as_ref(), event),
-        TasksEvent::TryDbQueried(e) => reading::<TryStep>(e.sha.as_ref(), event),
-        TasksEvent::TryLogsRead(e) => reading::<TryStep>(e.sha.as_ref(), event),
-        TasksEvent::TryScenarioFinished(e) => reading::<FinishedScenario>(e.sha.as_ref(), event),
-        TasksEvent::RuntimeFailed(e) => reading::<RuntimeFailure>(e.sha.as_ref(), event),
-        TasksEvent::ReviewFinished(e) => reading::<Review>(e.sha.as_ref(), event),
-        TasksEvent::CardOpened(e) => reading::<CardQuestion>(e.sha.as_ref(), event),
-        TasksEvent::CardAnswered(e) => reading::<CardAnswer>(e.sha.as_ref(), event),
-        _ => None,
+        TasksEvent::CheckFinished(finished) => unreadable_check(finished),
+        _ => TaskFields::read(event).err().map(|error| error.to_string()),
     }
 }
 
-fn reading<T: DeserializeOwned>(sha: Option<&CommitSha>, event: &TasksEvent) -> Option<String> {
-    let fields = event.fields()?;
-    try_read::<T>(sha, fields)
-        .err()
-        .map(|error| error.to_string())
-}
-
-fn unreadable_try_record(sha: Option<&CommitSha>, event: &TasksEvent) -> Option<String> {
-    let fields = event.fields()?;
-    match try_read::<WrittenTry>(sha, fields) {
-        Err(error) => Some(error.to_string()),
-        Ok(written) => written
-            .record()
-            .is_none()
-            .then(|| "needs `none` true with `reason`, or `scenarios`".to_owned()),
-    }
-}
-
-fn unreadable_check(event: &TasksEvent) -> Option<String> {
-    let TasksEvent::CheckFinished(finished) = event else {
-        return None;
-    };
+fn unreadable_check(finished: &CheckFinished) -> Option<String> {
     if LastCheck::of(finished).is_some() {
         return None;
     }
