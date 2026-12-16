@@ -16,7 +16,7 @@ use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
 use crate::name::Name;
-use crate::projects::ProjectId;
+use crate::projects::{self, ProjectId};
 use crate::tasks::TaskId;
 use crate::tracker::TrackerUrl;
 
@@ -204,7 +204,7 @@ async fn project_named(
     organization: &OrganizationId,
     name: &Name,
 ) -> Result<ProjectId, LanesError> {
-    let mut found = store::list_projects_named(db, organization, name).await?;
+    let mut found = projects::list_named(db, organization, name).await?;
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => Err(LanesError::NoProject {
@@ -547,7 +547,7 @@ async fn apply_task_added(
         store::find_phase_state(&mut *conn, &added.organization, &added.lane, added.phase).await?;
     refuse_unless(state.is_some(), "the lane has no such phase")?;
     refuse_unless(state != Some(PhaseState::Finished), "the phase is finished")?;
-    let organization = store::find_organization_of_project(&mut *conn, &added.project).await?;
+    let organization = projects::find_organization_of_project(&mut *conn, &added.project).await?;
     refuse_unless(
         organization.as_ref() == Some(&added.organization),
         "the project is not in the organization of the lane",

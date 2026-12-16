@@ -256,18 +256,6 @@ pub async fn update_phase_skipped(
     Ok(done.rows_affected() == 1)
 }
 
-pub async fn find_organization_of_project(
-    executor: impl SqliteExecutor<'_>,
-    project: &ProjectId,
-) -> Result<Option<OrganizationId>, sqlx::Error> {
-    sqlx::query_scalar!(
-        r#"select organization_id as "organization_id: OrganizationId" from projects where id = ?"#,
-        project,
-    )
-    .fetch_optional(executor)
-    .await
-}
-
 pub async fn insert_lane_task(
     conn: &mut SqliteConnection,
     added: &LaneTaskAdded,
@@ -549,22 +537,6 @@ pub async fn list_decisions_of_lane(
         lane,
         organization,
         lane,
-    )
-    .fetch_all(executor)
-    .await
-}
-
-pub async fn list_projects_named(
-    executor: impl SqliteExecutor<'_>,
-    organization: &OrganizationId,
-    name: &Name,
-) -> Result<Vec<ProjectId>, sqlx::Error> {
-    sqlx::query_scalar!(
-        r#"select id as "id: ProjectId" from projects
-           where organization_id = ? and name = ?
-           order by id"#,
-        organization,
-        name,
     )
     .fetch_all(executor)
     .await
