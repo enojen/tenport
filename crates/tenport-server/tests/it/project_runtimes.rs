@@ -430,3 +430,24 @@ async fn the_service_and_the_policy_of_a_project_runtime_select_the_pods_of_its_
     let agents = from[0].pod_selector.clone().unwrap().match_labels.unwrap();
     assert_eq!(agents.get("project-id"), Some(&project));
 }
+
+#[tokio::test]
+async fn a_second_project_runtime_of_a_task_takes_the_place_of_the_first() {
+    let (server, token, project) = server_with_project_runtime_files().await;
+    let run_token = worker_run_token(&server, &token, &project, "TEN-301").await;
+    let start = || {
+        reqwest::Client::new()
+            .post(server.url("/runs"))
+            .bearer_auth(&run_token)
+            .json(&project_runtime(&project))
+            .send()
+    };
+
+    let first = start().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let second = start().await.unwrap();
+
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(second.status(), StatusCode::CREATED);
+    assert_eq!(server.cluster.project_runtimes().len(), 1);
+}

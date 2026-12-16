@@ -5,7 +5,7 @@ use super::model::{Finish, FinishedPhase, Run, RunCaller, RunKind, RunName};
 use super::model::{RunPhase, RunStarted, RunState, RunsEvent};
 use super::project_runtime::ProjectRuntimePlan;
 use super::{
-    MANIFEST_FILE, NewProjectRuntime, ProjectRuntimeImages, Runs, RunsError, find_run, job,
+    MANIFEST_FILE, NewProjectRuntime, ProjectRuntimeImages, Runs, RunsError, find_run, job, store,
 };
 use crate::accounts::UserId;
 use crate::cluster::{JobPhase, PodName, ProjectRuntimeState};
@@ -56,7 +56,23 @@ impl Runs {
             self.cluster.delete_project_runtime(&pod).await?;
             return Err(error.into());
         }
-        find_run(db, &RunName::from(pod)).await
+        let started = find_run(db, &RunName::from(pod)).await?;
+        self.stop_earlier_project_runtimes(db, &started).await?;
+        Ok(started)
+    }
+
+    async fn stop_earlier_project_runtimes(&self, db: &Db, started: &Run) -> Result<(), RunsError> {
+        let unfinished = store::list_unfinished_runs(db).await?;
+        let earlier = unfinished.into_iter().filter(|run| {
+            run.kind == RunKind::ProjectRuntime
+                && run.project == started.project
+                && run.task == started.task
+                && run.name != started.name
+        });
+        for run in earlier {
+            self.stop_project_runtime(db, run).await?;
+        }
+        Ok(())
     }
 
     fn project_runtime_images(&self) -> Result<ProjectRuntimeImages, RunsError> {
