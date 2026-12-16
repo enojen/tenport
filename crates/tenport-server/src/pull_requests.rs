@@ -170,6 +170,7 @@ impl PullRequests {
         let body = pull_request_body(&pull_request_description(&state), &checks);
         match existing {
             Some(found) => {
+                record_opened_unless_stored(db, user, wanted, &found, &checks).await?;
                 let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;
                 let stored = self
                     .settle_ci_of_push(db, &pulls, updated, &task.base, &head)
@@ -546,19 +547,44 @@ async fn open(
     checks: &LastChecks,
 ) -> Result<PullRequest, PullRequestsError> {
     let created = pulls.create(new).await?;
-    let opened = PrOpened {
-        project: wanted.project.clone(),
-        task: wanted.task.clone(),
-        sha: checks.fast.as_ref().and_then(|fast| fast.sha.clone()),
-        number: Some(created.number),
-        url: Some(created.html_url.clone()),
-        draft: Some(created.draft),
-        fields: Map::new(),
-    };
-    let event = Event::Tasks(TasksEvent::PrOpened(opened));
-    events::append(db, Actor::User(user.clone()), event).await?;
+    record_opened(db, user, wanted, &created, checks).await?;
     Ok(PullRequest {
         ci: Some(CiResult::Pending),
         ..pull_request_of(wanted, created)
     })
+}
+
+async fn record_opened_unless_stored(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    pull: &GithubPull,
+    checks: &LastChecks,
+) -> Result<(), PullRequestsError> {
+    let stored = store::find_pull_request(db, &wanted.project, pull.number).await?;
+    if stored.is_some() {
+        return Ok(());
+    }
+    record_opened(db, user, wanted, pull, checks).await
+}
+
+async fn record_opened(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    pull: &GithubPull,
+    checks: &LastChecks,
+) -> Result<(), PullRequestsError> {
+    let opened = PrOpened {
+        project: wanted.project.clone(),
+        task: wanted.task.clone(),
+        sha: checks.fast.as_ref().and_then(|fast| fast.sha.clone()),
+        number: Some(pull.number),
+        url: Some(pull.html_url.clone()),
+        draft: Some(pull.draft),
+        fields: Map::new(),
+    };
+    let event = Event::Tasks(TasksEvent::PrOpened(opened));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(())
 }

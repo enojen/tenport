@@ -516,3 +516,28 @@ async fn a_user_of_another_organization_is_forbidden() {
     assert_eq!(one.status(), StatusCode::FORBIDDEN);
     assert!(server.github.pull_writes().is_empty());
 }
+
+#[tokio::test]
+async fn an_open_pull_request_that_tenport_did_not_store_is_stored_at_the_next_call() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks(&server, &token, None).await;
+    sqlx::query(
+        "create trigger refuse_pr_opened before insert on events when new.type = 'pr.opened'
+         begin select raise(abort, 'the disk is full'); end",
+    )
+    .execute(&server.db)
+    .await
+    .unwrap();
+    let failed = post_pull_request(&server, &token, wanted(&project, false)).await;
+    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    sqlx::query("drop trigger refuse_pr_opened")
+        .execute(&server.db)
+        .await
+        .unwrap();
+
+    let again = post_pull_request(&server, &token, wanted(&project, false)).await;
+
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(pr_opened_events(&server).await.len(), 1);
+}
