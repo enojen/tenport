@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use tokio::sync::Mutex;
+
 use super::applying::TASK_IN_PROGRESS;
 use super::error::TasksError;
 use super::model::{
@@ -14,6 +16,7 @@ use crate::projects::{self, ProjectId};
 use crate::runs::{RunCaller, Runs};
 
 const CHECK_OUTPUT_LIMIT_BYTES: usize = 65536;
+pub(super) static CHECKING_AND_WRITING: Mutex<()> = Mutex::const_new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recorded {
@@ -90,6 +93,7 @@ async fn record_events_of(
     require_member_of_all(db, sender.user, &reported).await?;
     let reported = judged_all(reported);
     readable_events::require_readable_events(&reported)?;
+    let _checking_and_writing = CHECKING_AND_WRITING.lock().await;
     require_try_rules(db, &reported).await?;
     let entries: Vec<Entry> = reported
         .into_iter()

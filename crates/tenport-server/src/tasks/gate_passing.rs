@@ -1,6 +1,7 @@
 use super::error::TasksError;
 use super::model::{GatePassed, TaskId, TasksEvent};
 use super::reading::fold_task;
+use super::recording::CHECKING_AND_WRITING;
 use super::state::{GateGap, TaskState, WorktreeHead};
 use crate::accounts::UserId;
 use crate::db::Db;
@@ -14,6 +15,7 @@ pub async fn pass_gate(
     task: &TaskId,
     worktree: &WorktreeHead,
 ) -> Result<PassedGate, TasksError> {
+    let checking_and_writing = CHECKING_AND_WRITING.lock().await;
     let state = fold_task(db, sender.user, project, task).await?;
     let gaps = state.gate_gaps(worktree);
     let (warnings, missing): (Vec<GateGap>, Vec<GateGap>) =
@@ -33,6 +35,7 @@ pub async fn pass_gate(
     };
     let event = Event::Tasks(TasksEvent::GatePassed(passed));
     events::append(db, sender.actor, event).await?;
+    drop(checking_and_writing);
     let state = fold_task(db, sender.user, project, task).await?;
     Ok(PassedGate { warnings, state })
 }
