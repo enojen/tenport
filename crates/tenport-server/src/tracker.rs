@@ -2,6 +2,7 @@ mod clickup;
 mod github_issues;
 mod model;
 mod status_changes;
+mod store;
 
 #[cfg(test)]
 mod tests;
@@ -11,19 +12,21 @@ use std::time::Duration;
 
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
+use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 use tokio::sync::Notify;
 
 use crate::accounts::UserId;
 use crate::cluster::{Cluster, ClusterError};
 use crate::db::Db;
+use crate::events::{ApplyError, EventsError, Stamp};
 use crate::github::{GithubApp, GithubError, is_temporary_status};
 use crate::https_client::{HttpsError, https_client};
 use crate::projects::{
     self, Project, ProjectId, ProjectSecret, ProjectsError, Repo, project_secret,
 };
 use crate::retries::{Retries, StatusRetry};
-use crate::tasks::{TaskId, TasksError, TrackerTaskStatus};
+use crate::tasks::TaskId;
 
 use clickup::{ClickUp, ClickUpPlace};
 use github_issues::GithubIssues;
@@ -31,8 +34,8 @@ use github_issues::GithubIssues;
 pub use clickup::CLICKUP_API;
 pub use model::{
     CreatedTrackerTask, Label, LabelError, ListId, ListIdError, NewTrackerTask, TrackerComment,
-    TrackerKind, TrackerSettings, TrackerSettingsError, TrackerStatuses, TrackerTask, TrackerUrl,
-    TrackerUrlError,
+    TrackerKind, TrackerSettings, TrackerSettingsError, TrackerStatusChange, TrackerStatusChanged,
+    TrackerStatuses, TrackerTask, TrackerTaskStatus, TrackerUrl, TrackerUrlError,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -81,7 +84,7 @@ pub enum TrackerError {
     #[error("cannot read the tracker of the project: {0}")]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
-    Tasks(#[from] TasksError),
+    Events(#[from] EventsError),
     #[error("cannot make the URL of a label: {0}")]
     LabelUrl(#[from] url::ParseError),
 }
@@ -204,6 +207,28 @@ impl Trackers {
             token.token,
         ))
     }
+}
+
+pub(crate) async fn queue_status_change(
+    conn: &mut SqliteConnection,
+    project: &ProjectId,
+    task: &TaskId,
+    status: TrackerTaskStatus,
+    stamp: &Stamp<'_>,
+) -> Result<(), ApplyError> {
+    let tracker = projects::find_tracker_of_project(&mut *conn, project).await?;
+    let named = tracker.is_some_and(|tracker| tracker.statuses.name_of(status).is_some());
+    if named {
+        store::insert_tracker_status_change(conn, project, task, status, stamp).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn apply_status_changed(
+    conn: &mut SqliteConnection,
+    changed: &TrackerStatusChanged,
+) -> Result<(), ApplyError> {
+    Ok(store::delete_tracker_status_change(conn, changed).await?)
 }
 
 fn clickup_place<'a>(

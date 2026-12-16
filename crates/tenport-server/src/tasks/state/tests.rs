@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 
 use super::*;
 use crate::events::EventId;
+use crate::tasks::model::CheckTier;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OTHER: &str = "1111111111111111111111111111111111111111";

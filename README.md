@@ -40,10 +40,11 @@ reads its CI from the webhooks of GitHub.
    it. Tenport writes the body from the events of the task and writes `pr.opened`. It also
    writes each `check.finished` to GitHub as the commit status `tenbox/fast` or `tenbox/full`.
 9. GitHub calls `POST /github/webhook`. Tenport reads the pull request and its CI, and writes
-   `pr.ci_finished`, `pr.synchronized`, `pr.mergeable_changed` and the other `pr.*` events.
+   `pr.changed` with the fields that changed: the head, the CI, the draft and the mergeable.
 10. A person merges the pull request; Tenport never merges. On the webhook Tenport writes
-    `pr.merged` and `task.closed`, and sets the `done` status of the tracker on the task. For a
-    project with a `github` tracker, the `issues` webhook also closes the task of a closed issue.
+    `pr.changed` with `state` `merged`, then `task.closed`, and sets the `done` status of the
+    tracker on the task. For a project with a `github` tracker, the `issues` webhook also
+    closes the task of a closed issue.
 
 A lane is one long piece of work: its goal, its phases in order, and its decisions, notes and
 handoffs. Tenbox sends the `lane.*` events to `POST /events`, and `GET /lanes/{lane}` gives the

@@ -86,6 +86,14 @@ pub async fn events_of_type(server: &TestServer, kind: &str) -> Vec<Value> {
         .collect()
 }
 
+pub async fn pr_changes_with(server: &TestServer, field: &str) -> Vec<Value> {
+    events_of_type(server, "pr.changed")
+        .await
+        .into_iter()
+        .filter(|event| event.get(field).is_some())
+        .collect()
+}
+
 async fn actors_of_type(server: &TestServer, kind: &str) -> Vec<String> {
     sqlx::query_scalar("select actor from events where type = ? order by rowid")
         .bind(kind)
@@ -125,11 +133,11 @@ async fn stored_pull_request_12(server: &TestServer, project: &str) -> (String, 
 
 fn ci_finished(project: &str, sha: &str, ci: &str) -> Value {
     json!({
-        "type": "pr.ci_finished",
+        "type": "pr.changed",
         "project": project,
         "task": "TEN-301",
         "number": 12,
-        "sha": sha,
+        "head_sha": sha,
         "ci": ci
     })
 }
@@ -171,7 +179,7 @@ async fn without_a_webhook_secret_the_route_is_not_found() {
 }
 
 #[tokio::test]
-async fn a_merged_pull_request_writes_pr_merged_once() {
+async fn a_merged_pull_request_writes_the_merge_once() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = opened_pull_request(&server, &token).await;
@@ -182,17 +190,18 @@ async fn a_merged_pull_request_writes_pr_merged_once() {
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        events_of_type(&server, "pr.merged").await,
+        pr_changes_with(&server, "merge_commit_sha").await,
         vec![json!({
-            "type": "pr.merged",
+            "type": "pr.changed",
             "project": project,
             "task": "TEN-301",
             "number": 12,
+            "state": "merged",
             "merge_commit_sha": MERGE_COMMIT,
             "head_in_base": true
         })]
     );
-    assert_eq!(actors_of_type(&server, "pr.merged").await, vec!["server"]);
+    assert_eq!(actors_of_type(&server, "pr.changed").await, vec!["server"]);
 }
 
 #[tokio::test]
@@ -205,7 +214,7 @@ async fn a_squash_merge_has_the_head_outside_the_base() {
 
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
-    let merged = events_of_type(&server, "pr.merged").await;
+    let merged = pr_changes_with(&server, "merge_commit_sha").await;
     assert_eq!(merged[0]["head_in_base"], false);
     assert_eq!(
         stored_pull_request_12(&server, &project).await.0,
@@ -214,7 +223,7 @@ async fn a_squash_merge_has_the_head_outside_the_base() {
 }
 
 #[tokio::test]
-async fn a_close_without_merge_writes_pr_closed_once() {
+async fn a_close_without_merge_writes_the_close_once() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = opened_pull_request(&server, &token).await;
@@ -224,10 +233,16 @@ async fn a_close_without_merge_writes_pr_closed_once() {
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        events_of_type(&server, "pr.closed").await,
-        vec![json!({ "type": "pr.closed", "project": project, "task": "TEN-301", "number": 12 })]
+        pr_changes_with(&server, "state").await,
+        vec![
+            json!({ "type": "pr.changed", "project": project, "task": "TEN-301", "number": 12, "state": "closed" })
+        ]
     );
-    assert!(events_of_type(&server, "pr.merged").await.is_empty());
+    assert!(
+        pr_changes_with(&server, "merge_commit_sha")
+            .await
+            .is_empty()
+    );
     assert_eq!(
         stored_pull_request_12(&server, &project).await.0,
         "closed".to_owned()
@@ -256,20 +271,15 @@ async fn a_draft_marked_ready_on_github_and_back_writes_both_events() {
     .await;
 
     assert_eq!(
-        events_of_type(&server, "pr.ready_for_review").await,
+        pr_changes_with(&server, "draft").await,
         vec![
-            json!({ "type": "pr.ready_for_review", "project": project, "task": "TEN-301", "number": 12 })
+            json!({ "type": "pr.changed", "project": project, "task": "TEN-301", "number": 12, "draft": false }),
+            json!({ "type": "pr.changed", "project": project, "task": "TEN-301", "number": 12, "draft": true })
         ]
     );
     assert_eq!(
-        actors_of_type(&server, "pr.ready_for_review").await,
-        vec!["server"]
-    );
-    assert_eq!(
-        events_of_type(&server, "pr.converted_to_draft").await,
-        vec![
-            json!({ "type": "pr.converted_to_draft", "project": project, "task": "TEN-301", "number": 12 })
-        ]
+        actors_of_type(&server, "pr.changed").await,
+        vec!["server", "server"]
     );
 }
 
@@ -287,7 +297,7 @@ async fn a_merge_with_a_finished_ci_records_the_ci() {
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        events_of_type(&server, "pr.ci_finished").await,
+        pr_changes_with(&server, "ci").await,
         vec![ci_finished(&project, HEAD, "pass")]
     );
     assert_eq!(
@@ -297,7 +307,7 @@ async fn a_merge_with_a_finished_ci_records_the_ci() {
 }
 
 #[tokio::test]
-async fn a_new_push_writes_pr_synchronized_and_waits_for_the_expected_ci() {
+async fn a_new_push_writes_the_new_head_and_waits_for_the_expected_ci() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = opened_pull_request(&server, &token).await;
@@ -311,16 +321,16 @@ async fn a_new_push_writes_pr_synchronized_and_waits_for_the_expected_ci() {
     .await;
 
     assert_eq!(
-        events_of_type(&server, "pr.synchronized").await,
+        pr_changes_with(&server, "head_sha").await,
         vec![json!({
-            "type": "pr.synchronized",
+            "type": "pr.changed",
             "project": project,
             "task": "TEN-301",
             "number": 12,
             "head_sha": NEW_HEAD
         })]
     );
-    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    assert!(pr_changes_with(&server, "ci").await.is_empty());
     assert_eq!(
         stored_pull_request_12(&server, &project).await,
         ("open".to_owned(), Some("pending".to_owned()))
@@ -328,7 +338,7 @@ async fn a_new_push_writes_pr_synchronized_and_waits_for_the_expected_ci() {
 }
 
 #[tokio::test]
-async fn a_completed_check_run_writes_pr_ci_finished_pass() {
+async fn a_completed_check_run_writes_the_ci_pass() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = opened_pull_request(&server, &token).await;
@@ -340,13 +350,10 @@ async fn a_completed_check_run_writes_pr_ci_finished_pass() {
     post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
 
     assert_eq!(
-        events_of_type(&server, "pr.ci_finished").await,
+        pr_changes_with(&server, "ci").await,
         vec![ci_finished(&project, HEAD, "pass")]
     );
-    assert_eq!(
-        actors_of_type(&server, "pr.ci_finished").await,
-        vec!["server"]
-    );
+    assert_eq!(actors_of_type(&server, "pr.changed").await, vec!["server"]);
 }
 
 #[tokio::test]
@@ -364,7 +371,7 @@ async fn a_check_run_with_other_checks_still_running_writes_nothing() {
 
     post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
 
-    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    assert!(pr_changes_with(&server, "ci").await.is_empty());
 }
 
 #[tokio::test]
@@ -394,7 +401,7 @@ async fn a_ci_that_finishes_after_the_merge_is_still_recorded() {
     .await;
 
     assert_eq!(
-        events_of_type(&server, "pr.ci_finished").await,
+        pr_changes_with(&server, "ci").await,
         vec![ci_finished(&project, HEAD, "fail")]
     );
     assert_eq!(
@@ -421,7 +428,7 @@ async fn a_commit_status_finishes_the_ci() {
     .await;
 
     assert_eq!(
-        events_of_type(&server, "pr.ci_finished").await,
+        pr_changes_with(&server, "ci").await,
         vec![ci_finished(&project, HEAD, "pass")]
     );
 }
@@ -443,7 +450,7 @@ async fn a_commit_status_of_tenbox_reads_no_ci() {
     )
     .await;
 
-    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    assert!(pr_changes_with(&server, "ci").await.is_empty());
 }
 
 #[tokio::test]
@@ -457,7 +464,7 @@ async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
     assert_eq!(
-        events_of_type(&server, "pr.ci_finished").await,
+        pr_changes_with(&server, "ci").await,
         vec![ci_finished(&project, HEAD, "none")]
     );
 }
@@ -471,7 +478,7 @@ async fn a_workflow_on_pull_request_keeps_the_ci_pending() {
     let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
-    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    assert!(pr_changes_with(&server, "ci").await.is_empty());
 }
 
 #[tokio::test]
@@ -498,11 +505,11 @@ async fn required_status_checks_of_the_base_keep_the_ci_pending() {
     let response = post_pull_request(&server, &token, wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
-    assert!(events_of_type(&server, "pr.ci_finished").await.is_empty());
+    assert!(pr_changes_with(&server, "ci").await.is_empty());
 }
 
 #[tokio::test]
-async fn reading_a_pull_request_writes_pr_mergeable_changed() {
+async fn reading_a_pull_request_writes_the_mergeable_change() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = opened_pull_request(&server, &token).await;
@@ -527,9 +534,9 @@ async fn reading_a_pull_request_writes_pr_mergeable_changed() {
     assert_eq!(read["mergeable"], false);
     assert_eq!(read["mergeable_state"], "dirty");
     assert_eq!(
-        events_of_type(&server, "pr.mergeable_changed").await,
+        pr_changes_with(&server, "mergeable").await,
         vec![json!({
-            "type": "pr.mergeable_changed",
+            "type": "pr.changed",
             "project": project,
             "task": "TEN-301",
             "number": 12,
@@ -552,11 +559,7 @@ async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
         &json!({ "ref": "refs/heads/other", "repository": repository() }),
     )
     .await;
-    assert!(
-        events_of_type(&server, "pr.mergeable_changed")
-            .await
-            .is_empty()
-    );
+    assert!(pr_changes_with(&server, "mergeable").await.is_empty());
     post_webhook(
         &server,
         "push",
@@ -564,7 +567,7 @@ async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
     )
     .await;
 
-    let changed = events_of_type(&server, "pr.mergeable_changed").await;
+    let changed = pr_changes_with(&server, "mergeable").await;
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["mergeable_state"], "clean");
 }

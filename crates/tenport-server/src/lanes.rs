@@ -16,17 +16,16 @@ use crate::events::{
     self, Actor, Appended, ApplyError, Entry, Event, EventId, EventsError, Positioned, Stamp,
 };
 use crate::name::Name;
-use crate::projects::ProjectId;
+use crate::projects::{self, ProjectId};
 use crate::tasks::TaskId;
 use crate::tracker::TrackerUrl;
 
 pub use model::{
     DecisionLevel, DecisionSource, Lane, LaneClosed, LaneDecision, LaneDecisionMade,
-    LaneDecisionTask, LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened,
-    LanePhaseFinished, LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject,
-    LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved,
-    LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
-    PhaseSummary,
+    LaneHandoffWritten, LaneId, LaneIdError, LaneNoteAdded, LaneOpened, LanePhaseFinished,
+    LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject, LaneSummary, LaneTask,
+    LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved, LaneTaskProgress,
+    LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState, PhaseSummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -205,7 +204,7 @@ async fn project_named(
     organization: &OrganizationId,
     name: &Name,
 ) -> Result<ProjectId, LanesError> {
-    let mut found = store::list_projects_named(db, organization, name).await?;
+    let mut found = projects::list_named(db, organization, name).await?;
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => Err(LanesError::NoProject {
@@ -299,7 +298,7 @@ pub async fn find(
             .collect(),
         decisions: decisions.into_iter().map(lane_decision).collect(),
         handoff: handoff.as_deref().and_then(handoff_fields),
-        projects: projects.into_iter().map(lane_project).collect(),
+        projects,
     })
 }
 
@@ -310,25 +309,27 @@ fn handoff_fields(body: &str) -> Option<Map<String, Value>> {
     }
 }
 
-fn lane_project(row: store::LaneProjectRow) -> LaneProject {
-    LaneProject {
-        id: row.id,
-        name: row.name,
-        repo: row.repo,
-    }
-}
-
 fn lane_decision(row: store::DecisionRow) -> LaneDecision {
-    let task = match (row.project, row.task) {
-        (Some(project), Some(task)) => Some(LaneDecisionTask { project, task }),
-        _ => None,
+    let (project, task) = match (row.project, row.task) {
+        (Some(project), Some(task)) => (Some(project), Some(task)),
+        _ => (None, None),
     };
     LaneDecision {
         at: row.at,
         text: row.text,
+        level: decision_level(task.is_some(), row.phase.is_some()),
         phase: row.phase,
+        project,
         task,
         source: row.source,
+    }
+}
+
+fn decision_level(of_task: bool, of_phase: bool) -> DecisionLevel {
+    match (of_task, of_phase) {
+        (true, _) => DecisionLevel::Task,
+        (false, true) => DecisionLevel::Phase,
+        (false, false) => DecisionLevel::Lane,
     }
 }
 
@@ -546,7 +547,7 @@ async fn apply_task_added(
         store::find_phase_state(&mut *conn, &added.organization, &added.lane, added.phase).await?;
     refuse_unless(state.is_some(), "the lane has no such phase")?;
     refuse_unless(state != Some(PhaseState::Finished), "the phase is finished")?;
-    let organization = store::find_organization_of_project(&mut *conn, &added.project).await?;
+    let organization = projects::find_organization_of_project(&mut *conn, &added.project).await?;
     refuse_unless(
         organization.as_ref() == Some(&added.organization),
         "the project is not in the organization of the lane",

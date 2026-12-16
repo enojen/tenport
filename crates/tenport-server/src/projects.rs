@@ -226,6 +226,21 @@ pub async fn list_with_github_tracker_of_repo(
     Ok(store::list_ids_with_github_tracker_of_repo(db, repo).await?)
 }
 
+pub async fn list_named(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    name: &Name,
+) -> Result<Vec<ProjectId>, sqlx::Error> {
+    store::list_projects_named(executor, organization, name).await
+}
+
+pub async fn find_organization_of_project(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+) -> Result<Option<OrganizationId>, sqlx::Error> {
+    store::find_organization_of_project(executor, project).await
+}
+
 pub async fn find(db: &Db, project: &ProjectId) -> Result<Option<Project>, ProjectsError> {
     Ok(store::find_project(db, project).await?)
 }
