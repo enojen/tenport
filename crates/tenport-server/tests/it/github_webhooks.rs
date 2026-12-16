@@ -608,3 +608,52 @@ async fn a_body_that_is_not_the_event_is_a_bad_request() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_pull_request_that_is_closed_reopened_and_then_merged_closes_its_task() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server.github.close_pull(12);
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+    post_webhook(
+        &server,
+        "pull_request",
+        &pull_request_changed("reopened", 12),
+    )
+    .await;
+    server.github.merge_pull(12, MERGE_COMMIT);
+    server.github.set_comparison("main", HEAD, "behind");
+
+    post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
+
+    assert_eq!(
+        stored_pull_request_12(&server, &project).await.0,
+        "merged".to_owned()
+    );
+    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_ci_that_is_run_again_at_the_same_head_and_passes_writes_the_pass() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = opened_pull_request(&server, &token).await;
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("failure"))]);
+    post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
+    server
+        .github
+        .set_check_runs(HEAD, vec![check_run("completed", Some("success"))]);
+
+    post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
+
+    assert_eq!(
+        pr_changes_with(&server, "ci").await,
+        vec![
+            ci_finished(&project, HEAD, "fail"),
+            ci_finished(&project, HEAD, "pass")
+        ]
+    );
+}

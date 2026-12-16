@@ -38,9 +38,6 @@ impl PullRequests {
         pr: &PullRequest,
         sha: &CommitSha,
     ) -> Result<(), PullRequestsError> {
-        if has_finished_ci(pr, sha) {
-            return Ok(());
-        }
         let pulls = self.pulls_of_project(db, &pr.project).await?;
         let ci = read_ci(&pulls, sha).await?;
         if is_pass_or_fail(ci) {
