@@ -5,6 +5,7 @@ use tenport_server::accounts::{Role, Token};
 use crate::client;
 use crate::runs::project_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 
 const CLICKUP_KEY: &str = "pk_not_a_real_key";
 
@@ -295,17 +296,8 @@ fn now() -> String {
         .unwrap()
 }
 
-async fn status_change_results(server: &TestServer) -> Vec<Value> {
-    let bodies: Vec<String> = sqlx::query_scalar(
-        "select body from events where type = 'task.tracker_status_changed' order by rowid",
-    )
-    .fetch_all(&server.db)
-    .await
-    .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
+async fn status_change_results(server: &TestServer, scope: &TaskScope<'_>) -> Vec<Value> {
+    stored_events_of_type(server, scope, "task.tracker_status_changed").await
 }
 
 async fn waiting_changes(server: &TestServer) -> i64 {
@@ -315,9 +307,13 @@ async fn waiting_changes(server: &TestServer) -> i64 {
         .unwrap()
 }
 
-async fn results_after_sending(server: &TestServer, expected: usize) -> Vec<Value> {
+async fn results_after_sending(
+    server: &TestServer,
+    scope: &TaskScope<'_>,
+    expected: usize,
+) -> Vec<Value> {
     for _ in 0..100 {
-        let results = status_change_results(server).await;
+        let results = status_change_results(server, scope).await;
         if results.len() >= expected {
             return results;
         }
@@ -368,7 +364,12 @@ async fn a_started_task_moves_to_in_progress_in_clickup() {
         "86c1abcde",
     )
     .await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results[0]["event"], STARTED_ID);
     assert_eq!(results[0]["status"], "in_progress");
     assert_eq!(results[0]["result"], "In Progress");
@@ -400,7 +401,12 @@ async fn a_tracker_that_answers_503_is_asked_again() {
         "86c1abcde",
     )
     .await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results[0]["result"], "in progress");
     assert_eq!(waiting_changes(&server).await, 0);
 }
@@ -425,7 +431,12 @@ async fn a_status_the_list_lacks_fails_at_once() {
         "86c1abcde",
     )
     .await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(
         results[0]["result"],
         "failed: the list has no status in progress; its statuses are: to do, doing, complete"
@@ -466,7 +477,12 @@ async fn only_the_last_status_is_sent() {
     .await;
     wait_for_two_more_failures(&server).await;
     server.clickup.fail_next(0);
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["event"], CLOSED_ID);
     assert_eq!(results[0]["result"], "complete");
@@ -490,7 +506,12 @@ async fn a_closed_task_closes_its_github_issue() {
     );
     post_event(&server, &admin, STARTED_ID, "task.started", &project, "7").await;
     post_event(&server, &admin, CLOSED_ID, "task.closed", &project, "7").await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "7",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results[0]["result"], "closed");
     assert_eq!(server.github.issue(7)["state"], "closed");
 }

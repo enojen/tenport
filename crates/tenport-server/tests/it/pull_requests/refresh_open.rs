@@ -1,5 +1,6 @@
 use super::*;
-use crate::github_webhooks::{events_of_type, pr_changes_with};
+use crate::github_webhooks::{pr_changes_with, ten_301};
+use crate::stored_events::stored_events_of_type;
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
@@ -32,7 +33,7 @@ async fn a_merge_that_tenport_missed_writes_the_merge_once() {
     refresh_open_pull_requests(&server).await;
 
     assert_eq!(
-        pr_changes_with(&server, "merge_commit_sha").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha").await,
         vec![json!({
             "type": "pr.changed",
             "project": project,
@@ -64,10 +65,10 @@ async fn a_push_and_a_ci_that_tenport_missed_are_written() {
     refresh_open_pull_requests(&server).await;
 
     assert_eq!(
-        pr_changes_with(&server, "head_sha").await[0]["head_sha"],
+        pr_changes_with(&server, &ten_301(&token, &project), "head_sha").await[0]["head_sha"],
         NEW_HEAD
     );
-    let finished = pr_changes_with(&server, "ci").await;
+    let finished = pr_changes_with(&server, &ten_301(&token, &project), "ci").await;
     assert_eq!(finished.len(), 1);
     assert_eq!(finished[0]["project"], project.as_str());
     assert_eq!(finished[0]["head_sha"], NEW_HEAD);
@@ -85,7 +86,12 @@ async fn a_pull_request_that_fails_does_not_stop_the_others() {
 
     refresh_open_pull_requests(&server).await;
 
-    assert_eq!(pr_changes_with(&server, "merge_commit_sha").await.len(), 1);
+    assert_eq!(
+        pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha")
+            .await
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -111,6 +117,16 @@ async fn a_merge_of_a_task_that_is_closed_already_writes_no_second_task_closed()
 
     refresh_open_pull_requests(&server).await;
 
-    assert_eq!(pr_changes_with(&server, "merge_commit_sha").await.len(), 1);
-    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+    assert_eq!(
+        pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha")
+            .await
+            .len(),
+        1
+    );
+    assert_eq!(
+        stored_events_of_type(&server, &ten_301(&token, &project), "task.closed")
+            .await
+            .len(),
+        1
+    );
 }

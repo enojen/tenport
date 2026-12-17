@@ -6,6 +6,7 @@ use tenport_server::events::Event;
 use crate::client;
 use crate::runs::project_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events};
 
 fn task_started(id: &str, project: &str) -> Value {
     json!({
@@ -156,14 +157,6 @@ fn event_id(n: usize) -> String {
     format!("019a8f2e-7c4b-7d21-9a3e-{n:012}")
 }
 
-async fn stored_body(server: &TestServer, id: &str) -> String {
-    sqlx::query_scalar("select body from events where id = ?")
-        .bind(id)
-        .fetch_one(&server.db)
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn each_task_event_with_fields_is_stored() {
     let server = TestServer::start().await;
@@ -190,7 +183,17 @@ async fn the_fields_of_an_event_are_stored_and_read_back_as_sent() {
     let event = task_event_with_fields(FIRST_ID, "card.opened", &project);
     let response = client::record_events(&server, &token, &json!([event.clone()])).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body = stored_body(&server, FIRST_ID).await;
+    let scope = TaskScope {
+        token: &token,
+        project: &project,
+        task: "TEN-1",
+    };
+    let stored = stored_events(&server, &scope).await;
+    let raw = client::list_task_events(&server, &token, "TEN-1", &[("project", &project)])
+        .await
+        .text()
+        .await
+        .unwrap();
     let mut expected = event;
     for sent_beside_the_body in ["id", "at"] {
         expected
@@ -198,10 +201,10 @@ async fn the_fields_of_an_event_are_stored_and_read_back_as_sent() {
             .unwrap()
             .remove(sent_beside_the_body);
     }
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
-    assert_eq!(body.matches("\"type\"").count(), 1, "{body}");
-    let read_back: Event = serde_json::from_str(&body).unwrap();
-    assert_eq!(serde_json::to_string(&read_back).unwrap(), body);
+    assert_eq!(stored, vec![expected]);
+    assert_eq!(raw.matches("\"type\"").count(), 1, "{raw}");
+    let read_back: Event = serde_json::from_value(stored[0].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read_back).unwrap(), stored[0]);
 }
 
 #[tokio::test]

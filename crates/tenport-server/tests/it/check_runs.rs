@@ -93,9 +93,10 @@ async fn a_run_with_no_kind_is_a_worker_agent_and_run_started_records_the_kind()
     let response = client::start_run(&server, &token, &build(&project)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
-    let started = started_events(&server).await;
-    assert_eq!(started[0]["kind"], "worker-agent");
-    assert_eq!(started[0]["command"], "build");
+    let name = response.json::<Value>().await.unwrap()["name"].clone();
+    let started = get_run(&server, &token, name.as_str().unwrap()).await;
+    assert_eq!(started["kind"], "worker-agent");
+    assert_eq!(started["command"], "build");
     assert_eq!(
         label(&server.cluster.jobs()[0], "kind").unwrap(),
         "worker-agent"
@@ -135,9 +136,9 @@ async fn a_check_run_fills_the_template_from_tenbox_yaml_at_the_sha() {
     let requests = box_container(job).resources.as_ref().unwrap();
     assert_eq!(requests.limits.as_ref().unwrap()["memory"].0, "2Gi");
     assert_eq!(requests.requests.as_ref().unwrap()["cpu"].0, "500m");
-    let started = started_events(&server).await;
-    assert_eq!(started[0]["kind"], "check-run");
-    assert_eq!(started[0].get("command"), None);
+    let started = get_run(&server, &token, name).await;
+    assert_eq!(started["kind"], "check-run");
+    assert_eq!(started["command"], Value::Null);
 }
 
 #[tokio::test]

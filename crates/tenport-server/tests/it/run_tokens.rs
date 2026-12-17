@@ -9,6 +9,7 @@ use crate::client;
 use crate::pull_requests::{task_with_checks, wanted};
 use crate::runs::{build, project_of};
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 use crate::tracker::with_clickup_tracker;
 
 const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
@@ -123,7 +124,7 @@ async fn a_run_token_sends_an_event_of_its_task_and_reads_the_events_of_its_task
 #[tokio::test]
 async fn a_run_token_is_refused_for_an_event_or_a_read_of_another_task_or_project() {
     let server = TestServer::start().await;
-    let (_, started) = start_run(&server).await;
+    let (user, started) = start_run(&server).await;
     let other_task = json!([note(FIRST_ID, &started.project, "TEN-302")]);
     let other_project = json!([note(SECOND_ID, "zzzzzz", "TEN-301")]);
     let mixed = json!([
@@ -152,11 +153,18 @@ async fn a_run_token_is_refused_for_an_event_or_a_read_of_another_task_or_projec
     .await;
     assert_eq!(other_task_read.status(), StatusCode::FORBIDDEN);
     assert_eq!(other_project_read.status(), StatusCode::FORBIDDEN);
-    let stored: i64 = sqlx::query_scalar("select count(*) from events where type = 'note.added'")
-        .fetch_one(&server.db)
-        .await
-        .unwrap();
-    assert_eq!(stored, 0);
+    for task in ["TEN-301", "TEN-302"] {
+        let scope = TaskScope {
+            token: &user,
+            project: &started.project,
+            task,
+        };
+        assert!(
+            stored_events_of_type(&server, &scope, "note.added")
+                .await
+                .is_empty()
+        );
+    }
 }
 
 #[tokio::test]

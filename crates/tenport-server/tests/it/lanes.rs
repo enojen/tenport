@@ -4,10 +4,11 @@ use tenport_server::accounts::{Role, Token};
 use uuid::Uuid;
 
 use crate::client;
-use crate::github_webhooks::{events_of_type, post_webhook};
+use crate::github_webhooks::post_webhook;
 use crate::pull_requests::{HEAD, MERGE_COMMIT, PULL_REQUEST_WORKFLOW, REPO, wanted};
 use crate::runs::organization_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 use crate::tracker::with_clickup_tracker;
 
 const LANE: &str = "thin-tenbox";
@@ -68,6 +69,14 @@ fn task_added(org: &Org, phase: i64, task: &str) -> Value {
         "lane.task_added",
         json!({ "phase": phase, "project": org.project, "task": task }),
     )
+}
+
+fn task_scope<'a>(org: &'a Org, task: &'a str) -> TaskScope<'a> {
+    TaskScope {
+        token: &org.token,
+        project: &org.project,
+        task,
+    }
 }
 
 fn task_event(org: &Org, kind: &str, task: &str) -> Value {
@@ -413,7 +422,7 @@ async fn a_closed_issue_closes_its_started_task() {
 
     let lane = read_lane(&server, &org).await;
     assert_eq!(lane["phases"][0]["tasks"][0]["state"], "closed");
-    let closed = events_of_type(&server, "task.closed").await;
+    let closed = stored_events_of_type(&server, &task_scope(&org, "7"), "task.closed").await;
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0]["task"], "7");
 }
@@ -428,7 +437,8 @@ async fn a_closed_issue_of_a_closed_task_writes_nothing() {
 
     post_webhook(&server, "issues", &issue_closed(7)).await;
 
-    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+    let closed = stored_events_of_type(&server, &task_scope(&org, "7"), "task.closed").await;
+    assert_eq!(closed.len(), 1);
 }
 
 #[tokio::test]
@@ -442,7 +452,11 @@ async fn a_closed_issue_of_a_repo_with_no_project_writes_nothing() {
 
     post_webhook(&server, "issues", &payload).await;
 
-    assert!(events_of_type(&server, "task.closed").await.is_empty());
+    let stored: i64 = sqlx::query_scalar("select count(*) from events where type = 'task.closed'")
+        .fetch_one(&server.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
 }
 
 #[tokio::test]
@@ -459,7 +473,8 @@ async fn a_closed_issue_of_a_project_with_a_clickup_tracker_writes_nothing() {
 
     post_webhook(&server, "issues", &issue_closed(7)).await;
 
-    assert!(events_of_type(&server, "task.closed").await.is_empty());
+    let closed = stored_events_of_type(&server, &task_scope(&org, "7"), "task.closed").await;
+    assert!(closed.is_empty());
 }
 
 fn phase_skipped(org: &Org, phase: i64) -> Value {
@@ -769,7 +784,8 @@ async fn the_progress_of_a_lane_task_follows_its_events_until_the_merge_closes_i
     let task = &lane["phases"][0]["tasks"][0];
     assert_eq!(task["state"], "closed");
     assert_eq!(task["progress"], "closed");
-    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+    let closed = stored_events_of_type(&server, &task_scope(&org, "TEN-301"), "task.closed").await;
+    assert_eq!(closed.len(), 1);
 }
 
 fn after_event(org: &Org, kind: &str, task: &str, on_task: &str) -> Value {
