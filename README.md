@@ -135,6 +135,7 @@ the events of a task as an SSE stream.
 ## More
 
 - `CLAUDE.md`: the layout of the code and the rules for a change.
+- `docs/tests.md`: how to write an HTTP test and drive the fakes.
 - `docs/try.md`: the try mode and its fakes.
 - `docs/capabilities.md`: what Tenport must do, and the history of its decisions.
 - The READMEs of the injector, procs and the try sidecar, in their crates.
