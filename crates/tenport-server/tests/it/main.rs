@@ -13,6 +13,7 @@ mod openapi;
 mod project_runtimes;
 mod projects;
 mod pull_requests;
+mod query_record;
 mod reports;
 mod run_credentials;
 mod run_tokens;
