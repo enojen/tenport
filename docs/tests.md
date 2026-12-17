@@ -63,8 +63,14 @@ it after.
 
   ```rust
   server.github.install("enojen/tenport");
-  // ... open the issue of a report ...
-  assert!(!server.github.created_issues().is_empty());
+  assert_eq!(
+      server.github.created_issues(),
+      vec![json!({
+          "title": "tenbox check loses the output of a failed check",
+          "body": body,
+          "labels": ["bug", "cli", "agent"]
+      })]
+  );
   ```
 
 - `server.clickup` (`FakeClickUp`): `add_task(id, task, comments)` and `add_list(id, statuses)`
