@@ -476,6 +476,15 @@ pub async fn tick(server: &TestServer, token: &Token) -> Response {
     send(request(Method::POST, url(server, "/try/tick", &[]), token)).await
 }
 
+pub async fn follow_link(server: &TestServer, token: &Token, link: &str) -> Response {
+    send(request(
+        Method::GET,
+        Url::parse(&server.url(link)).unwrap(),
+        token,
+    ))
+    .await
+}
+
 pub async fn health(server: &TestServer) -> Response {
     send(reqwest::Client::new().get(server.url("/health"))).await
 }

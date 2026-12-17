@@ -3,11 +3,10 @@ use ring::hmac;
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
+use crate::client;
 use crate::pull_requests::{
-    HEAD, MERGE_COMMIT, NEW_HEAD, REPO, post_pull_request, task_with_checks,
-    task_with_checks_and_no_ci, wanted,
+    HEAD, MERGE_COMMIT, NEW_HEAD, REPO, task_with_checks, task_with_checks_and_no_ci, wanted,
 };
-use crate::runs::get;
 use crate::server::{GITHUB_WEBHOOK_SECRET, TestServer};
 
 fn signature(secret: &str, body: &[u8]) -> String {
@@ -15,28 +14,9 @@ fn signature(secret: &str, body: &[u8]) -> String {
     format!("sha256={}", hex::encode(hmac::sign(&key, body).as_ref()))
 }
 
-async fn post_webhook_signed(
-    server: &TestServer,
-    event: &str,
-    payload: &Value,
-    signature: Option<String>,
-) -> Response {
-    let body = payload.to_string();
-    let mut request = reqwest::Client::new()
-        .post(server.url("/github/webhook"))
-        .header("content-type", "application/json")
-        .header("x-github-event", event)
-        .header("x-github-delivery", "72d3162e-cc78-11e3-81ab-4c9367dc0958")
-        .body(body);
-    if let Some(signature) = signature {
-        request = request.header("x-hub-signature-256", signature);
-    }
-    request.send().await.unwrap()
-}
-
 pub async fn post_webhook(server: &TestServer, event: &str, payload: &Value) -> Response {
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
-    let response = post_webhook_signed(server, event, payload, Some(signed)).await;
+    let response = client::receive_github_webhook(server, event, Some(&signed), payload).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     response
 }
@@ -68,7 +48,7 @@ fn check_run(status: &str, conclusion: Option<&str>) -> Value {
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
-    let response = post_pull_request(server, token, wanted(&project, false)).await;
+    let response = client::open_pull_request(server, token, &wanted(&project, false)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     project
 }
@@ -148,8 +128,8 @@ async fn a_webhook_with_a_bad_or_missing_signature_is_unauthorized() {
     let payload = json!({ "zen": "Keep it logically awesome." });
     let wrong = signature("another secret", payload.to_string().as_bytes());
 
-    let bad = post_webhook_signed(&server, "ping", &payload, Some(wrong)).await;
-    let missing = post_webhook_signed(&server, "ping", &payload, None).await;
+    let bad = client::receive_github_webhook(&server, "ping", Some(&wrong), &payload).await;
+    let missing = client::receive_github_webhook(&server, "ping", None, &payload).await;
 
     assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
@@ -173,7 +153,7 @@ async fn without_a_webhook_secret_the_route_is_not_found() {
     let payload = json!({ "zen": "Keep it logically awesome." });
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
 
-    let response = post_webhook_signed(&server, "ping", &payload, Some(signed)).await;
+    let response = client::receive_github_webhook(&server, "ping", Some(&signed), &payload).await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
@@ -459,7 +439,7 @@ async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
@@ -475,7 +455,7 @@ async fn a_workflow_on_pull_request_keeps_the_ci_pending() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
     assert!(pr_changes_with(&server, "ci").await.is_empty());
@@ -490,7 +470,7 @@ async fn a_workflow_on_push_only_is_no_ci_of_the_pull_request() {
         .add_workflow("release.yaml", "on:\n  push:\n    tags: ['v*']\n");
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
 }
@@ -502,7 +482,7 @@ async fn required_status_checks_of_the_base_keep_the_ci_pending() {
     server.github.require_status_checks("main");
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
     assert!(pr_changes_with(&server, "ci").await.is_empty());
@@ -515,21 +495,12 @@ async fn reading_a_pull_request_writes_the_mergeable_change() {
     let project = opened_pull_request(&server, &token).await;
     server.github.set_mergeable(12, Some(false), "dirty");
 
-    let read: Value = get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
-    get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await;
+    let read: Value = client::find_pull_request(&server, &token, "12", &[("project", &project)])
+        .await
+        .json()
+        .await
+        .unwrap();
+    client::find_pull_request(&server, &token, "12", &[("project", &project)]).await;
 
     assert_eq!(read["mergeable"], false);
     assert_eq!(read["mergeable_state"], "dirty");
@@ -604,7 +575,8 @@ async fn a_body_that_is_not_the_event_is_a_bad_request() {
     let payload = json!({ "action": "closed" });
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
 
-    let response = post_webhook_signed(&server, "pull_request", &payload, Some(signed)).await;
+    let response =
+        client::receive_github_webhook(&server, "pull_request", Some(&signed), &payload).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }

@@ -64,7 +64,12 @@ async fn a_fast_check_that_passed_writes_tenbox_fast_success_with_its_summary() 
     let project = installed_project(&server, &token).await;
 
     let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
-    post_events(&server, &token, json!([check])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([check]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
     assert_eq!(
         statuses_after_writing(&server, HEAD, 1).await,
@@ -87,7 +92,12 @@ async fn a_full_check_that_failed_writes_tenbox_full_failure() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = installed_project(&server, &token).await;
 
-    post_events(&server, &token, json!([failed_full_check(&project)])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([failed_full_check(&project)]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
     assert_eq!(
         statuses_after_writing(&server, HEAD, 1).await,
@@ -103,7 +113,12 @@ async fn a_rate_limited_commit_status_is_written_again() {
     server.github.rate_limit_status_writes(2, 0);
 
     let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
-    post_events(&server, &token, json!([check])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([check]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
     let statuses = statuses_after_writing(&server, HEAD, 1).await;
     assert_eq!(statuses.len(), 1);
@@ -118,7 +133,12 @@ async fn a_waiting_commit_status_is_written_after_a_restart() {
     server.github.rate_limit_status_writes(1, 3600);
 
     let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
-    post_events(&server, &token, json!([check])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([check]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
     for _ in 0..100 {
         if server.github.rate_limited_status_writes_left() == 0 {
             break;
@@ -147,13 +167,7 @@ async fn a_client_cannot_send_task_commit_status_written() {
     written["state"] = json!("success");
     written["result"] = json!("success");
 
-    let response = reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&json!([written]))
-        .send()
-        .await
-        .unwrap();
+    let response = client::record_events(&server, &token, &json!([written])).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(written_events(&server).await.is_empty());
