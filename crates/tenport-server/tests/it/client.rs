@@ -1,8 +1,23 @@
+use std::future::Future;
+
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde_json::Value;
 use tenport_server::accounts::Token;
+use uuid::Uuid;
 
+use crate::query_record::{self, CALL_HEADER, QueryRecord};
 use crate::server::TestServer;
+
+tokio::task_local! {
+    static QUERY_RECORD_CALL: String;
+}
+
+pub async fn record_queries<F: Future>(server: &TestServer, call: F) -> (F::Output, QueryRecord) {
+    query_record::install();
+    let id = Uuid::now_v7().to_string();
+    let output = QUERY_RECORD_CALL.scope(id.clone(), call).await;
+    (output, query_record::take(&id, &server.db).await)
+}
 
 type Query<'a> = &'a [(&'a str, &'a str)];
 
@@ -11,9 +26,13 @@ fn url(server: &TestServer, path: &str, query: Query<'_>) -> Url {
 }
 
 fn request(method: Method, url: Url, token: &Token) -> RequestBuilder {
-    reqwest::Client::new()
+    let request = reqwest::Client::new()
         .request(method, url)
-        .bearer_auth(token.expose())
+        .bearer_auth(token.expose());
+    match QUERY_RECORD_CALL.try_with(Clone::clone) {
+        Ok(call) => request.header(CALL_HEADER, call),
+        Err(_) => request,
+    }
 }
 
 async fn send(request: RequestBuilder) -> Response {
