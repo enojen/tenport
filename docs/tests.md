@@ -62,7 +62,7 @@ it after.
   `created_labels()`, `statuses(sha)` and `pull(number)` give what Tenport wrote.
 
   ```rust
-  server.github.install("enojen/tenport");
+  server.github.install("enojen/tenbox");
   assert_eq!(
       server.github.created_issues(),
       vec![json!({
