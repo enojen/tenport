@@ -1,6 +1,8 @@
 mod accounts;
 mod agents;
 mod check_runs;
+#[allow(dead_code)]
+mod client;
 mod commands;
 mod events;
 mod github_webhooks;

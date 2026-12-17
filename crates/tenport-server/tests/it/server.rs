@@ -20,6 +20,8 @@ use tenport_server::runs::{Buildkit, ProjectRuntimeSettings, RunTemplate, Runs};
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
 
+use crate::client;
+
 pub struct TestServer {
     pub address: SocketAddr,
     pub db: Db,
@@ -165,13 +167,8 @@ impl TestServer {
 
     pub async fn add_user_with_agent(&self, organization: &str, github: &str, role: Role) -> Token {
         let token = self.add_user(organization, github, role).await;
-        let response = reqwest::Client::new()
-            .post(self.url("/agents"))
-            .bearer_auth(token.expose())
-            .json(&serde_json::json!({ "kind": "claude-code", "name": "personal" }))
-            .send()
-            .await
-            .unwrap();
+        let body = serde_json::json!({ "kind": "claude-code", "name": "personal" });
+        let response = client::add_agent(self, &token, &body).await;
         assert_eq!(response.status(), reqwest::StatusCode::CREATED);
         token
     }

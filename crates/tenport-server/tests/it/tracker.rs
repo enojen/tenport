@@ -2,6 +2,7 @@ use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
+use crate::client;
 use crate::runs::{get, project_of};
 use crate::server::TestServer;
 
@@ -37,15 +38,20 @@ fn clickup_tracker() -> Value {
 
 pub(crate) async fn with_clickup_tracker(server: &TestServer, token: &Token) -> String {
     let project = project_of(server, token).await;
-    let tracker = format!("/projects/{project}/tracker");
     assert_eq!(
-        put(server, token, &tracker, clickup_tracker())
+        client::write_tracker(server, token, &project, &clickup_tracker())
             .await
             .status(),
         StatusCode::OK
     );
-    let key = format!("/projects/{project}/secrets/tracker_api_key");
-    let written = put(server, token, &key, json!({ "value": CLICKUP_KEY })).await;
+    let written = client::write_secret(
+        server,
+        token,
+        &project,
+        "tracker_api_key",
+        &json!({ "value": CLICKUP_KEY }),
+    )
+    .await;
     assert_eq!(written.status(), StatusCode::OK);
     project
 }
@@ -115,7 +121,9 @@ async fn a_deleted_tracker_is_gone() {
     let project = with_github_tracker(&server, &admin).await;
     let path = format!("/projects/{project}/tracker");
     assert_eq!(
-        delete(&server, &admin, &path).await.status(),
+        client::delete_tracker(&server, &admin, &project)
+            .await
+            .status(),
         StatusCode::NO_CONTENT
     );
     assert_eq!(
