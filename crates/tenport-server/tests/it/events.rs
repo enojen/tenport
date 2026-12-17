@@ -189,7 +189,11 @@ async fn the_fields_of_an_event_are_stored_and_read_back_as_sent() {
         task: "TEN-1",
     };
     let stored = stored_events(&server, &scope).await;
-    let body = stored[0].to_string();
+    let raw = client::list_task_events(&server, &token, "TEN-1", &[("project", &project)])
+        .await
+        .text()
+        .await
+        .unwrap();
     let mut expected = event;
     for sent_beside_the_body in ["id", "at"] {
         expected
@@ -198,7 +202,7 @@ async fn the_fields_of_an_event_are_stored_and_read_back_as_sent() {
             .remove(sent_beside_the_body);
     }
     assert_eq!(stored, vec![expected]);
-    assert_eq!(body.matches("\"type\"").count(), 1, "{body}");
+    assert_eq!(raw.matches("\"type\"").count(), 1, "{raw}");
     let read_back: Event = serde_json::from_value(stored[0].clone()).unwrap();
     assert_eq!(serde_json::to_value(&read_back).unwrap(), stored[0]);
 }
