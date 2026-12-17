@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::{FakeCluster, JobPhase, PodName, SecretName};
 
-use crate::runs::{build, post_run, project_of};
+use crate::client;
+use crate::runs::{build, project_of};
 use crate::server::{REGISTRY, SIDECAR_IMAGE, TestServer, buildkitd};
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -57,7 +58,7 @@ async fn server_with_project_runtime_files() -> (TestServer, Token, String) {
 }
 
 async fn started(server: &TestServer, token: &Token, project: &str) -> String {
-    let response = post_run(server, token, &project_runtime(project)).await;
+    let response = client::start_run(server, token, &project_runtime(project)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let run: Value = response.json().await.unwrap();
     run["name"].as_str().unwrap().to_owned()
@@ -73,24 +74,6 @@ fn pod_of(server: &TestServer, run: &str) -> Pod {
 
 fn container<'a>(containers: &'a [Container], name: &str) -> &'a Container {
     containers.iter().find(|c| c.name == name).unwrap()
-}
-
-async fn get_run(server: &TestServer, token: &str, run: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .get(server.url(&format!("/runs/{run}")))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap()
-}
-
-async fn delete_run(server: &TestServer, token: &str, run: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .delete(server.url(&format!("/runs/{run}")))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap()
 }
 
 async fn problem_detail(response: reqwest::Response) -> String {
@@ -185,7 +168,8 @@ async fn a_compose_key_outside_the_subset_is_refused_and_no_pod_is_made() {
         "services:\n  demo:\n    build: .\n    volumes: [\"a:/b\"]\n",
     );
 
-    let detail = problem_detail(post_run(&server, &token, &project_runtime(&project)).await).await;
+    let detail =
+        problem_detail(client::start_run(&server, &token, &project_runtime(&project)).await).await;
 
     assert!(
         detail.contains("demo") && detail.contains("volumes"),
@@ -201,11 +185,12 @@ async fn a_compose_yaml_with_no_build_service_or_no_port_is_refused() {
         .github
         .add_compose(SHA, "services:\n  db:\n    image: postgres:16\n");
     let no_project =
-        problem_detail(post_run(&server, &token, &project_runtime(&project)).await).await;
+        problem_detail(client::start_run(&server, &token, &project_runtime(&project)).await).await;
     server
         .github
         .add_compose(SHA, "services:\n  demo:\n    build: .\n");
-    let no_port = problem_detail(post_run(&server, &token, &project_runtime(&project)).await).await;
+    let no_port =
+        problem_detail(client::start_run(&server, &token, &project_runtime(&project)).await).await;
 
     assert!(no_project.contains("no service with build"), "{no_project}");
     assert!(no_port.contains("no port"), "{no_port}");
@@ -219,7 +204,7 @@ async fn a_project_runtime_does_not_take_what_is_not_its_own() {
     body["command"] = json!(["tenbox", "build", "TEN-301"]);
     body["build_image"] = json!(true);
 
-    let detail = problem_detail(post_run(&server, &token, &body).await).await;
+    let detail = problem_detail(client::start_run(&server, &token, &body).await).await;
 
     assert!(
         detail.contains("command") && detail.contains("build_image"),
@@ -232,7 +217,7 @@ async fn the_run_has_no_address_before_its_pod_is_ready_and_two_urls_after() {
     let (server, token, project) = server_with_project_runtime_files().await;
     let run = started(&server, &token, &project).await;
 
-    let before: Value = get_run(&server, token.expose(), &run)
+    let before: Value = client::find_run(&server, &token, &run)
         .await
         .json()
         .await
@@ -240,7 +225,7 @@ async fn the_run_has_no_address_before_its_pod_is_ready_and_two_urls_after() {
     server
         .cluster
         .set_project_runtime_ready(&PodName::new(run.as_str()));
-    let after: Value = get_run(&server, token.expose(), &run)
+    let after: Value = client::find_run(&server, &token, &run)
         .await
         .json()
         .await
@@ -259,13 +244,13 @@ async fn deleting_the_run_removes_the_pod_and_records_it_stopped() {
     let (server, token, project) = server_with_project_runtime_files().await;
     let run = started(&server, &token, &project).await;
 
-    let response = delete_run(&server, token.expose(), &run).await;
-    let again = delete_run(&server, token.expose(), &run).await;
+    let response = client::stop_run(&server, &token, &run).await;
+    let again = client::stop_run(&server, &token, &run).await;
 
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(again.status(), StatusCode::NO_CONTENT);
     assert!(server.cluster.project_runtimes().is_empty());
-    let state: Value = get_run(&server, token.expose(), &run)
+    let state: Value = client::find_run(&server, &token, &run)
         .await
         .json()
         .await
@@ -280,8 +265,8 @@ async fn a_second_project_runtime_of_one_task_in_the_same_second_answers_conflic
     let mut statuses = Vec::new();
 
     for _ in 0..5 {
-        let first = post_run(&server, &token, &project_runtime(&project)).await;
-        let second = post_run(&server, &token, &project_runtime(&project)).await;
+        let first = client::start_run(&server, &token, &project_runtime(&project)).await;
+        let second = client::start_run(&server, &token, &project_runtime(&project)).await;
         statuses.extend([first.status(), second.status()]);
         if second.status() != StatusCode::CREATED {
             let body: Value = second.json().await.unwrap();
@@ -298,13 +283,17 @@ async fn a_second_project_runtime_of_one_task_in_the_same_second_answers_conflic
     assert!(statuses.contains(&StatusCode::CONFLICT));
 }
 
-async fn worker_run_token(server: &TestServer, token: &Token, project: &str, task: &str) -> String {
+async fn worker_run_token(server: &TestServer, token: &Token, project: &str, task: &str) -> Token {
     let mut body = build(project);
     body["task"] = json!(task);
     body["command"] = json!(["tenbox", "build", task]);
-    let run: Value = post_run(server, token, &body).await.json().await.unwrap();
+    let run: Value = client::start_run(server, token, &body)
+        .await
+        .json()
+        .await
+        .unwrap();
     let secret = SecretName::new(format!("{}-token", run["name"].as_str().unwrap()));
-    server.cluster.secret(&secret).unwrap()["token"].clone()
+    Token::parse(&server.cluster.secret(&secret).unwrap()["token"]).unwrap()
 }
 
 #[tokio::test]
@@ -312,18 +301,12 @@ async fn the_run_token_of_the_same_task_starts_reads_and_removes_a_project_runti
     let (server, token, project) = server_with_project_runtime_files().await;
     let run_token = worker_run_token(&server, &token, &project, "TEN-301").await;
 
-    let response = reqwest::Client::new()
-        .post(server.url("/runs"))
-        .bearer_auth(&run_token)
-        .json(&project_runtime(&project))
-        .send()
-        .await
-        .unwrap();
+    let response = client::start_run(&server, &run_token, &project_runtime(&project)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let run: Value = response.json().await.unwrap();
     let run = run["name"].as_str().unwrap();
-    let read = get_run(&server, &run_token, run).await;
-    let removed = delete_run(&server, &run_token, run).await;
+    let read = client::find_run(&server, &run_token, run).await;
+    let removed = client::stop_run(&server, &run_token, run).await;
 
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(removed.status(), StatusCode::NO_CONTENT);
@@ -336,15 +319,9 @@ async fn the_run_token_of_another_task_starts_reads_and_removes_nothing_of_this_
     let run = started(&server, &token, &project).await;
     let other_token = worker_run_token(&server, &token, &project, "TEN-302").await;
 
-    let start = reqwest::Client::new()
-        .post(server.url("/runs"))
-        .bearer_auth(&other_token)
-        .json(&project_runtime(&project))
-        .send()
-        .await
-        .unwrap();
-    let read = get_run(&server, &other_token, &run).await;
-    let removed = delete_run(&server, &other_token, &run).await;
+    let start = client::start_run(&server, &other_token, &project_runtime(&project)).await;
+    let read = client::find_run(&server, &other_token, &run).await;
+    let removed = client::stop_run(&server, &other_token, &run).await;
 
     assert_eq!(start.status(), StatusCode::FORBIDDEN);
     assert_eq!(read.status(), StatusCode::FORBIDDEN);
@@ -358,14 +335,11 @@ async fn a_run_token_reaches_no_run_that_is_not_a_project_runtime() {
     worker_run_token(&server, &token, &project, "TEN-301").await;
     let jobs = server.cluster.jobs();
     let job = jobs[0].metadata.name.clone().unwrap();
-    let run_token = server
-        .cluster
-        .secret(&SecretName::new(format!("{job}-token")))
-        .unwrap()["token"]
-        .clone();
+    let secret = SecretName::new(format!("{job}-token"));
+    let run_token = Token::parse(&server.cluster.secret(&secret).unwrap()["token"]).unwrap();
 
-    let read = get_run(&server, &run_token, &job).await;
-    let removed = delete_run(&server, &run_token, &job).await;
+    let read = client::find_run(&server, &run_token, &job).await;
+    let removed = client::stop_run(&server, &run_token, &job).await;
 
     assert_eq!(read.status(), StatusCode::FORBIDDEN);
     assert_eq!(removed.status(), StatusCode::FORBIDDEN);
@@ -389,20 +363,11 @@ async fn a_pod_that_ended_is_removed_and_its_run_finished_at_the_tick() {
         Some("DeadlineExceeded"),
     );
 
-    let tick: Value = reqwest::Client::new()
-        .post(server.url("/try/tick"))
-        .bearer_auth(token.expose())
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let tick: Value = client::tick(&server, &token).await.json().await.unwrap();
 
     assert_eq!(tick["finished_runs"], 1);
     assert!(server.cluster.project_runtimes().is_empty());
-    let state: Value = get_run(&server, token.expose(), &run)
+    let state: Value = client::find_run(&server, &token, &run)
         .await
         .json()
         .await

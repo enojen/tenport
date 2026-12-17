@@ -4,7 +4,8 @@ use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::{FakeCluster, JobName, PodName, SecretName};
 use tenport_server::run_credentials::RunCredentialKey;
 
-use crate::runs::{post_run, project_of};
+use crate::client;
+use crate::runs::project_of;
 use crate::server::{INJECTOR_TOKEN, RUN_CREDENTIAL_KEY, TestServer};
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -41,7 +42,7 @@ async fn server_with_runtime_files() -> (TestServer, Token, String) {
 async fn started_runtime(server: &TestServer, token: &Token, project: &str) -> String {
     let body =
         json!({ "kind": "project-runtime", "project": project, "task": "TEN-301", "sha": SHA });
-    let response = post_run(server, token, &body).await;
+    let response = client::start_run(server, token, &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let run: Value = response.json().await.unwrap();
     run["name"].as_str().unwrap().to_owned()
@@ -63,7 +64,8 @@ async fn a_try_agent_is_refused_when_its_project_runtime_is_not_ready() {
     let (server, token, project) = server_with_runtime_files().await;
     let runtime = started_runtime(&server, &token, &project).await;
 
-    let response = post_run(&server, &token, &try_agent(&project, "TEN-301", &runtime)).await;
+    let response =
+        client::start_run(&server, &token, &try_agent(&project, "TEN-301", &runtime)).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let problem: Value = response.json().await.unwrap();
@@ -82,7 +84,8 @@ async fn a_try_agent_is_refused_when_the_project_runtime_belongs_to_another_task
         .cluster
         .set_project_runtime_ready(&PodName::new(runtime.as_str()));
 
-    let response = post_run(&server, &token, &try_agent(&project, "TEN-302", &runtime)).await;
+    let response =
+        client::start_run(&server, &token, &try_agent(&project, "TEN-302", &runtime)).await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(server.cluster.jobs().is_empty());
@@ -97,7 +100,7 @@ async fn ready_runtime(server: &TestServer, token: &Token, project: &str) -> Str
 }
 
 async fn started_try_agent(server: &TestServer, token: &Token, body: &Value) -> Value {
-    let response = post_run(server, token, body).await;
+    let response = client::start_run(server, token, body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.unwrap()
 }
@@ -204,13 +207,12 @@ async fn the_placeholder_of_a_try_agent_gives_a_token_that_only_reads_the_conten
         Some([("placeholder".to_owned(), placeholder.clone())].into())
     );
 
-    let response = reqwest::Client::new()
-        .post(server.url("/run-credentials"))
-        .bearer_auth(INJECTOR_TOKEN)
-        .json(&json!({ "placeholder": placeholder, "host": "api.github.com" }))
-        .send()
-        .await
-        .unwrap();
+    let response = client::run_credential(
+        &server,
+        INJECTOR_TOKEN,
+        &json!({ "placeholder": placeholder, "host": "api.github.com" }),
+    )
+    .await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let permissions: Vec<Value> = server
@@ -266,12 +268,8 @@ async fn a_try_agent_takes_the_class_that_the_request_names() {
 }
 
 async fn run_state(server: &TestServer, token: &Token, run: &Value) -> Value {
-    reqwest::Client::new()
-        .get(server.url(&format!("/runs/{}", run["name"].as_str().unwrap())))
-        .bearer_auth(token.expose())
-        .send()
+    client::find_run(server, token, run["name"].as_str().unwrap())
         .await
-        .unwrap()
         .json()
         .await
         .unwrap()

@@ -20,7 +20,7 @@ async fn health_is_ok_while_the_database_answers() {
 async fn health_is_unavailable_when_the_database_is_closed() {
     let server = TestServer::start().await;
     server.db.close().await;
-    let response = reqwest::get(server.url("/health")).await.unwrap();
+    let response = client::health(&server).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let problem: Value = response.json().await.unwrap();
     assert_eq!(problem["code"], "database-down");

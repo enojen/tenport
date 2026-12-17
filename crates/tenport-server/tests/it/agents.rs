@@ -1,29 +1,20 @@
 use k8s_openapi::api::batch::v1::Job;
-use reqwest::{Response, StatusCode};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::SecretName;
 
-use crate::runs::{build, post_run, project_of};
+use crate::client;
+use crate::runs::{build, project_of};
 use crate::server::TestServer;
 
 const LOGIN: &str = r#"{"claudeAiOauth":{"accessToken":"not-a-real-token","refreshToken":"not-a-real-refresh","expiresAt":1}}"#;
 
-async fn add_agent(server: &TestServer, token: &Token, body: Value) -> Response {
-    reqwest::Client::new()
-        .post(server.url("/agents"))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-}
-
 async fn added_agent(server: &TestServer, token: &Token, name: &str) -> Value {
-    let response = add_agent(
+    let response = client::add_agent(
         server,
         token,
-        json!({ "kind": "claude-code", "name": name }),
+        &json!({ "kind": "claude-code", "name": name }),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
@@ -31,24 +22,9 @@ async fn added_agent(server: &TestServer, token: &Token, name: &str) -> Value {
 }
 
 async fn list_agents(server: &TestServer, token: &Token) -> Value {
-    let response = reqwest::Client::new()
-        .get(server.url("/agents"))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap();
+    let response = client::list_agents(server, token).await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
-}
-
-async fn put_login(server: &TestServer, token: &Token, agent: &str, body: Value) -> Response {
-    reqwest::Client::new()
-        .put(server.url(&format!("/agents/{agent}/login")))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
 }
 
 fn agent_secret(server: &TestServer, agent: &str) -> Option<Vec<(String, String)>> {
@@ -111,10 +87,10 @@ async fn a_second_agent_with_the_same_name_is_a_conflict() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     added_agent(&server, &token, "personal").await;
 
-    let response = add_agent(
+    let response = client::add_agent(
         &server,
         &token,
-        json!({ "kind": "claude-code", "name": "personal" }),
+        &json!({ "kind": "claude-code", "name": "personal" }),
     )
     .await;
 
@@ -126,10 +102,10 @@ async fn an_agent_of_a_kind_tenport_does_not_know_is_refused() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
 
-    let response = add_agent(
+    let response = client::add_agent(
         &server,
         &token,
-        json!({ "kind": "codex", "name": "personal" }),
+        &json!({ "kind": "codex", "name": "personal" }),
     )
     .await;
 
@@ -153,7 +129,7 @@ async fn the_login_goes_to_the_secret_of_the_agent_and_never_back() {
     let agent = added_agent(&server, &token, "personal").await;
     let id = agent["id"].as_str().unwrap();
 
-    let response = put_login(&server, &token, id, json!({ "value": LOGIN })).await;
+    let response = client::write_login(&server, &token, id, &json!({ "value": LOGIN })).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let written: Value = response.json().await.unwrap();
@@ -175,10 +151,10 @@ async fn a_new_login_replaces_the_old_one() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let agent = added_agent(&server, &token, "personal").await;
     let id = agent["id"].as_str().unwrap();
-    put_login(&server, &token, id, json!({ "value": LOGIN })).await;
+    client::write_login(&server, &token, id, &json!({ "value": LOGIN })).await;
     let newer = LOGIN.replace("not-a-real-token", "a-newer-token");
 
-    let response = put_login(&server, &token, id, json!({ "value": newer })).await;
+    let response = client::write_login(&server, &token, id, &json!({ "value": newer })).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -195,7 +171,7 @@ async fn nobody_writes_the_login_of_another_users_agent() {
     let agent = added_agent(&server, &enes, "personal").await;
     let id = agent["id"].as_str().unwrap();
 
-    let response = put_login(&server, &ayse, id, json!({ "value": LOGIN })).await;
+    let response = client::write_login(&server, &ayse, id, &json!({ "value": LOGIN })).await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(agent_secret(&server, id), None);
@@ -209,7 +185,7 @@ async fn a_login_that_is_not_json_is_refused() {
     let id = agent["id"].as_str().unwrap();
 
     for value in ["", "not json", "[1]"] {
-        let response = put_login(&server, &token, id, json!({ "value": value })).await;
+        let response = client::write_login(&server, &token, id, &json!({ "value": value })).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{value}");
     }
     assert_eq!(agent_secret(&server, id), None);
@@ -223,19 +199,15 @@ async fn a_run_reads_the_login_of_the_default_agent() {
     added_agent(&server, &token, "work").await;
     let project = project_of(&server, &token).await;
 
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     let id = personal["id"].as_str().unwrap();
     let jobs = server.cluster.jobs();
     assert_eq!(credentials_secret_of(&jobs[0]), format!("agent-{id}"));
     let run: Value = response.json().await.unwrap();
-    let state: Value = reqwest::Client::new()
-        .get(server.url(&format!("/runs/{}", run["name"].as_str().unwrap())))
-        .bearer_auth(token.expose())
-        .send()
+    let state: Value = client::find_run(&server, &token, run["name"].as_str().unwrap())
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -252,7 +224,7 @@ async fn a_run_reads_the_login_of_the_agent_it_names() {
     let mut body = build(&project);
     body["agent"] = work["id"].clone();
 
-    let response = post_run(&server, &token, &body).await;
+    let response = client::start_run(&server, &token, &body).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     let id = work["id"].as_str().unwrap();
@@ -273,7 +245,7 @@ async fn a_run_never_uses_the_agent_of_another_user() {
     let mut body = build(&project);
     body["agent"] = theirs["id"].clone();
 
-    let response = post_run(&server, &ayse, &body).await;
+    let response = client::start_run(&server, &ayse, &body).await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert!(server.cluster.jobs().is_empty());
@@ -285,7 +257,7 @@ async fn a_user_with_no_agent_cannot_start_a_run() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
 
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let problem: Value = response.json().await.unwrap();

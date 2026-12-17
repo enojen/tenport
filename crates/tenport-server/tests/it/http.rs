@@ -12,7 +12,8 @@ use tenport_server::projects::ProjectId;
 use tenport_server::runs::{ClassName, CommandName, RunKind, RunName, RunStarted, RunsEvent};
 use tenport_server::tasks::TaskId;
 
-use crate::runs::{build, get, post_run, project_of, started_run};
+use crate::client;
+use crate::runs::{build, organization_of, project_of, started_run};
 use crate::server::TestServer;
 
 async fn problem(response: reqwest::Response) -> Value {
@@ -59,7 +60,7 @@ async fn an_empty_project_id_is_a_bad_request() {
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
-    let response = get(&server, &token, "/runs?project=&task=TEN-1").await;
+    let response = client::list_runs(&server, &token, &[("project", ""), ("task", "TEN-1")]).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -69,7 +70,7 @@ async fn a_bad_query_says_only_what_is_wrong() {
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
-    let response = get(&server, &token, "/runs?task=TEN-1").await;
+    let response = client::list_runs(&server, &token, &[("task", "TEN-1")]).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let detail = problem(response).await["detail"]
         .as_str()
@@ -84,7 +85,7 @@ async fn a_user_over_the_request_rate_gets_too_many_requests_with_retry_after() 
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
-    let answers = join_all((0..30).map(|_| get(&server, &token, "/me"))).await;
+    let answers = join_all((0..30).map(|_| client::me(&server, &token))).await;
     let refused: Vec<&reqwest::Response> = answers
         .iter()
         .filter(|response| response.status() == StatusCode::TOO_MANY_REQUESTS)
@@ -94,7 +95,7 @@ async fn a_user_over_the_request_rate_gets_too_many_requests_with_retry_after() 
     let other = server
         .add_user_with_agent("Other", "someone", Role::Admin)
         .await;
-    assert_eq!(get(&server, &other, "/me").await.status(), StatusCode::OK);
+    assert_eq!(client::me(&server, &other).await.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -109,7 +110,7 @@ async fn a_request_over_the_time_limit_is_a_timeout() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(problem(response).await["code"], "timeout");
 }
@@ -127,11 +128,11 @@ async fn requests_over_the_concurrent_limit_wait_for_a_free_place() {
         .await;
     let project = project_of(&server, &token).await;
     let body = build(&project);
-    let slow = post_run(&server, &token, &body);
+    let slow = client::start_run(&server, &token, &body);
     let quick = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let started = Instant::now();
-        let response = get(&server, &token, "/me").await;
+        let response = client::me(&server, &token).await;
         (response.status(), started.elapsed())
     };
     let (_, (status, waited)) = tokio::join!(slow, quick);
@@ -156,14 +157,13 @@ async fn a_user_opens_five_followed_logs_at_most() {
     server
         .cluster
         .set_pod(&JobName::new(&name), pod, "cloning\n");
-    let path = format!("/runs/{name}/log?follow=true");
     let mut open = Vec::new();
     for _ in 0..5 {
-        let response = get(&server, &token, &path).await;
+        let response = client::read_log(&server, &token, &name, &[("follow", "true")]).await;
         assert_eq!(response.status(), StatusCode::OK);
         open.push(response);
     }
-    let refused = get(&server, &token, &path).await;
+    let refused = client::read_log(&server, &token, &name, &[("follow", "true")]).await;
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers().contains_key(RETRY_AFTER));
     assert_eq!(problem(refused).await["code"], "too-many-log-streams");
@@ -175,44 +175,31 @@ async fn a_user_follows_five_event_lists_at_most() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let organization = organization_of(&server, &token).await;
     add_project(&server, &token, &organization, "Alpha").await;
-    let projects: Value = get(&server, &token, "/projects")
+    let projects: Value = client::list_projects(&server, &token, &[])
         .await
         .json()
         .await
         .unwrap();
     let project = projects[0]["id"].as_str().unwrap();
-    let path = format!("/tasks/TEN-1/events?project={project}&follow=true");
+    let follow = [("project", project), ("follow", "true")];
     let mut open = Vec::new();
     for _ in 0..5 {
-        let response = get(&server, &token, &path).await;
+        let response = client::list_task_events(&server, &token, "TEN-1", &follow).await;
         assert_eq!(response.status(), StatusCode::OK);
         open.push(response);
     }
-    let refused = get(&server, &token, &path).await;
+    let refused = client::list_task_events(&server, &token, "TEN-1", &follow).await;
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers().contains_key(RETRY_AFTER));
     assert_eq!(problem(refused).await["code"], "too-many-event-streams");
-    let list_path = format!("/tasks/TEN-1/events?project={project}");
-    assert_eq!(
-        get(&server, &token, &list_path).await.status(),
-        StatusCode::OK
-    );
+    let listed = client::list_task_events(&server, &token, "TEN-1", &[("project", project)]).await;
+    assert_eq!(listed.status(), StatusCode::OK);
 }
 
 async fn add_project(server: &TestServer, token: &Token, organization: &str, name: &str) {
-    let response = reqwest::Client::new()
-        .post(server.url("/projects"))
-        .bearer_auth(token.expose())
-        .json(&json!({ "organization": organization, "name": name, "repo": "enojen/tenport" }))
-        .send()
-        .await
-        .unwrap();
+    let body = json!({ "organization": organization, "name": name, "repo": "enojen/tenport" });
+    let response = client::add_project(server, token, &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
-}
-
-async fn organization_of(server: &TestServer, token: &Token) -> String {
-    let me: Value = get(server, token, "/me").await.json().await.unwrap();
-    me["organizations"][0]["id"].as_str().unwrap().to_owned()
 }
 
 fn next_link(response: &reqwest::Response) -> Option<String> {
@@ -241,11 +228,11 @@ async fn the_projects_come_in_pages_with_a_link_to_the_next() {
     for name in ["Alpha", "Beta", "Gamma"] {
         add_project(&server, &token, &organization, name).await;
     }
-    let first = get(&server, &token, "/projects?limit=2").await;
+    let first = client::list_projects(&server, &token, &[("limit", "2")]).await;
     let next = next_link(&first).unwrap();
     let first: Value = first.json().await.unwrap();
     assert_eq!(names(&first), ["Alpha", "Beta"]);
-    let second = get(&server, &token, &next).await;
+    let second = client::follow_link(&server, &token, &next).await;
     assert!(next_link(&second).is_none());
     let second: Value = second.json().await.unwrap();
     assert_eq!(names(&second), ["Gamma"]);
@@ -259,7 +246,7 @@ async fn a_list_without_limit_is_one_page_of_fifty() {
         .await;
     let organization = organization_of(&server, &token).await;
     add_project(&server, &token, &organization, "Alpha").await;
-    let response = get(&server, &token, "/projects").await;
+    let response = client::list_projects(&server, &token, &[]).await;
     assert!(next_link(&response).is_none());
     let list: Value = response.json().await.unwrap();
     assert_eq!(names(&list), ["Alpha"]);
@@ -272,7 +259,7 @@ async fn a_limit_out_of_range_is_a_bad_request() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     for limit in ["0", "101", "x"] {
-        let response = get(&server, &token, &format!("/projects?limit={limit}")).await;
+        let response = client::list_projects(&server, &token, &[("limit", limit)]).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{limit}");
     }
 }
@@ -303,12 +290,16 @@ async fn the_runs_of_a_task_come_in_pages_with_a_link_to_the_next() {
     for run in ["task-ten-301-a", "task-ten-301-b", "task-ten-301-c"] {
         record_run(&server, &project, run).await;
     }
-    let path = format!("/runs?project={project}&task=TEN-301&limit=2");
-    let first = get(&server, &token, &path).await;
+    let first = client::list_runs(
+        &server,
+        &token,
+        &[("project", &project), ("task", "TEN-301"), ("limit", "2")],
+    )
+    .await;
     let next = next_link(&first).unwrap();
     let first: Value = first.json().await.unwrap();
     assert_eq!(names(&first), ["task-ten-301-a", "task-ten-301-b"]);
-    let second = get(&server, &token, &next).await;
+    let second = client::follow_link(&server, &token, &next).await;
     assert!(next_link(&second).is_none());
     let second: Value = second.json().await.unwrap();
     assert_eq!(names(&second), ["task-ten-301-c"]);

@@ -3,7 +3,7 @@ use crate::github_webhooks::{events_of_type, pr_changes_with};
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
-    let response = post_pull_request(server, token, wanted(&project, false)).await;
+    let response = client::open_pull_request(server, token, &wanted(&project, false)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     project
 }
@@ -43,15 +43,11 @@ async fn a_merge_that_tenport_missed_writes_the_merge_once() {
             "head_in_base": true
         })]
     );
-    let read: Value = get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
+    let read: Value = client::find_pull_request(&server, &token, "12", &[("project", &project)])
+        .await
+        .json()
+        .await
+        .unwrap();
     assert_eq!(read["state"], "merged");
 }
 
@@ -104,7 +100,12 @@ async fn a_merge_of_a_task_that_is_closed_already_writes_no_second_task_closed()
         "project": project,
         "task": "TEN-301"
     }]);
-    post_events(&server, &token, closed).await;
+    assert_eq!(
+        client::record_events(&server, &token, &closed)
+            .await
+            .status(),
+        StatusCode::OK
+    );
     server.github.merge_pull(12, MERGE_COMMIT);
     server.github.set_comparison("main", HEAD, "behind");
 

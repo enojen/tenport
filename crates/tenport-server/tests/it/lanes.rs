@@ -3,12 +3,12 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use uuid::Uuid;
 
+use crate::client;
 use crate::github_webhooks::{events_of_type, post_webhook};
-use crate::pull_requests::{
-    HEAD, MERGE_COMMIT, PULL_REQUEST_WORKFLOW, REPO, post_pull_request, wanted,
-};
+use crate::pull_requests::{HEAD, MERGE_COMMIT, PULL_REQUEST_WORKFLOW, REPO, wanted};
+use crate::runs::organization_of;
 use crate::server::TestServer;
-use crate::tracker::{post_task, with_clickup_tracker};
+use crate::tracker::with_clickup_tracker;
 
 const LANE: &str = "thin-tenbox";
 const AT: &str = "2026-12-08T10:00:00Z";
@@ -19,29 +19,12 @@ struct Org {
     project: String,
 }
 
-async fn organization_of(server: &TestServer, token: &Token) -> String {
-    let me: Value = reqwest::Client::new()
-        .get(server.url("/me"))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    me["organizations"][0]["id"].as_str().unwrap().to_owned()
-}
-
 async fn org(server: &TestServer, name: &str, github: &str) -> Org {
     let token = server.add_user(name, github, Role::Admin).await;
     let organization = organization_of(server, &token).await;
-    let project: Value = reqwest::Client::new()
-        .post(server.url("/projects"))
-        .bearer_auth(token.expose())
-        .json(&json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport" }))
-        .send()
+    let body = json!({ "organization": organization, "name": "Tenport", "repo": "enojen/tenport" });
+    let project: Value = client::add_project(server, &token, &body)
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -91,38 +74,20 @@ fn task_event(org: &Org, kind: &str, task: &str) -> Value {
     event(kind, json!({ "project": org.project, "task": task }))
 }
 
-async fn post(server: &TestServer, token: &Token, events: Vec<Value>) -> reqwest::Response {
-    reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&events)
-        .send()
-        .await
-        .unwrap()
-}
-
 async fn post_ok(server: &TestServer, org: &Org, events: Vec<Value>) {
-    let response = post(server, &org.token, events).await;
+    let response = client::record_events(server, &org.token, &json!(events)).await;
     let status = response.status();
     assert_eq!(status, StatusCode::OK, "{}", response.text().await.unwrap());
 }
 
-async fn get(
-    server: &TestServer,
-    token: &Token,
-    organization: &str,
-    path: &str,
-) -> reqwest::Response {
-    reqwest::Client::new()
-        .get(server.url(&format!("/lanes/{LANE}{path}?organization={organization}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
-}
-
 async fn read_lane(server: &TestServer, org: &Org) -> Value {
-    let response = get(server, &org.token, &org.organization, "").await;
+    let response = client::read_lane(
+        server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
 }
@@ -187,7 +152,8 @@ async fn a_phase_takes_the_next_number_only() {
     let org = org(&server, "Wegobi", "enojen").await;
     post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
     for phase in [1, 3] {
-        let response = post(&server, &org.token, vec![planned(&org, phase)]).await;
+        let response =
+            client::record_events(&server, &org.token, &json!(vec![planned(&org, phase)])).await;
         assert_eq!(response.status(), StatusCode::CONFLICT, "phase {phase}");
     }
 }
@@ -211,7 +177,7 @@ async fn a_phase_finishes_only_when_its_tasks_are_closed() {
             json!({ "phase": 1, "evidence": "PR #12 is merged" }),
         )
     };
-    let not_started = post(&server, &org.token, vec![finished()]).await;
+    let not_started = client::record_events(&server, &org.token, &json!(vec![finished()])).await;
     assert_eq!(not_started.status(), StatusCode::CONFLICT);
     post_ok(
         &server,
@@ -219,7 +185,7 @@ async fn a_phase_finishes_only_when_its_tasks_are_closed() {
         vec![task_event(&org, "task.started", "TEN-1")],
     )
     .await;
-    let open = post(&server, &org.token, vec![finished()]).await;
+    let open = client::record_events(&server, &org.token, &json!(vec![finished()])).await;
     assert_eq!(open.status(), StatusCode::CONFLICT);
     post_ok(
         &server,
@@ -231,7 +197,12 @@ async fn a_phase_finishes_only_when_its_tasks_are_closed() {
     let lane = read_lane(&server, &org).await;
     assert_eq!(lane["phases"][0]["state"], "finished");
     assert_eq!(lane["phases"][0]["evidence"], "PR #12 is merged");
-    let late = post(&server, &org.token, vec![task_added(&org, 1, "TEN-2")]).await;
+    let late = client::record_events(
+        &server,
+        &org.token,
+        &json!(vec![task_added(&org, 1, "TEN-2")]),
+    )
+    .await;
     assert_eq!(late.status(), StatusCode::CONFLICT);
 }
 
@@ -246,7 +217,7 @@ async fn a_phase_starts_once() {
         vec![opened(&org), planned(&org, 1), started()],
     )
     .await;
-    let again = post(&server, &org.token, vec![started()]).await;
+    let again = client::record_events(&server, &org.token, &json!(vec![started()])).await;
     assert_eq!(again.status(), StatusCode::CONFLICT);
 }
 
@@ -256,7 +227,7 @@ async fn a_lane_id_is_taken_once_in_an_organization() {
     let org = org(&server, "Wegobi", "enojen").await;
     let other = org_in(&server).await;
     post_ok(&server, &org, vec![opened(&org)]).await;
-    let again = post(&server, &org.token, vec![opened(&org)]).await;
+    let again = client::record_events(&server, &org.token, &json!(vec![opened(&org)])).await;
     assert_eq!(again.status(), StatusCode::CONFLICT);
     post_ok(&server, &other, vec![opened(&other)]).await;
 }
@@ -272,13 +243,23 @@ async fn a_task_is_in_one_lane_and_of_the_organization_of_the_lane() {
     let other = org_in(&server).await;
     post_ok(&server, &org, vec![opened(&org), planned(&org, 1)]).await;
     post_ok(&server, &org, vec![task_added(&org, 1, "TEN-1")]).await;
-    let twice = post(&server, &org.token, vec![task_added(&org, 1, "TEN-1")]).await;
+    let twice = client::record_events(
+        &server,
+        &org.token,
+        &json!(vec![task_added(&org, 1, "TEN-1")]),
+    )
+    .await;
     assert_eq!(twice.status(), StatusCode::CONFLICT);
     let mut foreign = task_added(&org, 1, "TEN-2");
     foreign["project"] = json!(other.project);
-    let response = post(&server, &org.token, vec![foreign]).await;
+    let response = client::record_events(&server, &org.token, &json!(vec![foreign])).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    let no_phase = post(&server, &org.token, vec![task_added(&org, 2, "TEN-3")]).await;
+    let no_phase = client::record_events(
+        &server,
+        &org.token,
+        &json!(vec![task_added(&org, 2, "TEN-3")]),
+    )
+    .await;
     assert_eq!(no_phase.status(), StatusCode::CONFLICT);
 }
 
@@ -286,9 +267,15 @@ async fn a_task_is_in_one_lane_and_of_the_organization_of_the_lane() {
 async fn an_event_of_a_lane_that_does_not_exist_is_a_conflict() {
     let server = TestServer::start().await;
     let org = org(&server, "Wegobi", "enojen").await;
-    let response = post(&server, &org.token, vec![planned(&org, 1)]).await;
+    let response = client::record_events(&server, &org.token, &json!(vec![planned(&org, 1)])).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    let missing = get(&server, &org.token, &org.organization, "").await;
+    let missing = client::read_lane(
+        &server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 
@@ -297,13 +284,14 @@ async fn a_stranger_neither_writes_nor_reads_a_lane() {
     let server = TestServer::start().await;
     let org = org(&server, "Wegobi", "enojen").await;
     let stranger = org_in(&server).await;
-    let written = post(&server, &stranger.token, vec![opened(&org)]).await;
+    let written = client::record_events(&server, &stranger.token, &json!(vec![opened(&org)])).await;
     assert_eq!(written.status(), StatusCode::FORBIDDEN);
     post_ok(&server, &org, vec![opened(&org)]).await;
-    for path in ["", "/events"] {
-        let read = get(&server, &stranger.token, &org.organization, path).await;
-        assert_eq!(read.status(), StatusCode::FORBIDDEN, "{path}");
-    }
+    let query = [("organization", org.organization.as_str())];
+    let lane = client::read_lane(&server, &stranger.token, LANE, &query).await;
+    let events = client::list_lane_events(&server, &stranger.token, LANE, &query).await;
+    assert_eq!(lane.status(), StatusCode::FORBIDDEN);
+    assert_eq!(events.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -311,7 +299,7 @@ async fn task_events_and_lane_events_go_in_separate_requests() {
     let server = TestServer::start().await;
     let org = org(&server, "Wegobi", "enojen").await;
     let mixed = vec![opened(&org), task_event(&org, "task.started", "TEN-1")];
-    let response = post(&server, &org.token, mixed).await;
+    let response = client::record_events(&server, &org.token, &json!(mixed)).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -338,7 +326,13 @@ async fn the_records_of_a_lane_keep_their_fields_in_order() {
         ),
     ];
     post_ok(&server, &org, records).await;
-    let response = get(&server, &org.token, &org.organization, "/events").await;
+    let response = client::list_lane_events(
+        &server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let events: Vec<Value> = response.json().await.unwrap();
     let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
@@ -366,13 +360,7 @@ fn issue_closed(number: u64) -> Value {
 }
 
 async fn set_tracker(server: &TestServer, org: &Org, tracker: Value) {
-    let response = reqwest::Client::new()
-        .put(server.url(&format!("/projects/{}/tracker", org.project)))
-        .bearer_auth(org.token.expose())
-        .json(&tracker)
-        .send()
-        .await
-        .unwrap();
+    let response = client::write_tracker(server, &org.token, &org.project, &tracker).await;
     assert_eq!(response.status(), StatusCode::OK);
 }
 
@@ -540,9 +528,11 @@ async fn a_skipped_phase_and_a_finished_phase_are_not_skipped() {
         ],
     )
     .await;
-    let again = post(&server, &org.token, vec![phase_skipped(&org, 1)]).await;
+    let again =
+        client::record_events(&server, &org.token, &json!(vec![phase_skipped(&org, 1)])).await;
     assert_eq!(again.status(), StatusCode::CONFLICT);
-    let after_finish = post(&server, &org.token, vec![phase_skipped(&org, 2)]).await;
+    let after_finish =
+        client::record_events(&server, &org.token, &json!(vec![phase_skipped(&org, 2)])).await;
     assert_eq!(after_finish.status(), StatusCode::CONFLICT);
     let lane = read_lane(&server, &org).await;
     assert_eq!(lane["phases"][1]["state"], "finished");
@@ -556,12 +546,7 @@ fn lane_event_named(org: &Org, lane: &str, at: &str, kind: &str, fields: Value) 
 }
 
 async fn list_lanes(server: &TestServer, token: &Token, organization: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .get(server.url(&format!("/lanes?organization={organization}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
+    client::list_lanes(server, token, &[("organization", organization)]).await
 }
 
 #[tokio::test]
@@ -637,7 +622,13 @@ async fn a_stranger_gets_the_same_answer_listing_lanes_as_reading_one() {
     let org = org(&server, "Wegobi", "enojen").await;
     let stranger = org_in(&server).await;
     post_ok(&server, &org, vec![opened(&org)]).await;
-    let read = get(&server, &stranger.token, &org.organization, "").await;
+    let read = client::read_lane(
+        &server,
+        &stranger.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await;
     let list = list_lanes(&server, &stranger.token, &org.organization).await;
     assert_eq!(list.status(), StatusCode::FORBIDDEN);
     assert_eq!(list.status(), read.status());
@@ -658,7 +649,8 @@ async fn org_with_clickup_tracker(server: &TestServer) -> Org {
 
 async fn made_task(server: &TestServer, org: &Org) -> Value {
     let body = json!({ "title": "Made through Tenport", "description": "Why" });
-    let response = post_task(server, &org.token, &org.project, body).await;
+    let response =
+        client::create_task(server, &org.token, &[("project", &org.project)], &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.unwrap()
 }
@@ -762,7 +754,7 @@ async fn the_progress_of_a_lane_task_follows_its_events_until_the_merge_closes_i
     assert_eq!(progress_of_first_task(&server, &org).await, "working");
 
     let wanted = wanted(&org.project, false);
-    let response = post_pull_request(&server, &org.token, wanted).await;
+    let response = client::open_pull_request(&server, &org.token, &wanted).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(progress_of_first_task(&server, &org).await, "pr_open");
 
@@ -814,7 +806,7 @@ async fn lane_of_tasks(server: &TestServer, org: &Org, tasks: &[&str]) {
 }
 
 async fn refusal_of(server: &TestServer, org: &Org, events: Vec<Value>) -> Value {
-    let response = post(server, &org.token, events).await;
+    let response = client::record_events(server, &org.token, &json!(events)).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     response.json().await.unwrap()
 }
@@ -1135,13 +1127,7 @@ async fn add_lane_task(server: &TestServer, org: &Org, fields: Value) -> reqwest
     body.as_object_mut()
         .unwrap()
         .extend(fields.as_object().unwrap().clone());
-    reqwest::Client::new()
-        .post(server.url(&format!("/lanes/{LANE}/tasks")))
-        .bearer_auth(org.token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
+    client::add_lane_task(server, &org.token, LANE, &body).await
 }
 
 #[tokio::test]
@@ -1259,13 +1245,7 @@ async fn order(server: &TestServer, org: &Org, fields: Value) -> reqwest::Respon
     body.as_object_mut()
         .unwrap()
         .extend(fields.as_object().unwrap().clone());
-    reqwest::Client::new()
-        .post(server.url(&format!("/lanes/{LANE}/task-orders")))
-        .bearer_auth(org.token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
+    client::order_lane_tasks(server, &org.token, LANE, &body).await
 }
 
 #[tokio::test]
@@ -1311,11 +1291,16 @@ async fn the_lane_gives_the_fields_of_the_last_handoff_and_none_before_one() {
     let server = TestServer::start().await;
     let org = org(&server, "Wegobi", "enojen").await;
     post_ok(&server, &org, vec![opened(&org)]).await;
-    let before: Value = get(&server, &org.token, &org.organization, "")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let before: Value = client::read_lane(
+        &server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
     let handoffs = vec![
         lane_event(
             &org,
@@ -1329,11 +1314,16 @@ async fn the_lane_gives_the_fields_of_the_last_handoff_and_none_before_one() {
         ),
     ];
     post_ok(&server, &org, handoffs).await;
-    let after: Value = get(&server, &org.token, &org.organization, "")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let after: Value = client::read_lane(
+        &server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
     assert_eq!(before["handoff"], Value::Null);
     assert_eq!(
         after["handoff"],
@@ -1345,15 +1335,10 @@ async fn the_lane_gives_the_fields_of_the_last_handoff_and_none_before_one() {
 async fn the_lane_gives_each_project_of_its_tasks_once_with_its_repo() {
     let server = TestServer::start().await;
     let org = org(&server, "Wegobi", "enojen").await;
-    let tenbox: Value = reqwest::Client::new()
-        .post(server.url("/projects"))
-        .bearer_auth(org.token.expose())
-        .json(
-            &json!({ "organization": org.organization, "name": "Tenbox", "repo": "enojen/tenbox" }),
-        )
-        .send()
+    let tenbox_body =
+        json!({ "organization": org.organization, "name": "Tenbox", "repo": "enojen/tenbox" });
+    let tenbox: Value = client::add_project(&server, &org.token, &tenbox_body)
         .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -1370,11 +1355,16 @@ async fn the_lane_gives_each_project_of_its_tasks_once_with_its_repo() {
         tenbox_task,
     ];
     post_ok(&server, &org, records).await;
-    let lane: Value = get(&server, &org.token, &org.organization, "")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let lane: Value = client::read_lane(
+        &server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
     assert_eq!(
         lane["projects"],
         json!([
@@ -1385,13 +1375,9 @@ async fn the_lane_gives_each_project_of_its_tasks_once_with_its_repo() {
 }
 
 async fn plan(server: &TestServer, org: &Org, lane: &str, name: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .post(server.url(&format!("/lanes/{lane}/phases")))
-        .bearer_auth(org.token.expose())
-        .json(&json!({ "organization": org.organization, "name": name, "done_when": "The tests pass" }))
-        .send()
-        .await
-        .unwrap()
+    let body =
+        json!({ "organization": org.organization, "name": name, "done_when": "The tests pass" });
+    client::plan_phase(server, &org.token, lane, &body).await
 }
 
 #[tokio::test]
@@ -1402,11 +1388,16 @@ async fn planning_a_phase_gives_it_the_next_number_of_the_lane() {
     let response = plan(&server, &org, LANE, "Events").await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let planned: Value = response.json().await.unwrap();
-    let lane: Value = get(&server, &org.token, &org.organization, "")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let lane: Value = client::read_lane(
+        &server,
+        &org.token,
+        LANE,
+        &[("organization", &org.organization)],
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
     assert_eq!(
         planned,
         json!({ "organization": org.organization, "lane": LANE, "phase": 2, "name": "Events", "done_when": "The tests pass" })

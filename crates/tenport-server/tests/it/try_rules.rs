@@ -2,9 +2,10 @@ use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
+use crate::client;
 use crate::runs::project_of;
 use crate::server::TestServer;
-use crate::tasks::{post_events, write_gate_passed};
+use crate::tasks::write_gate_passed;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -82,7 +83,7 @@ fn try_finished(n: usize, project: &str) -> Value {
 }
 
 async fn send(server: &TestServer, token: &Token, events: Vec<Value>) -> Response {
-    post_events(server, token, Value::Array(events)).await
+    client::record_events(server, token, &Value::Array(events)).await
 }
 
 async fn event_types(server: &TestServer) -> Vec<String> {
@@ -100,13 +101,13 @@ async fn refused(response: Response, code: &str) -> Value {
 }
 
 async fn folded_state(server: &TestServer, token: &Token, project: &str) -> Value {
-    let query = format!("project={project}&head={SHA}&clean=true&full_checks=true");
-    let response = reqwest::Client::new()
-        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap();
+    let query = [
+        ("project", project),
+        ("head", SHA),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(server, token, "TEN-301", &query).await;
     let folded: Value = response.json().await.unwrap();
     folded["state"].clone()
 }
@@ -228,13 +229,13 @@ async fn the_rules_read_the_events_before_them_in_one_request_and_the_state_take
 }
 
 async fn step_of(server: &TestServer, token: &Token, project: &str) -> Value {
-    let query = format!("project={project}&head={SHA}&clean=true&full_checks=true");
-    let response = reqwest::Client::new()
-        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap();
+    let query = [
+        ("project", project),
+        ("head", SHA),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(server, token, "TEN-301", &query).await;
     let folded: Value = response.json().await.unwrap();
     folded["step"].clone()
 }
