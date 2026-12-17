@@ -5,6 +5,7 @@ use tenport_server::accounts::{Role, Token};
 use crate::client;
 use crate::runs::project_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events};
 use crate::tasks::write_gate_passed;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -86,11 +87,18 @@ async fn send(server: &TestServer, token: &Token, events: Vec<Value>) -> Respons
     client::record_events(server, token, &Value::Array(events)).await
 }
 
-async fn event_types(server: &TestServer) -> Vec<String> {
-    sqlx::query_scalar("select type from events where type like 'try.%' order by rowid")
-        .fetch_all(&server.db)
-        .await
-        .unwrap()
+async fn event_types(server: &TestServer, token: &Token, project: &str) -> Vec<String> {
+    let scope = TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    };
+    let events = stored_events(server, &scope).await;
+    let types = events.iter().map(|event| event["type"].as_str().unwrap());
+    types
+        .filter(|kind| kind.starts_with("try."))
+        .map(str::to_owned)
+        .collect()
 }
 
 async fn refused(response: Response, code: &str) -> Value {
@@ -133,7 +141,10 @@ async fn a_scenario_report_without_a_record_of_its_scenario_is_refused_and_not_s
             "scenario 1 of TEN-301 has no call, query or log read of its own since the last gate.passed"
         )
     );
-    assert_eq!(event_types(&server).await, ["try.written", "try.call_made"]);
+    assert_eq!(
+        event_types(&server, &token, &project).await,
+        ["try.written", "try.call_made"]
+    );
 }
 
 #[tokio::test]
@@ -308,7 +319,7 @@ async fn a_scenario_report_with_only_a_command_run_of_its_scenario_is_stored() {
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
-        event_types(&server).await,
+        event_types(&server, &token, &project).await,
         ["try.written", "try.command_run", "try.scenario_finished"]
     );
 }

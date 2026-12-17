@@ -4,7 +4,7 @@ use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::FakeCluster;
 
 use crate::client;
-use crate::github_webhooks::{post_webhook, pr_changes_with, pull_request_changed};
+use crate::github_webhooks::{post_webhook, pr_changes_with, pull_request_changed, ten_301};
 use crate::pull_requests::{HEAD, MERGE_COMMIT, NEW_HEAD, task_with_checks, wanted};
 use crate::runs::{project_of, started_run};
 use crate::server::{TestServer, buildkitd};
@@ -172,10 +172,11 @@ async fn a_try_path_needs_a_token() {
     assert_eq!(tick.status(), StatusCode::UNAUTHORIZED);
 }
 
-async fn opened_pull_request(server: &TestServer, token: &Token) {
+async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, Some("Open the PR from Tenport")).await;
     let opened = client::open_pull_request(server, token, &wanted(&project, false)).await;
     assert_eq!(opened.status(), StatusCode::CREATED);
+    project
 }
 
 #[tokio::test]
@@ -224,7 +225,7 @@ async fn an_unknown_service_is_a_bad_request() {
 #[tokio::test]
 async fn a_merge_shows_the_pull_request_merged_with_its_head_in_its_base() {
     let (server, token) = try_server().await;
-    opened_pull_request(&server, &token).await;
+    let project = opened_pull_request(&server, &token).await;
 
     let merge = client::merge_pull_request(
         &server,
@@ -240,7 +241,7 @@ async fn a_merge_shows_the_pull_request_merged_with_its_head_in_its_base() {
     assert_eq!(pull["state"], "closed");
     assert_eq!(pull["merge_commit_sha"], MERGE_COMMIT);
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
-    let merged = pr_changes_with(&server, "merge_commit_sha").await;
+    let merged = pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha").await;
     assert_eq!(merged[0]["merge_commit_sha"], MERGE_COMMIT);
     assert_eq!(merged[0]["head_in_base"], true);
 }

@@ -20,6 +20,7 @@ mod run_tokens;
 mod runs;
 mod secrets;
 mod server;
+mod stored_events;
 mod tasks;
 mod tracker;
 mod tries;

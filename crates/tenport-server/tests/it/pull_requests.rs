@@ -7,6 +7,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::client;
 use crate::runs::project_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 
 mod commit_statuses;
 mod refresh_open;
@@ -96,16 +97,13 @@ pub async fn task_with_checks_and_no_ci(
     project
 }
 
-async fn pr_opened_events(server: &TestServer) -> Vec<Value> {
-    let bodies: Vec<String> =
-        sqlx::query_scalar("select body from events where type = 'pr.opened' order by rowid")
-            .fetch_all(&server.db)
-            .await
-            .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
+async fn pr_opened_events(server: &TestServer, token: &Token, project: &str) -> Vec<Value> {
+    let scope = TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    };
+    stored_events_of_type(server, &scope, "pr.opened").await
 }
 
 fn pull_request_12(project: &str, draft: bool, ci: Option<&str>) -> Value {
@@ -150,7 +148,7 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
             "draft": true
         })]
     );
-    let opened = pr_opened_events(&server).await;
+    let opened = pr_opened_events(&server, &token, &project).await;
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0]["number"], 12);
     assert_eq!(
@@ -180,7 +178,7 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     assert_eq!(pull["title"], "Open the PR from Tenport");
     assert_eq!(pull["body"], format!("{DESCRIPTION}\n\n{CHECKS}"));
     assert_eq!(server.github.pull_writes().len(), 2);
-    assert_eq!(pr_opened_events(&server).await.len(), 1);
+    assert_eq!(pr_opened_events(&server, &token, &project).await.len(), 1);
 }
 
 #[tokio::test]

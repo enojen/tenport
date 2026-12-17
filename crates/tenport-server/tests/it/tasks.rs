@@ -9,6 +9,7 @@ use tenport_server::tasks::{CommitSha, GatePassed, TaskId, TasksEvent};
 use crate::client;
 use crate::runs::{build, project_of};
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events};
 use crate::tracker::with_clickup_tracker;
 
 const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
@@ -38,11 +39,15 @@ fn task_event(id: &str, kind: &str, project: &str) -> Value {
     })
 }
 
-async fn event_types(server: &TestServer) -> Vec<String> {
-    sqlx::query_scalar("select type from events order by rowid")
-        .fetch_all(&server.db)
-        .await
-        .unwrap()
+async fn event_types(server: &TestServer, token: &Token, project: &str) -> Vec<String> {
+    let scope = TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    };
+    let events = stored_events(server, &scope).await;
+    let types = events.iter().map(|event| event["type"].as_str().unwrap());
+    types.map(str::to_owned).collect()
 }
 
 #[tokio::test]
@@ -65,7 +70,7 @@ async fn a_member_deletes_a_task_and_a_second_delete_is_safe() {
         json!({ "project": project, "task": "TEN-301" })
     );
     assert_eq!(second.status(), StatusCode::OK);
-    let deleted = event_types(&server)
+    let deleted = event_types(&server, &token, &project)
         .await
         .into_iter()
         .filter(|kind| kind == "task.deleted")
@@ -91,7 +96,7 @@ async fn a_task_with_a_running_job_is_machine_busy() {
         "machine-busy"
     );
     assert!(
-        !event_types(&server)
+        !event_types(&server, &token, &project)
             .await
             .contains(&"task.deleted".to_owned())
     );
@@ -158,7 +163,7 @@ async fn a_client_cannot_send_task_deleted_as_an_event() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(
-        !event_types(&server)
+        !event_types(&server, &token, &project)
             .await
             .contains(&"task.deleted".to_owned())
     );
@@ -178,7 +183,11 @@ async fn a_client_cannot_send_pr_opened_as_an_event() {
     .await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(!event_types(&server).await.contains(&"pr.opened".to_owned()));
+    assert!(
+        !event_types(&server, &token, &project)
+            .await
+            .contains(&"pr.opened".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -198,7 +207,7 @@ async fn a_client_cannot_send_gate_passed_as_an_event() {
         "only Tenport writes gate.passed: send POST /tasks/{task}/gate"
     );
     assert!(
-        !event_types(&server)
+        !event_types(&server, &token, &project)
             .await
             .contains(&"gate.passed".to_owned())
     );
