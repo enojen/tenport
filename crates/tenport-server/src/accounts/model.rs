@@ -177,6 +177,7 @@ event_enum! {
         "user.added" => UserAdded(UserAdded),
         "member.added" => MemberAdded(MemberAdded),
         "token.added" => TokenAdded(TokenAdded),
+        "token.deleted" => TokenDeleted(TokenDeleted),
     }
 }
 
@@ -187,6 +188,7 @@ impl AccountsEvent {
             Self::UserAdded(added) => format!("user:{}", added.id),
             Self::MemberAdded(added) => format!("user:{}", added.user),
             Self::TokenAdded(added) => format!("user:{}", added.user),
+            Self::TokenDeleted(deleted) => format!("user:{}", deleted.user),
         }
     }
 }
@@ -218,4 +220,10 @@ pub struct TokenAdded {
     pub user: UserId,
     pub name: Name,
     pub hash: TokenHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenDeleted {
+    pub id: TokenId,
+    pub user: UserId,
 }

@@ -23,11 +23,15 @@ impl Runs {
         }
     }
 
-    pub async fn scale_down_buildkit_when_idle(
+    pub async fn scale_buildkit_to_the_check_runs(
         &self,
         db: &Db,
         now: OffsetDateTime,
     ) -> Result<bool, RunsError> {
+        if store::count_unfinished_runs_that_build_an_image(db).await? > 0 {
+            self.scale_buildkit_up_from_0().await?;
+            return Ok(false);
+        }
         if self.buildkit_is_wanted(db, now).await? {
             return Ok(false);
         }
@@ -59,15 +63,15 @@ impl Runs {
         Ok(true)
     }
 
-    pub async fn scale_down_buildkit_when_idle_every(self: Arc<Self>, db: Db, period: Duration) {
+    pub async fn scale_buildkit_to_the_check_runs_every(self: Arc<Self>, db: Db, period: Duration) {
         let mut ticks = tokio::time::interval(period);
         loop {
             ticks.tick().await;
             if let Err(error) = self
-                .scale_down_buildkit_when_idle(&db, OffsetDateTime::now_utc())
+                .scale_buildkit_to_the_check_runs(&db, OffsetDateTime::now_utc())
                 .await
             {
-                tracing::warn!(%error, "cannot scale buildkitd down");
+                tracing::warn!(%error, "cannot scale buildkitd to the check runs");
             }
         }
     }

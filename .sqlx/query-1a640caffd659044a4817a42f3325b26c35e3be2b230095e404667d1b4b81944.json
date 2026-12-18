@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from tokens where id = ? and user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1a640caffd659044a4817a42f3325b26c35e3be2b230095e404667d1b4b81944"
+}

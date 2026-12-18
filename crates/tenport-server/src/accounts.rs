@@ -12,8 +12,8 @@ use crate::name::Name;
 
 pub use model::{
     AccountsEvent, Email, EmailError, GithubLogin, GithubLoginError, MemberAdded, Membership,
-    OrganizationAdded, OrganizationId, Role, Token, TokenAdded, TokenError, TokenHash, TokenId,
-    User, UserAdded, UserId,
+    OrganizationAdded, OrganizationId, Role, Token, TokenAdded, TokenDeleted, TokenError,
+    TokenHash, TokenId, User, UserAdded, UserId,
 };
 
 const UNIQUE_GITHUB: &str = "users.github";
@@ -22,6 +22,8 @@ const UNIQUE_GITHUB: &str = "users.github";
 pub enum AccountsError {
     #[error("a user with the GitHub login {github} exists")]
     UserExists { github: GithubLogin },
+    #[error("no user has the GitHub login {github}")]
+    NoUser { github: GithubLogin },
     #[error(transparent)]
     Events(#[from] EventsError),
     #[error("cannot read accounts: {0}")]
@@ -99,6 +101,66 @@ pub async fn add_user_with_token(
     })
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct AddedToken {
+    pub user: UserId,
+    #[serde(serialize_with = "expose_token")]
+    pub token: Token,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DeletedTokens {
+    pub user: UserId,
+    pub deleted: usize,
+}
+
+pub async fn add_token(
+    db: &Db,
+    actor: Actor,
+    github: &GithubLogin,
+    name: Name,
+) -> Result<AddedToken, AccountsError> {
+    let user = require_user_with_github(db, github).await?;
+    let token = Token::random();
+    let added = TokenAdded {
+        id: TokenId::random(),
+        user: user.clone(),
+        name,
+        hash: token.hash(),
+    };
+    let event = Event::Accounts(AccountsEvent::TokenAdded(added));
+    events::append(db, actor, event).await?;
+    Ok(AddedToken { user, token })
+}
+
+pub async fn delete_tokens(
+    db: &Db,
+    actor: Actor,
+    github: &GithubLogin,
+) -> Result<DeletedTokens, AccountsError> {
+    let user = require_user_with_github(db, github).await?;
+    let ids = store::list_token_ids_of_user(db, &user).await?;
+    let events: Vec<Event> = ids
+        .into_iter()
+        .map(|id| TokenDeleted {
+            id,
+            user: user.clone(),
+        })
+        .map(|deleted| Event::Accounts(AccountsEvent::TokenDeleted(deleted)))
+        .collect();
+    let deleted = events.len();
+    events::append_all(db, actor, events).await?;
+    Ok(DeletedTokens { user, deleted })
+}
+
+async fn require_user_with_github(db: &Db, github: &GithubLogin) -> Result<UserId, AccountsError> {
+    store::find_user_id_by_github(db, github)
+        .await?
+        .ok_or_else(|| AccountsError::NoUser {
+            github: github.clone(),
+        })
+}
+
 pub async fn authenticate(db: &Db, token: &Token) -> Result<Option<User>, AccountsError> {
     Ok(store::find_user_by_token_hash(db, &token.hash()).await?)
 }
@@ -127,6 +189,7 @@ pub(crate) async fn apply(
         AccountsEvent::UserAdded(added) => store::insert_user(conn, added, stamp).await?,
         AccountsEvent::MemberAdded(added) => store::insert_membership(conn, added, stamp).await?,
         AccountsEvent::TokenAdded(added) => store::insert_token(conn, added, stamp).await?,
+        AccountsEvent::TokenDeleted(deleted) => store::delete_token(conn, deleted).await?,
     }
     Ok(())
 }
