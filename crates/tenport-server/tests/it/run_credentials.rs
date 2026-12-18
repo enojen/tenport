@@ -4,7 +4,8 @@ use tenport_server::accounts::Role;
 use tenport_server::cluster::{FakeCluster, JobName, JobPhase};
 use tenport_server::run_credentials::RunCredentialKey;
 
-use crate::runs::{build, post_run, project_of};
+use crate::client;
+use crate::runs::{build, project_of};
 use crate::server::{INJECTOR_TOKEN, RUN_CREDENTIAL_KEY, TestServer};
 
 async fn started_job(server: &TestServer) -> (JobName, String) {
@@ -12,7 +13,7 @@ async fn started_job(server: &TestServer) -> (JobName, String) {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(server, &token).await;
-    let run: Value = post_run(server, &token, &build(&project))
+    let run: Value = client::start_run(server, &token, &build(&project))
         .await
         .json()
         .await
@@ -24,13 +25,12 @@ async fn started_job(server: &TestServer) -> (JobName, String) {
 }
 
 async fn ask(server: &TestServer, token: &str, placeholder: &str, host: &str) -> Response {
-    reqwest::Client::new()
-        .post(server.url("/run-credentials"))
-        .bearer_auth(token)
-        .json(&json!({ "placeholder": placeholder, "host": host }))
-        .send()
-        .await
-        .unwrap()
+    client::run_credential(
+        server,
+        token,
+        &json!({ "placeholder": placeholder, "host": host }),
+    )
+    .await
 }
 
 #[tokio::test]

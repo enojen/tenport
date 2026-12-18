@@ -6,22 +6,15 @@ use tenport_server::events::{self, Actor, Event};
 use tenport_server::projects::ProjectId;
 use tenport_server::tasks::{CommitSha, GatePassed, TaskId, TasksEvent};
 
-use crate::runs::{build, post_run, project_of};
+use crate::client;
+use crate::runs::{build, project_of};
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events};
 use crate::tracker::with_clickup_tracker;
 
 const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const SECOND_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
 const THIRD_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f42";
-
-async fn delete_task(server: &TestServer, token: &Token, project: &str) -> Response {
-    reqwest::Client::new()
-        .delete(server.url(&format!("/tasks/TEN-301?project={project}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
-}
 
 pub(crate) async fn write_gate_passed(server: &TestServer, project: &str, sha: &str) {
     let passed = GatePassed {
@@ -36,16 +29,6 @@ pub(crate) async fn write_gate_passed(server: &TestServer, project: &str, sha: &
         .unwrap();
 }
 
-pub(crate) async fn post_events(server: &TestServer, token: &Token, body: Value) -> Response {
-    reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-}
-
 fn task_event(id: &str, kind: &str, project: &str) -> Value {
     json!({
         "id": id,
@@ -56,11 +39,15 @@ fn task_event(id: &str, kind: &str, project: &str) -> Value {
     })
 }
 
-async fn event_types(server: &TestServer) -> Vec<String> {
-    sqlx::query_scalar("select type from events order by rowid")
-        .fetch_all(&server.db)
-        .await
-        .unwrap()
+async fn event_types(server: &TestServer, token: &Token, project: &str) -> Vec<String> {
+    let scope = TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    };
+    let events = stored_events(server, &scope).await;
+    let types = events.iter().map(|event| event["type"].as_str().unwrap());
+    types.map(str::to_owned).collect()
 }
 
 #[tokio::test]
@@ -74,8 +61,8 @@ async fn a_member_deletes_a_task_and_a_second_delete_is_safe() {
         .await;
     let project = project_of(&server, &admin).await;
 
-    let first = delete_task(&server, &token, &project).await;
-    let second = delete_task(&server, &token, &project).await;
+    let first = client::delete_task(&server, &token, "TEN-301", &[("project", &project)]).await;
+    let second = client::delete_task(&server, &token, "TEN-301", &[("project", &project)]).await;
 
     assert_eq!(first.status(), StatusCode::OK);
     assert_eq!(
@@ -83,7 +70,7 @@ async fn a_member_deletes_a_task_and_a_second_delete_is_safe() {
         json!({ "project": project, "task": "TEN-301" })
     );
     assert_eq!(second.status(), StatusCode::OK);
-    let deleted = event_types(&server)
+    let deleted = event_types(&server, &token, &project)
         .await
         .into_iter()
         .filter(|kind| kind == "task.deleted")
@@ -98,10 +85,10 @@ async fn a_task_with_a_running_job_is_machine_busy() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    let run = post_run(&server, &token, &build(&project)).await;
+    let run = client::start_run(&server, &token, &build(&project)).await;
     assert_eq!(run.status(), StatusCode::CREATED);
 
-    let response = delete_task(&server, &token, &project).await;
+    let response = client::delete_task(&server, &token, "TEN-301", &[("project", &project)]).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
@@ -109,7 +96,7 @@ async fn a_task_with_a_running_job_is_machine_busy() {
         "machine-busy"
     );
     assert!(
-        !event_types(&server)
+        !event_types(&server, &token, &project)
             .await
             .contains(&"task.deleted".to_owned())
     );
@@ -126,7 +113,8 @@ async fn a_user_of_another_organization_is_forbidden() {
         .await;
     let project = project_of(&server, &token).await;
 
-    let response = delete_task(&server, &stranger, &project).await;
+    let response =
+        client::delete_task(&server, &stranger, "TEN-301", &[("project", &project)]).await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
@@ -138,19 +126,19 @@ async fn a_deleted_task_can_start_again() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    let started = post_events(
+    let started = client::record_events(
         &server,
         &token,
-        json!([task_event(FIRST_ID, "task.started", &project)]),
+        &json!([task_event(FIRST_ID, "task.started", &project)]),
     )
     .await;
     assert_eq!(started.status(), StatusCode::OK);
 
-    delete_task(&server, &token, &project).await;
-    let again = post_events(
+    client::delete_task(&server, &token, "TEN-301", &[("project", &project)]).await;
+    let again = client::record_events(
         &server,
         &token,
-        json!([task_event(SECOND_ID, "task.started", &project)]),
+        &json!([task_event(SECOND_ID, "task.started", &project)]),
     )
     .await;
 
@@ -166,16 +154,16 @@ async fn a_client_cannot_send_task_deleted_as_an_event() {
         .await;
     let project = project_of(&server, &token).await;
 
-    let response = post_events(
+    let response = client::record_events(
         &server,
         &token,
-        json!([task_event(THIRD_ID, "task.deleted", &project)]),
+        &json!([task_event(THIRD_ID, "task.deleted", &project)]),
     )
     .await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(
-        !event_types(&server)
+        !event_types(&server, &token, &project)
             .await
             .contains(&"task.deleted".to_owned())
     );
@@ -187,15 +175,19 @@ async fn a_client_cannot_send_pr_opened_as_an_event() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
 
-    let response = post_events(
+    let response = client::record_events(
         &server,
         &token,
-        json!([task_event(THIRD_ID, "pr.opened", &project)]),
+        &json!([task_event(THIRD_ID, "pr.opened", &project)]),
     )
     .await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(!event_types(&server).await.contains(&"pr.opened".to_owned()));
+    assert!(
+        !event_types(&server, &token, &project)
+            .await
+            .contains(&"pr.opened".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -206,7 +198,7 @@ async fn a_client_cannot_send_gate_passed_as_an_event() {
     let mut passed = task_event(THIRD_ID, "gate.passed", &project);
     passed["sha"] = json!(HEAD);
 
-    let response = post_events(&server, &token, json!([passed])).await;
+    let response = client::record_events(&server, &token, &json!([passed])).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let problem: Value = response.json().await.unwrap();
@@ -215,7 +207,7 @@ async fn a_client_cannot_send_gate_passed_as_an_event() {
         "only Tenport writes gate.passed: send POST /tasks/{task}/gate"
     );
     assert!(
-        !event_types(&server)
+        !event_types(&server, &token, &project)
             .await
             .contains(&"gate.passed".to_owned())
     );
@@ -230,7 +222,7 @@ async fn a_task_started_with_a_branch_and_a_base_stores_them() {
     started["branch"] = json!("TEN-301");
     started["base"] = json!("main");
 
-    let response = post_events(&server, &token, json!([started])).await;
+    let response = client::record_events(&server, &token, &json!([started])).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let stored: (Option<String>, Option<String>) =
@@ -275,7 +267,7 @@ async fn a_task_started_again_takes_a_new_branch_and_keeps_it_when_none_is_sent(
         started_on(&event_id(3), &project, Some("branch-b")),
     ]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
     assert_eq!(branch_and_base(&server).await, some_pair("branch-b"));
@@ -285,7 +277,7 @@ async fn a_task_started_again_takes_a_new_branch_and_keeps_it_when_none_is_sent(
         started_on(&event_id(5), &project, None),
     ]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
     assert_eq!(branch_and_base(&server).await, some_pair("branch-b"));
@@ -293,15 +285,6 @@ async fn a_task_started_again_takes_a_new_branch_and_keeps_it_when_none_is_sent(
 
 fn event_id(n: usize) -> String {
     format!("019a8f2e-7c4b-7d21-9a3e-{n:012}")
-}
-
-async fn list_task_events(server: &TestServer, token: &Token, task: &str, query: &str) -> Response {
-    reqwest::Client::new()
-        .get(server.url(&format!("/tasks/{task}/events?{query}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
 }
 
 fn task_started_of(id: &str, project: &str, task: &str) -> Value {
@@ -348,7 +331,7 @@ async fn three_events_of_ten_301(server: &TestServer, token: &Token, project: &s
         task_event(SECOND_ID, "task.closed", project),
         task_event(THIRD_ID, "task.started", project),
     ]);
-    let response = post_events(server, token, body).await;
+    let response = client::record_events(server, token, &body).await;
     assert_eq!(response.status(), StatusCode::OK);
 }
 
@@ -359,8 +342,8 @@ async fn events_after(
     project: &str,
     after: &str,
 ) -> Value {
-    let query = format!("project={project}&after={after}");
-    let response = list_task_events(server, token, task, &query).await;
+    let query = [("project", project), ("after", after)];
+    let response = client::list_task_events(server, token, task, &query).await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
 }
@@ -374,7 +357,7 @@ async fn the_events_of_a_task_come_by_position_and_only_of_that_task() {
     three_events_of_ten_301(&server, &token, &project).await;
 
     let response =
-        list_task_events(&server, &token, "TEN-301", &format!("project={project}")).await;
+        client::list_task_events(&server, &token, "TEN-301", &[("project", &project)]).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.headers().get(LINK).is_none());
@@ -387,7 +370,7 @@ async fn the_events_of_a_task_come_by_position_and_only_of_that_task() {
             item(3, THIRD_ID, "task.started"),
         ]
     );
-    assert_eq!(events[0]["project"], project.as_str());
+    assert_eq!(events[0]["project"], project);
     assert_eq!(events[0]["task"], "TEN-301");
     assert_eq!(events[0]["at"], "2026-11-18T10:00:00Z");
 }
@@ -420,12 +403,12 @@ async fn a_late_event_with_an_older_id_comes_after_the_last_position_seen() {
         task_event(FIRST_ID, "task.started", &project),
         task_event(THIRD_ID, "task.closed", &project),
     ]);
-    post_events(&server, &token, body).await;
+    client::record_events(&server, &token, &body).await;
     let seen = events_after(&server, &token, "TEN-301", &project, "0").await;
     let last_seen = seen[1]["position"].as_i64().unwrap();
 
     let late = json!([task_event(SECOND_ID, "task.started", &project)]);
-    post_events(&server, &token, late).await;
+    client::record_events(&server, &token, &late).await;
     let newer = events_after(&server, &token, "TEN-301", &project, &last_seen.to_string()).await;
 
     assert_eq!(listed(&newer), [item(3, SECOND_ID, "task.started")]);
@@ -438,21 +421,16 @@ async fn the_events_of_a_task_come_in_pages() {
     let project = project_of(&server, &token).await;
     three_events_of_ten_301(&server, &token, &project).await;
 
-    let first = list_task_events(
+    let first = client::list_task_events(
         &server,
         &token,
         "TEN-301",
-        &format!("project={project}&limit=2"),
+        &[("project", &project), ("limit", "2")],
     )
     .await;
     let next = next_page(&first).unwrap();
     let first_events: Value = first.json().await.unwrap();
-    let second = reqwest::Client::new()
-        .get(server.url(&next))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap();
+    let second = client::follow_link(&server, &token, &next).await;
 
     assert!(next.ends_with("after=2"), "{next}");
     assert_eq!(
@@ -476,11 +454,11 @@ async fn after_a_position_gives_only_the_later_events() {
 
     let later = events_after(&server, &token, "TEN-301", &project, "1").await;
     let none = events_after(&server, &token, "TEN-301", &project, "3").await;
-    let wrong = list_task_events(
+    let wrong = client::list_task_events(
         &server,
         &token,
         "TEN-301",
-        &format!("project={project}&after={FIRST_ID}"),
+        &[("project", &project), ("after", FIRST_ID)],
     )
     .await;
 
@@ -504,7 +482,7 @@ async fn a_user_of_another_organization_cannot_read_the_events_of_a_task() {
     three_events_of_ten_301(&server, &token, &project).await;
 
     let response =
-        list_task_events(&server, &stranger, "TEN-301", &format!("project={project}")).await;
+        client::list_task_events(&server, &stranger, "TEN-301", &[("project", &project)]).await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
@@ -519,11 +497,11 @@ async fn a_card_expired_is_stored_and_listed_with_its_card_and_seconds() {
     expired["card"] = json!("019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f50");
     expired["seconds"] = json!(1800);
 
-    let posted = post_events(&server, &token, json!([expired])).await;
+    let posted = client::record_events(&server, &token, &json!([expired])).await;
     assert_eq!(posted.status(), StatusCode::OK);
 
     let response =
-        list_task_events(&server, &token, "TEN-301", &format!("project={project}")).await;
+        client::list_task_events(&server, &token, "TEN-301", &[("project", &project)]).await;
     assert_eq!(response.status(), StatusCode::OK);
     let events: Value = response.json().await.unwrap();
     assert_eq!(listed(&events), [item(1, FIRST_ID, "card.expired")]);
@@ -552,16 +530,11 @@ async fn runs_on_after_start(started_extra: Value) -> (StatusCode, Option<String
         .as_object_mut()
         .unwrap()
         .extend(started_extra.as_object().unwrap().clone());
-    let posted = post_events(&server, &admin, json!([started])).await;
+    let posted = client::record_events(&server, &admin, &json!([started])).await;
     if posted.status() != StatusCode::OK {
         return (posted.status(), None);
     }
-    let read = crate::runs::get(
-        &server,
-        &admin,
-        &format!("/tasks/86c1abcde?project={project}"),
-    )
-    .await;
+    let read = client::read_task(&server, &admin, "86c1abcde", &[("project", &project)]).await;
     let body: Value = read.json().await.unwrap();
     (StatusCode::OK, body["runs_on"].as_str().map(str::to_owned))
 }
@@ -585,15 +558,6 @@ async fn a_task_started_with_an_unknown_runs_on_is_refused() {
 }
 
 const HEAD: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
-async fn fold_task(server: &TestServer, token: &Token, query: &str) -> Response {
-    reqwest::Client::new()
-        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
-}
 
 fn task_event_with(id: &str, kind: &str, project: &str, fields: Value) -> Value {
     let mut event = task_event(id, kind, project);
@@ -623,7 +587,9 @@ async fn the_state_of_a_task_is_the_fold_of_its_events_with_the_next_step_and_th
         ),
     ]);
     assert_eq!(
-        post_events(&server, &token, before_gate).await.status(),
+        client::record_events(&server, &token, &before_gate)
+            .await
+            .status(),
         StatusCode::OK
     );
     write_gate_passed(&server, &project, HEAD).await;
@@ -643,12 +609,17 @@ async fn the_state_of_a_task_is_the_fold_of_its_events_with_the_next_step_and_th
         ),
     ]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
 
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
-    let response = fold_task(&server, &token, &query).await;
+    let query = [
+        ("project", &project[..]),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(&server, &token, "TEN-301", &query).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let folded: Value = response.json().await.unwrap();
@@ -672,8 +643,13 @@ async fn the_state_of_a_task_needs_a_commit_sha_as_head() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
 
-    let query = format!("project={project}&head=main&clean=true&full_checks=true");
-    let response = fold_task(&server, &token, &query).await;
+    let query = [
+        ("project", &project[..]),
+        ("head", "main"),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(&server, &token, "TEN-301", &query).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -690,12 +666,17 @@ async fn the_state_of_a_task_gives_the_behaviours_of_the_intent_without_a_proof(
         task_event_with(&event_id(2), "proof.recorded", &project, proof),
     ]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
 
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
-    let folded: Value = fold_task(&server, &token, &query)
+    let query = [
+        ("project", &project[..]),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let folded: Value = client::fold_task(&server, &token, "TEN-301", &query)
         .await
         .json()
         .await
@@ -706,8 +687,12 @@ async fn the_state_of_a_task_gives_the_behaviours_of_the_intent_without_a_proof(
 
 const OTHER_HEAD: &str = "1111111111111111111111111111111111111111";
 
-async fn folded_json(server: &TestServer, token: &Token, query: &str) -> Value {
-    fold_task(server, token, query).await.json().await.unwrap()
+async fn folded_json(server: &TestServer, token: &Token, query: &[(&str, &str)]) -> Value {
+    client::fold_task(server, token, "TEN-301", query)
+        .await
+        .json()
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -724,26 +709,36 @@ async fn the_state_without_a_head_uses_the_head_of_the_last_event_that_has_one()
         task_event_with(&event_id(3), "card.opened", &project, card),
     ]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
 
     let without_head = folded_json(
         &server,
         &token,
-        &format!("project={project}&full_checks=true"),
+        &[("project", &project), ("full_checks", "true")],
     )
     .await;
     let at_head = folded_json(
         &server,
         &token,
-        &format!("project={project}&head={HEAD}&clean=true&full_checks=true"),
+        &[
+            ("project", &project),
+            ("head", HEAD),
+            ("clean", "true"),
+            ("full_checks", "true"),
+        ],
     )
     .await;
     let at_other_head = folded_json(
         &server,
         &token,
-        &format!("project={project}&head={OTHER_HEAD}&clean=true&full_checks=true"),
+        &[
+            ("project", &project),
+            ("head", OTHER_HEAD),
+            ("clean", "true"),
+            ("full_checks", "true"),
+        ],
     )
     .await;
 
@@ -764,14 +759,15 @@ async fn the_state_without_any_head_gives_the_step_and_misses_the_check_and_the_
         check
     )]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
 
-    let response = fold_task(
+    let response = client::fold_task(
         &server,
         &token,
-        &format!("project={project}&full_checks=true"),
+        "TEN-301",
+        &[("project", &project), ("full_checks", "true")],
     )
     .await;
 
@@ -791,8 +787,12 @@ async fn the_state_with_a_head_and_no_clean_is_refused() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
 
-    let query = format!("project={project}&head={HEAD}&full_checks=true");
-    let response = fold_task(&server, &token, &query).await;
+    let query = [
+        ("project", &project[..]),
+        ("head", HEAD),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(&server, &token, "TEN-301", &query).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -804,20 +804,15 @@ async fn a_user_of_another_organization_may_not_read_the_state_of_a_task() {
     let stranger = server.add_user("Other", "veli", Role::Admin).await;
     let project = project_of(&server, &token).await;
 
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
-    let response = fold_task(&server, &stranger, &query).await;
+    let query = [
+        ("project", &project[..]),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(&server, &stranger, "TEN-301", &query).await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-}
-
-async fn pass_gate(server: &TestServer, token: &Token, project: &str, body: Value) -> Response {
-    reqwest::Client::new()
-        .post(server.url(&format!("/tasks/TEN-301/gate?project={project}")))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
 }
 
 fn ready_for_the_gate(project: &str) -> Value {
@@ -854,11 +849,12 @@ async fn a_gate_with_every_record_writes_gate_passed_and_answers_the_next_step_a
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
-    let posted = post_events(&server, &token, ready_for_the_gate(&project)).await;
+    let posted = client::record_events(&server, &token, &ready_for_the_gate(&project)).await;
     assert_eq!(posted.status(), StatusCode::OK);
 
     let body = json!({ "head": HEAD, "clean": true, "full_checks": true });
-    let response = pass_gate(&server, &token, &project, body).await;
+    let response =
+        client::pass_gate(&server, &token, "TEN-301", &[("project", &project)], &body).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let passed: Value = response.json().await.unwrap();
@@ -866,8 +862,13 @@ async fn a_gate_with_every_record_writes_gate_passed_and_answers_the_next_step_a
     assert_eq!(passed["step"], json!("check"));
     assert_eq!(passed["sha"], json!(HEAD));
     assert_eq!(passed["state"]["gates"], json!([HEAD]));
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
-    let folded: Value = fold_task(&server, &token, &query)
+    let query = [
+        ("project", &project[..]),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let folded: Value = client::fold_task(&server, &token, "TEN-301", &query)
         .await
         .json()
         .await
@@ -889,12 +890,13 @@ async fn a_gate_with_a_gap_is_refused_with_the_missing_gaps_and_the_unproved_beh
         intent
     )]);
     assert_eq!(
-        post_events(&server, &token, body).await.status(),
+        client::record_events(&server, &token, &body).await.status(),
         StatusCode::OK
     );
 
     let body = json!({ "head": HEAD, "clean": false, "full_checks": true });
-    let response = pass_gate(&server, &token, &project, body).await;
+    let response =
+        client::pass_gate(&server, &token, "TEN-301", &[("project", &project)], &body).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let problem: Value = response.json().await.unwrap();
@@ -910,8 +912,13 @@ async fn a_gate_with_a_gap_is_refused_with_the_missing_gaps_and_the_unproved_beh
             "the gate refuses TEN-301: missing proof (\"b1\", \"a cancel sends no mail\"), clean-worktree, fast-check, review, try"
         )
     );
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
-    let folded: Value = fold_task(&server, &token, &query)
+    let query = [
+        ("project", &project[..]),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let folded: Value = client::fold_task(&server, &token, "TEN-301", &query)
         .await
         .json()
         .await
@@ -927,18 +934,20 @@ async fn a_user_of_another_organization_may_not_pass_the_gate_of_a_task() {
     let project = project_of(&server, &token).await;
 
     let body = json!({ "head": HEAD, "clean": true, "full_checks": true });
-    let response = pass_gate(&server, &stranger, &project, body).await;
+    let response = client::pass_gate(
+        &server,
+        &stranger,
+        "TEN-301",
+        &[("project", &project)],
+        &body,
+    )
+    .await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 async fn read_clickup_task(server: &TestServer, token: &Token, project: &str) -> Value {
-    let read = crate::runs::get(
-        server,
-        token,
-        &format!("/tasks/86c1abcde?project={project}"),
-    )
-    .await;
+    let read = client::read_task(server, token, "86c1abcde", &[("project", project)]).await;
     assert_eq!(read.status(), StatusCode::OK);
     read.json().await.unwrap()
 }
@@ -976,14 +985,14 @@ async fn a_task_gives_its_base_and_whether_it_is_in_progress() {
         &project,
         json!({ "branch": "86c1abcde", "base": "main" }),
     );
-    let posted = post_events(&server, &admin, json!([started])).await;
+    let posted = client::record_events(&server, &admin, &json!([started])).await;
     assert_eq!(posted.status(), StatusCode::OK);
     let in_progress = read_clickup_task(&server, &admin, &project).await;
     assert_eq!(in_progress["base"], json!("main"));
     assert_eq!(in_progress["in_progress"], json!(true));
 
     let closed = clickup_task_event(2, "task.closed", &project, json!({}));
-    let posted = post_events(&server, &admin, json!([closed])).await;
+    let posted = client::record_events(&server, &admin, &json!([closed])).await;
     assert_eq!(posted.status(), StatusCode::OK);
     let after_close = read_clickup_task(&server, &admin, &project).await;
     assert_eq!(after_close["base"], json!("main"));
@@ -997,11 +1006,13 @@ async fn a_second_start_of_a_task_in_progress_is_task_in_progress_with_its_branc
     let project = project_of(&server, &token).await;
     let first = json!([started_on(&event_id(1), &project, Some("TEN-301"))]);
     assert_eq!(
-        post_events(&server, &token, first.clone()).await.status(),
+        client::record_events(&server, &token, &first.clone())
+            .await
+            .status(),
         StatusCode::OK
     );
 
-    let again = post_events(&server, &token, first).await;
+    let again = client::record_events(&server, &token, &first).await;
     assert_eq!(again.status(), StatusCode::OK);
     assert_eq!(
         again.json::<Value>().await.unwrap(),
@@ -1009,7 +1020,7 @@ async fn a_second_start_of_a_task_in_progress_is_task_in_progress_with_its_branc
     );
 
     let second = json!([started_on(&event_id(2), &project, Some("TEN-301-again"))]);
-    let response = post_events(&server, &token, second).await;
+    let response = client::record_events(&server, &token, &second).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let problem: Value = response.json().await.unwrap();
@@ -1044,10 +1055,15 @@ async fn last_check_of(server: &TestServer, token: &Token, project: &str, checks
         raw
     )]);
     assert_eq!(
-        post_events(server, token, body).await.status(),
+        client::record_events(server, token, &body).await.status(),
         StatusCode::OK
     );
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let query = [
+        ("project", project),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
     folded_json(server, token, &query).await["state"]["last_check"].clone()
 }
 
@@ -1124,7 +1140,7 @@ async fn a_raw_check_output_over_64_kib_is_refused() {
         raw
     )]);
 
-    let response = post_events(&server, &token, body).await;
+    let response = client::record_events(&server, &token, &body).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -1143,10 +1159,15 @@ async fn review_of_message(
         raw
     )]);
     assert_eq!(
-        post_events(server, token, body).await.status(),
+        client::record_events(server, token, &body).await.status(),
         StatusCode::OK
     );
-    let query = format!("project={project}&head={HEAD}&clean=true&full_checks=true");
+    let query = [
+        ("project", project),
+        ("head", HEAD),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
     folded_json(server, token, &query).await["state"]["reviews"][0].clone()
 }
 

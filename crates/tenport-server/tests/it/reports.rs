@@ -2,20 +2,11 @@ use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
-use crate::runs::{get, project_of};
+use crate::client;
+use crate::runs::project_of;
 use crate::server::TestServer;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
-async fn post(server: &TestServer, token: &Token, path: &str, body: Value) -> Response {
-    reqwest::Client::new()
-        .post(server.url(path))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-}
 
 fn new_report(project: &str) -> Value {
     json!({
@@ -34,26 +25,15 @@ fn new_report(project: &str) -> Value {
 }
 
 async fn file_report(server: &TestServer, token: &Token, body: Value) -> String {
-    let response = post(server, token, "/reports", body).await;
+    let response = client::file_report(server, token, &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let report: Value = response.json().await.unwrap();
     report["id"].as_str().unwrap().to_owned()
 }
 
 async fn dismiss(server: &TestServer, token: &Token, report: &str) -> Response {
-    let path = format!("/reports/{report}/dismiss");
     let reason = json!({ "reason": "The evidence shows a network error, not a bug" });
-    post(server, token, &path, reason).await
-}
-
-async fn open_issue(server: &TestServer, token: &Token, report: &str) -> Response {
-    let path = format!("/reports/{report}/issue");
-    reqwest::Client::new()
-        .post(server.url(&path))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
+    client::dismiss_report(server, token, report, &reason).await
 }
 
 #[tokio::test]
@@ -62,7 +42,7 @@ async fn a_filed_report_waits_and_sends_nothing_to_github() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &admin).await;
 
-    let response = post(&server, &admin, "/reports", new_report(&project)).await;
+    let response = client::file_report(&server, &admin, &new_report(&project)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     let report: Value = response.json().await.unwrap();
@@ -73,12 +53,7 @@ async fn a_filed_report_waits_and_sends_nothing_to_github() {
     );
     assert_eq!(report["project"], json!(project));
     assert_eq!(report["issue_url"], Value::Null);
-    let read = get(
-        &server,
-        &admin,
-        &format!("/reports/{}", report["id"].as_str().unwrap()),
-    )
-    .await;
+    let read = client::read_report(&server, &admin, report["id"].as_str().unwrap()).await;
     assert_eq!(read.json::<Value>().await.unwrap(), report);
     assert!(server.github.created_issues().is_empty());
     assert!(server.github.mints().is_empty());
@@ -91,7 +66,7 @@ async fn a_report_with_empty_evidence_is_a_bad_request() {
     let mut body = new_report(&project_of(&server, &admin).await);
     body["evidence"] = json!("  \n ");
 
-    let response = post(&server, &admin, "/reports", body).await;
+    let response = client::file_report(&server, &admin, &body).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -108,12 +83,16 @@ async fn reports_are_listed_by_state() {
         StatusCode::OK
     );
 
-    let new: Vec<Value> = get(&server, &admin, "/reports?state=new")
+    let new: Vec<Value> = client::list_reports(&server, &admin, &[("state", "new")])
         .await
         .json()
         .await
         .unwrap();
-    let all: Vec<Value> = get(&server, &admin, "/reports").await.json().await.unwrap();
+    let all: Vec<Value> = client::list_reports(&server, &admin, &[])
+        .await
+        .json()
+        .await
+        .unwrap();
 
     let ids = |reports: &[Value]| -> Vec<String> {
         reports
@@ -133,7 +112,7 @@ async fn an_opened_report_is_an_issue_with_the_house_body_and_no_project() {
     server.github.install("enojen/tenbox");
     let report = file_report(&server, &admin, new_report(&project)).await;
 
-    let response = open_issue(&server, &admin, &report).await;
+    let response = client::open_issue(&server, &admin, &report).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let opened: Value = response.json().await.unwrap();
@@ -183,7 +162,7 @@ async fn a_dismissed_report_keeps_its_reason_and_cannot_be_opened() {
         dismissed["reason"],
         "The evidence shows a network error, not a bug"
     );
-    let opened = open_issue(&server, &admin, &report).await;
+    let opened = client::open_issue(&server, &admin, &report).await;
     assert_eq!(opened.status(), StatusCode::CONFLICT);
     assert_eq!(
         dismiss(&server, &admin, &report).await.status(),
@@ -203,8 +182,8 @@ async fn a_dismissal_needs_a_reason() {
     )
     .await;
 
-    let path = format!("/reports/{report}/dismiss");
-    let response = post(&server, &admin, &path, json!({ "reason": " " })).await;
+    let response =
+        client::dismiss_report(&server, &admin, &report, &json!({ "reason": " " })).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -219,7 +198,7 @@ async fn only_an_admin_opens_or_dismisses_a_report() {
     let report = file_report(&server, &agent, new_report(&project)).await;
 
     assert_eq!(
-        open_issue(&server, &agent, &report).await.status(),
+        client::open_issue(&server, &agent, &report).await.status(),
         StatusCode::FORBIDDEN
     );
     assert_eq!(
@@ -237,12 +216,12 @@ async fn a_report_of_a_project_is_hidden_from_other_organizations() {
     let project = project_of(&server, &admin).await;
     let report = file_report(&server, &admin, new_report(&project)).await;
 
-    let read = get(&server, &stranger, &format!("/reports/{report}")).await;
-    let filed = post(&server, &stranger, "/reports", new_report(&project)).await;
+    let read = client::read_report(&server, &stranger, &report).await;
+    let filed = client::file_report(&server, &stranger, &new_report(&project)).await;
 
     assert_eq!(read.status(), StatusCode::NOT_FOUND);
     assert_eq!(filed.status(), StatusCode::FORBIDDEN);
-    let listed: Vec<Value> = get(&server, &stranger, "/reports")
+    let listed: Vec<Value> = client::list_reports(&server, &stranger, &[])
         .await
         .json()
         .await
@@ -259,7 +238,7 @@ async fn a_report_without_a_project_is_seen_by_every_user() {
     body.as_object_mut().unwrap().remove("project");
     let report = file_report(&server, &other, body).await;
 
-    let read = get(&server, &admin, &format!("/reports/{report}")).await;
+    let read = client::read_report(&server, &admin, &report).await;
 
     assert_eq!(read.status(), StatusCode::OK);
 }
@@ -273,10 +252,14 @@ async fn a_client_cannot_send_a_report_event() {
     filed["id"] = json!("019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40");
     filed["at"] = json!("2026-12-05T10:00:00Z");
 
-    let response = post(&server, &admin, "/events", json!([filed])).await;
+    let response = client::record_events(&server, &admin, &json!([filed])).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let listed: Vec<Value> = get(&server, &admin, "/reports").await.json().await.unwrap();
+    let listed: Vec<Value> = client::list_reports(&server, &admin, &[])
+        .await
+        .json()
+        .await
+        .unwrap();
     assert!(listed.is_empty());
 }
 
@@ -289,8 +272,8 @@ async fn a_report_opened_twice_at_the_same_time_is_one_issue() {
     let report = file_report(&server, &admin, new_report(&project)).await;
 
     let (first, second) = tokio::join!(
-        open_issue(&server, &admin, &report),
-        open_issue(&server, &admin, &report)
+        client::open_issue(&server, &admin, &report),
+        client::open_issue(&server, &admin, &report)
     );
 
     let mut statuses = [first.status(), second.status()];

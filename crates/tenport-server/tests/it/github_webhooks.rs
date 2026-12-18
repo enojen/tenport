@@ -3,40 +3,21 @@ use ring::hmac;
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
+use crate::client;
 use crate::pull_requests::{
-    HEAD, MERGE_COMMIT, NEW_HEAD, REPO, post_pull_request, task_with_checks,
-    task_with_checks_and_no_ci, wanted,
+    HEAD, MERGE_COMMIT, NEW_HEAD, REPO, task_with_checks, task_with_checks_and_no_ci, wanted,
 };
-use crate::runs::get;
 use crate::server::{GITHUB_WEBHOOK_SECRET, TestServer};
+use crate::stored_events::{TaskScope, stored_events, stored_events_of_type};
 
 fn signature(secret: &str, body: &[u8]) -> String {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
     format!("sha256={}", hex::encode(hmac::sign(&key, body).as_ref()))
 }
 
-async fn post_webhook_signed(
-    server: &TestServer,
-    event: &str,
-    payload: &Value,
-    signature: Option<String>,
-) -> Response {
-    let body = payload.to_string();
-    let mut request = reqwest::Client::new()
-        .post(server.url("/github/webhook"))
-        .header("content-type", "application/json")
-        .header("x-github-event", event)
-        .header("x-github-delivery", "72d3162e-cc78-11e3-81ab-4c9367dc0958")
-        .body(body);
-    if let Some(signature) = signature {
-        request = request.header("x-hub-signature-256", signature);
-    }
-    request.send().await.unwrap()
-}
-
 pub async fn post_webhook(server: &TestServer, event: &str, payload: &Value) -> Response {
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
-    let response = post_webhook_signed(server, event, payload, Some(signed)).await;
+    let response = client::receive_github_webhook(server, event, Some(&signed), payload).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     response
 }
@@ -68,26 +49,25 @@ fn check_run(status: &str, conclusion: Option<&str>) -> Value {
 
 async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, None).await;
-    let response = post_pull_request(server, token, wanted(&project, false)).await;
+    let response = client::open_pull_request(server, token, &wanted(&project, false)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     project
 }
 
-pub async fn events_of_type(server: &TestServer, kind: &str) -> Vec<Value> {
-    let bodies: Vec<String> =
-        sqlx::query_scalar("select body from events where type = ? order by rowid")
-            .bind(kind)
-            .fetch_all(&server.db)
-            .await
-            .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
+pub fn ten_301<'a>(token: &'a Token, project: &'a str) -> TaskScope<'a> {
+    TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    }
 }
 
-pub async fn pr_changes_with(server: &TestServer, field: &str) -> Vec<Value> {
-    events_of_type(server, "pr.changed")
+pub async fn pr_changes_with(
+    server: &TestServer,
+    scope: &TaskScope<'_>,
+    field: &str,
+) -> Vec<Value> {
+    stored_events_of_type(server, scope, "pr.changed")
         .await
         .into_iter()
         .filter(|event| event.get(field).is_some())
@@ -102,9 +82,13 @@ async fn actors_of_type(server: &TestServer, kind: &str) -> Vec<String> {
         .unwrap()
 }
 
-async fn wait_for_commit_statuses_written(server: &TestServer, count: usize) {
+async fn wait_for_commit_statuses_written(
+    server: &TestServer,
+    scope: &TaskScope<'_>,
+    count: usize,
+) {
     for _ in 0..200 {
-        if events_of_type(server, "task.commit_status_written")
+        if stored_events_of_type(server, scope, "task.commit_status_written")
             .await
             .len()
             >= count
@@ -116,19 +100,15 @@ async fn wait_for_commit_statuses_written(server: &TestServer, count: usize) {
     panic!("the commit statuses were not written");
 }
 
-async fn count_events(server: &TestServer) -> i64 {
-    sqlx::query_scalar("select count(*) from events")
-        .fetch_one(&server.db)
-        .await
-        .unwrap()
-}
-
-async fn stored_pull_request_12(server: &TestServer, project: &str) -> (String, Option<String>) {
-    sqlx::query_as("select state, ci from pull_requests where project_id = ? and number = 12")
-        .bind(project)
-        .fetch_one(&server.db)
-        .await
-        .unwrap()
+async fn stored_pull_request_12(
+    server: &TestServer,
+    token: &Token,
+    project: &str,
+) -> (String, Option<String>) {
+    let response = client::find_pull_request(server, token, "12", &[("project", project)]).await;
+    let read: Value = response.json().await.unwrap();
+    let ci = read["ci"].as_str().map(str::to_owned);
+    (read["state"].as_str().unwrap().to_owned(), ci)
 }
 
 fn ci_finished(project: &str, sha: &str, ci: &str) -> Value {
@@ -148,8 +128,8 @@ async fn a_webhook_with_a_bad_or_missing_signature_is_unauthorized() {
     let payload = json!({ "zen": "Keep it logically awesome." });
     let wrong = signature("another secret", payload.to_string().as_bytes());
 
-    let bad = post_webhook_signed(&server, "ping", &payload, Some(wrong)).await;
-    let missing = post_webhook_signed(&server, "ping", &payload, None).await;
+    let bad = client::receive_github_webhook(&server, "ping", Some(&wrong), &payload).await;
+    let missing = client::receive_github_webhook(&server, "ping", None, &payload).await;
 
     assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
@@ -173,7 +153,7 @@ async fn without_a_webhook_secret_the_route_is_not_found() {
     let payload = json!({ "zen": "Keep it logically awesome." });
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
 
-    let response = post_webhook_signed(&server, "ping", &payload, Some(signed)).await;
+    let response = client::receive_github_webhook(&server, "ping", Some(&signed), &payload).await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
@@ -190,7 +170,7 @@ async fn a_merged_pull_request_writes_the_merge_once() {
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        pr_changes_with(&server, "merge_commit_sha").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha").await,
         vec![json!({
             "type": "pr.changed",
             "project": project,
@@ -214,10 +194,10 @@ async fn a_squash_merge_has_the_head_outside_the_base() {
 
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
-    let merged = pr_changes_with(&server, "merge_commit_sha").await;
+    let merged = pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha").await;
     assert_eq!(merged[0]["head_in_base"], false);
     assert_eq!(
-        stored_pull_request_12(&server, &project).await.0,
+        stored_pull_request_12(&server, &token, &project).await.0,
         "merged".to_owned()
     );
 }
@@ -233,18 +213,18 @@ async fn a_close_without_merge_writes_the_close_once() {
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        pr_changes_with(&server, "state").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "state").await,
         vec![
             json!({ "type": "pr.changed", "project": project, "task": "TEN-301", "number": 12, "state": "closed" })
         ]
     );
     assert!(
-        pr_changes_with(&server, "merge_commit_sha")
+        pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha")
             .await
             .is_empty()
     );
     assert_eq!(
-        stored_pull_request_12(&server, &project).await.0,
+        stored_pull_request_12(&server, &token, &project).await.0,
         "closed".to_owned()
     );
 }
@@ -271,7 +251,7 @@ async fn a_draft_marked_ready_on_github_and_back_writes_both_events() {
     .await;
 
     assert_eq!(
-        pr_changes_with(&server, "draft").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "draft").await,
         vec![
             json!({ "type": "pr.changed", "project": project, "task": "TEN-301", "number": 12, "draft": false }),
             json!({ "type": "pr.changed", "project": project, "task": "TEN-301", "number": 12, "draft": true })
@@ -297,11 +277,11 @@ async fn a_merge_with_a_finished_ci_records_the_ci() {
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        pr_changes_with(&server, "ci").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "ci").await,
         vec![ci_finished(&project, HEAD, "pass")]
     );
     assert_eq!(
-        stored_pull_request_12(&server, &project).await,
+        stored_pull_request_12(&server, &token, &project).await,
         ("merged".to_owned(), Some("pass".to_owned()))
     );
 }
@@ -321,7 +301,7 @@ async fn a_new_push_writes_the_new_head_and_waits_for_the_expected_ci() {
     .await;
 
     assert_eq!(
-        pr_changes_with(&server, "head_sha").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "head_sha").await,
         vec![json!({
             "type": "pr.changed",
             "project": project,
@@ -330,9 +310,13 @@ async fn a_new_push_writes_the_new_head_and_waits_for_the_expected_ci() {
             "head_sha": NEW_HEAD
         })]
     );
-    assert!(pr_changes_with(&server, "ci").await.is_empty());
+    assert!(
+        pr_changes_with(&server, &ten_301(&token, &project), "ci")
+            .await
+            .is_empty()
+    );
     assert_eq!(
-        stored_pull_request_12(&server, &project).await,
+        stored_pull_request_12(&server, &token, &project).await,
         ("open".to_owned(), Some("pending".to_owned()))
     );
 }
@@ -350,7 +334,7 @@ async fn a_completed_check_run_writes_the_ci_pass() {
     post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
 
     assert_eq!(
-        pr_changes_with(&server, "ci").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "ci").await,
         vec![ci_finished(&project, HEAD, "pass")]
     );
     assert_eq!(actors_of_type(&server, "pr.changed").await, vec!["server"]);
@@ -360,7 +344,7 @@ async fn a_completed_check_run_writes_the_ci_pass() {
 async fn a_check_run_with_other_checks_still_running_writes_nothing() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    opened_pull_request(&server, &token).await;
+    let project = opened_pull_request(&server, &token).await;
     server.github.set_check_runs(
         HEAD,
         vec![
@@ -371,7 +355,11 @@ async fn a_check_run_with_other_checks_still_running_writes_nothing() {
 
     post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
 
-    assert!(pr_changes_with(&server, "ci").await.is_empty());
+    assert!(
+        pr_changes_with(&server, &ten_301(&token, &project), "ci")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -401,11 +389,11 @@ async fn a_ci_that_finishes_after_the_merge_is_still_recorded() {
     .await;
 
     assert_eq!(
-        pr_changes_with(&server, "ci").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "ci").await,
         vec![ci_finished(&project, HEAD, "fail")]
     );
     assert_eq!(
-        stored_pull_request_12(&server, &project).await,
+        stored_pull_request_12(&server, &token, &project).await,
         ("merged".to_owned(), Some("fail".to_owned()))
     );
 }
@@ -428,7 +416,7 @@ async fn a_commit_status_finishes_the_ci() {
     .await;
 
     assert_eq!(
-        pr_changes_with(&server, "ci").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "ci").await,
         vec![ci_finished(&project, HEAD, "pass")]
     );
 }
@@ -437,7 +425,7 @@ async fn a_commit_status_finishes_the_ci() {
 async fn a_commit_status_of_tenbox_reads_no_ci() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    opened_pull_request(&server, &token).await;
+    let project = opened_pull_request(&server, &token).await;
     server.github.set_statuses(
         HEAD,
         vec![json!({ "state": "success", "context": "ci/build" })],
@@ -450,7 +438,11 @@ async fn a_commit_status_of_tenbox_reads_no_ci() {
     )
     .await;
 
-    assert!(pr_changes_with(&server, "ci").await.is_empty());
+    assert!(
+        pr_changes_with(&server, &ten_301(&token, &project), "ci")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -459,12 +451,12 @@ async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
     assert_eq!(
-        pr_changes_with(&server, "ci").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "ci").await,
         vec![ci_finished(&project, HEAD, "none")]
     );
 }
@@ -475,10 +467,14 @@ async fn a_workflow_on_pull_request_keeps_the_ci_pending() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
-    assert!(pr_changes_with(&server, "ci").await.is_empty());
+    assert!(
+        pr_changes_with(&server, &ten_301(&token, &project), "ci")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -490,7 +486,7 @@ async fn a_workflow_on_push_only_is_no_ci_of_the_pull_request() {
         .add_workflow("release.yaml", "on:\n  push:\n    tags: ['v*']\n");
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "none");
 }
@@ -502,10 +498,14 @@ async fn required_status_checks_of_the_base_keep_the_ci_pending() {
     server.github.require_status_checks("main");
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.json::<Value>().await.unwrap()["ci"], "pending");
-    assert!(pr_changes_with(&server, "ci").await.is_empty());
+    assert!(
+        pr_changes_with(&server, &ten_301(&token, &project), "ci")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -515,26 +515,17 @@ async fn reading_a_pull_request_writes_the_mergeable_change() {
     let project = opened_pull_request(&server, &token).await;
     server.github.set_mergeable(12, Some(false), "dirty");
 
-    let read: Value = get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
-    get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await;
+    let read: Value = client::find_pull_request(&server, &token, "12", &[("project", &project)])
+        .await
+        .json()
+        .await
+        .unwrap();
+    client::find_pull_request(&server, &token, "12", &[("project", &project)]).await;
 
     assert_eq!(read["mergeable"], false);
     assert_eq!(read["mergeable_state"], "dirty");
     assert_eq!(
-        pr_changes_with(&server, "mergeable").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "mergeable").await,
         vec![json!({
             "type": "pr.changed",
             "project": project,
@@ -550,7 +541,7 @@ async fn reading_a_pull_request_writes_the_mergeable_change() {
 async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    opened_pull_request(&server, &token).await;
+    let project = opened_pull_request(&server, &token).await;
     server.github.set_mergeable(12, Some(true), "clean");
 
     post_webhook(
@@ -559,7 +550,11 @@ async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
         &json!({ "ref": "refs/heads/other", "repository": repository() }),
     )
     .await;
-    assert!(pr_changes_with(&server, "mergeable").await.is_empty());
+    assert!(
+        pr_changes_with(&server, &ten_301(&token, &project), "mergeable")
+            .await
+            .is_empty()
+    );
     post_webhook(
         &server,
         "push",
@@ -567,7 +562,7 @@ async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
     )
     .await;
 
-    let changed = pr_changes_with(&server, "mergeable").await;
+    let changed = pr_changes_with(&server, &ten_301(&token, &project), "mergeable").await;
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["mergeable_state"], "clean");
 }
@@ -576,9 +571,10 @@ async fn a_push_to_the_base_reads_the_mergeable_of_its_open_pull_requests() {
 async fn a_pull_request_that_tenport_does_not_know_is_ignored() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    opened_pull_request(&server, &token).await;
-    wait_for_commit_statuses_written(&server, 2).await;
-    let before = count_events(&server).await;
+    let project = opened_pull_request(&server, &token).await;
+    let scope = ten_301(&token, &project);
+    wait_for_commit_statuses_written(&server, &scope, 2).await;
+    let before = stored_events(&server, &scope).await.len();
 
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 99)).await;
     post_webhook(
@@ -595,7 +591,7 @@ async fn a_pull_request_that_tenport_does_not_know_is_ignored() {
     .await;
     post_webhook(&server, "issues", &json!({ "action": "opened" })).await;
 
-    assert_eq!(count_events(&server).await, before);
+    assert_eq!(stored_events(&server, &scope).await.len(), before);
 }
 
 #[tokio::test]
@@ -604,7 +600,8 @@ async fn a_body_that_is_not_the_event_is_a_bad_request() {
     let payload = json!({ "action": "closed" });
     let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
 
-    let response = post_webhook_signed(&server, "pull_request", &payload, Some(signed)).await;
+    let response =
+        client::receive_github_webhook(&server, "pull_request", Some(&signed), &payload).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -628,10 +625,11 @@ async fn a_pull_request_that_is_closed_reopened_and_then_merged_closes_its_task(
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
 
     assert_eq!(
-        stored_pull_request_12(&server, &project).await.0,
+        stored_pull_request_12(&server, &token, &project).await.0,
         "merged".to_owned()
     );
-    assert_eq!(events_of_type(&server, "task.closed").await.len(), 1);
+    let closed = stored_events_of_type(&server, &ten_301(&token, &project), "task.closed").await;
+    assert_eq!(closed.len(), 1);
 }
 
 #[tokio::test]
@@ -650,7 +648,7 @@ async fn a_ci_that_is_run_again_at_the_same_head_and_passes_writes_the_pass() {
     post_webhook(&server, "check_run", &check_run_completed(HEAD)).await;
 
     assert_eq!(
-        pr_changes_with(&server, "ci").await,
+        pr_changes_with(&server, &ten_301(&token, &project), "ci").await,
         vec![
             ci_finished(&project, HEAD, "fail"),
             ci_finished(&project, HEAD, "pass")

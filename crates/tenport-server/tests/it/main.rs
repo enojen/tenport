@@ -1,6 +1,8 @@
 mod accounts;
 mod agents;
 mod check_runs;
+#[allow(dead_code)]
+mod client;
 mod commands;
 mod events;
 mod github_webhooks;
@@ -11,12 +13,14 @@ mod openapi;
 mod project_runtimes;
 mod projects;
 mod pull_requests;
+mod query_record;
 mod reports;
 mod run_credentials;
 mod run_tokens;
 mod runs;
 mod secrets;
 mod server;
+mod stored_events;
 mod tasks;
 mod tracker;
 mod tries;
