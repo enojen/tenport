@@ -1881,6 +1881,27 @@
         ],
         "type": "object"
       },
+      "NewLoginByName": {
+        "properties": {
+          "agent_name": {
+            "example": "personal",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "example": "{\"claudeAiOauth\":{}}",
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
       "NewPhase": {
         "properties": {
           "done_when": {
@@ -4961,6 +4982,68 @@
               }
             },
             "description": "The user has an agent with this name already"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/agents/login": {
+      "put": {
+        "operationId": "write_login_by_name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLoginByName"
+              }
+            }
+          },
+          "description": "The text of the agent's credentials file, and the name of the agent; with no name, the user's default agent",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrittenLogin"
+                }
+              }
+            },
+            "description": "The login is written to the Secret agent-<agent id>; Tenport keeps no copy and never gives it back"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A value that is not a JSON object, or is too long, or no name and the user has no agent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user has no agent with this name"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

@@ -3,6 +3,7 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use super::model::{Agent, AgentAdded, AgentId, LoginChanged};
 use crate::accounts::UserId;
 use crate::events::Stamp;
+use crate::name::Name;
 
 pub async fn insert_agent(
     conn: &mut SqliteConnection,
@@ -80,6 +81,23 @@ pub async fn find_default_agent_of_user(
     sqlx::query_scalar!(
         r#"select id as "id: AgentId" from agents where user_id = ? and is_default"#,
         user,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+pub async fn find_agent_of_user_by_name(
+    executor: impl SqliteExecutor<'_>,
+    user: &UserId,
+    name: &Name,
+) -> Result<Option<Agent>, sqlx::Error> {
+    sqlx::query_as!(
+        Agent,
+        r#"select id as "id: _", kind as "kind: _", name as "name: _", is_default as "default: _",
+                  login_changed_at as "login_changed: _"
+           from agents where user_id = ? and name = ?"#,
+        user,
+        name,
     )
     .fetch_optional(executor)
     .await
