@@ -30,7 +30,11 @@ reads its CI from the webhooks of GitHub.
 4. `POST /tasks/{task}/gate` checks the events at the pushed HEAD. With no gap, Tenport writes
    `gate.passed`. Else it answers 409 with the gaps.
 5. `GET /tasks/{task}/state` folds the events of the task and gives the next step: `worker`,
-   `check`, `try`, `pr-worker` or `none`. Tenbox runs that step.
+   `check`, `try`, `pr-worker` or `none`. Tenbox runs that step. For a task that runs on the cluster,
+   Tenport starts the run of the next step itself when it stores an event that ends a step
+   (`gate.passed`, a `check.finished` of the `full` tier, `try.finished` or `runtime.failed`), and
+   writes `step.run_started` or `step.run_failed`. `POST /tasks/{task}/next` starts the step again
+   for a chain that stopped.
 6. `check`: a run of kind `check-run` runs the `full` tier of the checks at the gate sha. Tenbox
    sends its `check.finished`.
 7. `try`: a run of kind `project-runtime` starts the project at that sha with the try sidecar

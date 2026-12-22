@@ -3524,6 +3524,77 @@
         },
         "type": "object"
       },
+      "StartedStep": {
+        "properties": {
+          "run": {
+            "example": "check-run-ten-301-1213-101500",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "StepRunFailed": {
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "step": {
+            "$ref": "#/components/schemas/NextStep"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "step",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "StepRunStarted": {
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "run": {
+            "example": "check-run-ten-301-1213-101500",
+            "type": "string"
+          },
+          "step": {
+            "$ref": "#/components/schemas/NextStep"
+          },
+          "task": {
+            "example": "TEN-301",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "task",
+          "step",
+          "run"
+        ],
+        "type": "object"
+      },
       "StoredEvent": {
         "allOf": [
           {
@@ -4349,6 +4420,48 @@
                   "type": {
                     "enum": [
                       "runtime.failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StepRunStarted"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "step.run_started"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StepRunFailed"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "step.run_failed"
                     ],
                     "type": "string"
                   }
@@ -7390,7 +7503,7 @@
                 }
               }
             },
-            "description": "A Job of the task still runs (code machine-busy)"
+            "description": "A Job of the task still runs (code machine-busy), or Tenport started the run of this step of a cluster task itself (code step-already-started)"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -8063,6 +8176,87 @@
               }
             },
             "description": "A gap that is not a warning is open (code gate-refused): `missing` lists the gaps, `unproved` the behaviours of the intent without a proof.recorded; nothing is written"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/tasks/{task}/next": {
+      "post": {
+        "description": "Tenport folds the events of the task, as GET /tasks/{task}/state does, and starts the run of its next step again: a check run (step `check`), a project runtime and then a try agent (step `try`), or a worker agent (steps `worker` and `pr-worker`). It uses it for a chain of runs that stopped. The run is started with the user of the last task.started of the task",
+        "operationId": "start_next_step",
+        "parameters": [
+          {
+            "description": "The task id, such as TEN-301",
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedStep"
+                }
+              }
+            },
+            "description": "`step` and `run` are the step Tenport started and the name of its run, the project runtime for `try`. Both are null when Tenport starts nothing: the task does not run on the cluster, or its next step is `none`"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a task id or a project id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user is not a member of the project, or a run token names another task or project"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A Job of the task still runs (code machine-busy), nothing is started; or Tenport cannot start the run: no user wrote the task.started, the user has no email, the task has no base or no gate.passed (code conflict)"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

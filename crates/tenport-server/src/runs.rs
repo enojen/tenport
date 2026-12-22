@@ -125,7 +125,7 @@ pub enum NewRun {
 }
 
 impl NewRun {
-    fn project(&self) -> &ProjectId {
+    pub fn project(&self) -> &ProjectId {
         match self {
             Self::WorkerAgent(new) => &new.project,
             Self::CheckRun(new) => &new.project,
@@ -134,7 +134,7 @@ impl NewRun {
         }
     }
 
-    fn task(&self) -> &TaskId {
+    pub fn task(&self) -> &TaskId {
         match self {
             Self::WorkerAgent(new) => &new.task,
             Self::CheckRun(new) => &new.task,
@@ -198,9 +198,9 @@ pub struct NewWorkerAgent {
     pub agent: Option<AgentId>,
 }
 
-struct Starter<'a> {
-    user: &'a UserId,
-    own_run: Option<&'a RunName>,
+pub struct Starter<'a> {
+    pub user: &'a UserId,
+    pub own_run: Option<&'a RunName>,
 }
 
 struct Start<'a> {
@@ -276,7 +276,7 @@ impl Runs {
         self.start_as(db, &starter, new).await
     }
 
-    async fn start_as(
+    pub async fn start_as(
         &self,
         db: &Db,
         starter: &Starter<'_>,
@@ -410,6 +410,18 @@ impl Runs {
             .map_err(|error| RunsError::PullRequests(Box::new(error)))?;
         let text = text.ok_or_else(|| ManifestError::Missing { sha: sha.clone() })?;
         Ok(Manifest::parse(&text)?)
+    }
+
+    pub async fn has_full_checks_at(
+        &self,
+        project: &Project,
+        sha: &CommitSha,
+    ) -> Result<bool, RunsError> {
+        match self.read_manifest(project, sha).await {
+            Ok(_) => Ok(true),
+            Err(RunsError::Manifest(ManifestError::NoFullTier)) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     async fn read_compose(

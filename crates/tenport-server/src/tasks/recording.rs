@@ -221,6 +221,9 @@ fn require_allowed_event(event: &TasksEvent) -> Result<(), TasksError> {
         TasksEvent::CommitStatusWritten(_) => Err(TasksError::CommitStatusEventNotAllowed { kind }),
         TasksEvent::PrOpened(_) => Err(TasksError::PullRequestEventNotAllowed { kind }),
         TasksEvent::GatePassed(_) => Err(TasksError::GateEventNotAllowed { kind }),
+        TasksEvent::StepRunStarted(_) | TasksEvent::StepRunFailed(_) => {
+            Err(TasksError::StepEventNotAllowed { kind })
+        }
         TasksEvent::PrChanged(_) => Err(TasksError::ServerEventNotAllowed { kind }),
         TasksEvent::CheckFinished(check) => require_output_within_limit(kind, check),
         _ => Ok(()),

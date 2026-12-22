@@ -167,6 +167,10 @@ pub async fn authenticate(db: &Db, token: &Token) -> Result<Option<User>, Accoun
     Ok(store::find_user_by_token_hash(db, &token.hash()).await?)
 }
 
+pub async fn find_user(db: &Db, id: &UserId) -> Result<Option<User>, AccountsError> {
+    Ok(store::find_user_by_id(db, id).await?)
+}
+
 pub async fn memberships(db: &Db, user: &UserId) -> Result<Vec<Membership>, AccountsError> {
     Ok(store::list_memberships_of_user(db, user).await?)
 }

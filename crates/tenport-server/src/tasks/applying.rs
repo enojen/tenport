@@ -67,6 +67,8 @@ pub(crate) async fn apply(
         | TasksEvent::TryLogsRead(_)
         | TasksEvent::TryScenarioFinished(_)
         | TasksEvent::RuntimeFailed(_)
+        | TasksEvent::StepRunStarted(_)
+        | TasksEvent::StepRunFailed(_)
         | TasksEvent::CardOpened(_)
         | TasksEvent::CardAnswered(_)
         | TasksEvent::CardExpired(_) => Ok(()),

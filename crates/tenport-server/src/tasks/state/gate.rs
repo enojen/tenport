@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{SinceGate, TaskState, WorktreeHead};
@@ -34,7 +34,7 @@ impl GateGap {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum NextStep {
     #[serde(rename = "worker")]
     Worker,
@@ -46,6 +46,18 @@ pub enum NextStep {
     PrWorker,
     #[serde(rename = "none")]
     None,
+}
+
+impl NextStep {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Worker => "worker",
+            Self::Check => "check",
+            Self::Try => "try",
+            Self::PrWorker => "pr-worker",
+            Self::None => "none",
+        }
+    }
 }
 
 impl TaskState {

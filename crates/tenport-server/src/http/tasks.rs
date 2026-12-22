@@ -19,7 +19,9 @@ use crate::events::{Actor, EventId, EventsError, Positioned};
 use crate::github::GithubError;
 use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
 use crate::name::Name;
-use crate::projects::ProjectId;
+use crate::projects::{self, ProjectId};
+use crate::runs::RunName;
+use crate::steps::{self, StepTask};
 use crate::tasks::{
     self, CommitSha, GateGap, GateSender, LastCheck, NextStep, OpenCard, Reported, RunsOn,
     StartedTask, TaskCreated, TaskId, TaskState, TasksError, TasksEvent, TryFailure, WorktreeHead,
@@ -40,6 +42,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list_task_events))
         .routes(routes!(fold_task))
         .routes(routes!(pass_gate))
+        .routes(routes!(start_next_step))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -374,6 +377,8 @@ pub async fn record_events(
     if !lane_events.is_empty() {
         return record_lane_events(&state, &caller, task_events, lane_events).await;
     }
+    let own_run = own_run_of(&caller);
+    let ended = steps::tasks_that_ended_a_step(&task_events, own_run.as_ref());
     let recorded = match caller {
         Caller::User(user) => tasks::record_events(&state.db, &user.id, task_events).await?,
         Caller::Run(caller) => tasks::record_events_of_run(&state.db, &caller, task_events).await?,
@@ -381,11 +386,19 @@ pub async fn record_events(
     if recorded.stored > 0 {
         state.trackers.wake_status_sender();
         state.pull_requests.wake_commit_status_writer();
+        state.steps.start_after(&state.db, &ended).await;
     }
     Ok(Json(Recorded {
         stored: recorded.stored,
         skipped: recorded.skipped,
     }))
+}
+
+fn own_run_of(caller: &Caller) -> Option<RunName> {
+    match caller {
+        Caller::User(_) => None,
+        Caller::Run(caller) => Some(caller.run.clone()),
+    }
 }
 
 async fn record_lane_events(
@@ -638,6 +651,12 @@ pub async fn pass_gate(
         clean: body.clean,
     };
     let passed = tasks::pass_gate(&state.db, sender, &query.project, &task, &worktree).await?;
+    let ended = StepTask {
+        project: query.project.clone(),
+        task: task.clone(),
+        own_run: own_run_of(&caller),
+    };
+    state.steps.start_after(&state.db, &[ended]).await;
     Ok(Json(PassedGate {
         warnings: passed.warnings,
         task: FoldedTask::of(passed.state, Some(&worktree), body.full_checks),
@@ -666,6 +685,7 @@ impl From<TasksError> for HttpError {
             | TasksError::GateEventNotAllowed { .. }
             | TasksError::ServerEventNotAllowed { .. }
             | TasksError::CommitStatusEventNotAllowed { .. }
+            | TasksError::StepEventNotAllowed { .. }
             | TasksError::UnreadableEvent { .. }
             | TasksError::OutputTooLong { .. } => Self::BadRequest(error.to_string()),
             TasksError::GateRefused {
@@ -725,4 +745,51 @@ impl From<TrackerError> for HttpError {
             other => Self::internal(other),
         }
     }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StartedStep {
+    step: Option<NextStep>,
+    #[schema(example = "check-run-ten-301-1213-101500")]
+    run: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/tasks/{task}/next",
+    description = "Tenport folds the events of the task, as GET /tasks/{task}/state does, and starts the run of its next step again: a check run (step `check`), a project runtime and then a try agent (step `try`), or a worker agent (steps `worker` and `pr-worker`). It uses it for a chain of runs that stopped. The run is started with the user of the last task.started of the task",
+    security(("bearer" = [])),
+    params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject),
+    responses(
+        (status = OK, description = "`step` and `run` are the step Tenport started and the name of its run, the project runtime for `try`. Both are null when Tenport starts nothing: the task does not run on the cluster, or its next step is `none`", body = StartedStep),
+        (status = BAD_REQUEST, description = "Not a task id or a project id", body = Problem, content_type = PROBLEM_JSON),
+        (status = FORBIDDEN, description = "The user is not a member of the project, or a run token names another task or project", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "A Job of the task still runs (code machine-busy), nothing is started; or Tenport cannot start the run: no user wrote the task.started, the user has no email, the task has no base or no gate.passed (code conflict)", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn start_next_step(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(task): Path<TaskId>,
+    Query(query): Query<TaskProject>,
+) -> Result<Json<StartedStep>, HttpError> {
+    if let Caller::Run(run) = &caller {
+        run.require_task(&query.project, &task)?;
+    }
+    projects::require_member(&state.db, caller.user_id(), &query.project).await?;
+    let at = StepTask {
+        project: query.project,
+        task,
+        own_run: own_run_of(&caller),
+    };
+    let started = tokio::spawn({
+        let (steps, db) = (state.steps.clone(), state.db.clone());
+        async move { steps.restart(&db, &at).await }
+    })
+    .await
+    .map_err(HttpError::internal)??;
+    Ok(Json(StartedStep {
+        step: started.as_ref().map(|started| started.step),
+        run: started.map(|started| started.run.name.to_string()),
+    }))
 }

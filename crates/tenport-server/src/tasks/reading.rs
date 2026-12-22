@@ -4,10 +4,11 @@ use super::state::{TaskState, WorktreeHead};
 use super::{model, state, store};
 use crate::accounts::UserId;
 use crate::db::Db;
-use crate::events::{self, Entry, Event, Positioned};
+use crate::events::{self, Actor, Entry, Event, Positioned};
 use crate::projects::{self, ProjectId};
 
 const CHECK_FINISHED: &str = "check.finished";
+const TASK_STARTED: &str = "task.started";
 pub(super) const ALL_EVENTS: i64 = i64::MAX;
 
 pub async fn list_events(
@@ -33,10 +34,36 @@ pub async fn fold_task(
     project: &ProjectId,
     task: &TaskId,
 ) -> Result<TaskState, TasksError> {
-    let events = list_events(db, user, project, task, None, ALL_EVENTS).await?;
-    Ok(state::fold(
-        events.iter().map(|positioned| &positioned.value),
-    ))
+    projects::require_member(db, user, project).await?;
+    fold_task_of_server(db, project, task).await
+}
+
+pub async fn fold_task_of_server(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<TaskState, TasksError> {
+    let subject = model::task_subject(project, task);
+    let entries = events::list_of_subject(db, &subject, None, ALL_EVENTS).await?;
+    let reported: Vec<Reported> = entries
+        .into_iter()
+        .filter_map(positioned_reported)
+        .map(|positioned| positioned.value)
+        .collect();
+    Ok(state::fold(&reported))
+}
+
+pub async fn find_user_who_started(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<UserId>, TasksError> {
+    let subject = model::task_subject(project, task);
+    let started = events::list_of_subject_and_kind(db, &subject, TASK_STARTED).await?;
+    Ok(started.last().and_then(|entry| match &entry.actor {
+        Actor::User(user) => Some(user.clone()),
+        _ => None,
+    }))
 }
 
 pub fn worktree_of(state: &TaskState, given: Option<WorktreeHead>) -> Option<WorktreeHead> {

@@ -65,6 +65,8 @@ impl TaskFields {
             TasksEvent::CardOpened(e) => read_as(e.sha.as_ref(), &e.fields, Self::CardOpened),
             TasksEvent::CardAnswered(e) => read_as(e.sha.as_ref(), &e.fields, Self::CardAnswered),
             TasksEvent::TaskCreated(_)
+            | TasksEvent::StepRunStarted(_)
+            | TasksEvent::StepRunFailed(_)
             | TasksEvent::TaskStarted(_)
             | TasksEvent::TaskClosed(_)
             | TasksEvent::TaskDeleted(_)

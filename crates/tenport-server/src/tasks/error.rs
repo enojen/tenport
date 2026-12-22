@@ -17,6 +17,8 @@ pub enum TasksError {
     GateEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it reads the pull request on GitHub")]
     ServerEventNotAllowed { kind: &'static str },
+    #[error("only Tenport writes {kind}, when it starts the run of a step")]
+    StepEventNotAllowed { kind: &'static str },
     #[error("only Tenport writes {kind}, after it writes the commit status on GitHub")]
     CommitStatusEventNotAllowed { kind: &'static str },
     #[error("the gate refuses {task}: missing {}", named_gaps(missing, unproved))]

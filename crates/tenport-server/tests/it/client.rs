@@ -427,6 +427,20 @@ pub async fn fold_task(
     .await
 }
 
+pub async fn start_next_step(
+    server: &TestServer,
+    token: &Token,
+    task: &str,
+    query: Query<'_>,
+) -> Response {
+    send(request(
+        Method::POST,
+        url(server, &format!("/tasks/{task}/next"), query),
+        token,
+    ))
+    .await
+}
+
 pub async fn push_branch(
     server: &TestServer,
     token: &Token,

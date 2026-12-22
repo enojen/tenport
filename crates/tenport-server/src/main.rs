@@ -17,6 +17,7 @@ use tenport_server::pull_requests::PullRequests;
 use tenport_server::retries::StatusRetry;
 use tenport_server::run_credentials::{InjectorToken, RunCredentialKey, RunCredentials};
 use tenport_server::runs::{Buildkit, ProjectRuntimeSettings, RunTemplate, Runs};
+use tenport_server::steps::{RuntimeWait, Steps};
 use tenport_server::tracker::{CLICKUP_API, Trackers};
 use tenport_server::{accounts, db, github_webhooks, logs};
 use tokio::net::TcpListener;
@@ -27,6 +28,10 @@ const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
 const BUILDKIT_IDLE_PERIOD: Duration = Duration::from_secs(60);
 const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
 const COMMIT_STATUSES_PERIOD: Duration = Duration::from_secs(60);
+const RUNTIME_WAIT: RuntimeWait = RuntimeWait {
+    timeout: Duration::from_secs(300),
+    poll: Duration::from_secs(2),
+};
 const OPEN_PULL_REQUESTS_PERIOD: Duration = Duration::from_secs(3600);
 
 #[tokio::main]
@@ -168,6 +173,7 @@ async fn serve() -> anyhow::Result<()> {
     let terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
     tracing::info!(address = %config.listen, "listening");
     let runs = Arc::new(runs);
+    let steps = Arc::new(Steps::new(runs.clone(), RUNTIME_WAIT));
     tokio::spawn(
         runs.clone()
             .record_finished_runs_every(db.clone(), FINISHED_RUNS_PERIOD),
@@ -195,6 +201,7 @@ async fn serve() -> anyhow::Result<()> {
         db,
         cluster,
         runs,
+        steps,
         run_credentials,
         trackers,
         pull_requests,

@@ -62,7 +62,7 @@ to `try` when the task has Try scenarios and no Try run at the gate sha, else to
 the Try rules are the same as after a green full check.
 
 Since 2026-12-09 Tenport folds the events of the task and names the next step
-(`GET /tasks/{task}/state`). `tenbox next` starts the step that Tenport names.
+(`GET /tasks/{task}/state`). `tenbox next` starts the step that Tenport names. Since 2026-12-15 Tenport starts the run of the next step of a cluster task itself, and `POST /tasks/{task}/next` starts it again for a chain that stopped.
 
 ## 3. Agents
 

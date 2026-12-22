@@ -48,6 +48,8 @@ pub struct TaskState {
     #[schema(value_type = Option<String>)]
     pub base: Option<Branch>,
     pub worktree: Option<WorktreeHead>,
+    #[serde(skip)]
+    pub started_step: Option<NextStep>,
     #[serde(flatten)]
     pub since_gate: SinceGate,
 }
@@ -89,11 +91,15 @@ pub(super) struct Session {
 impl TaskState {
     pub(super) fn apply(&mut self, reported: &Reported) {
         self.keep_worktree(&reported.event);
+        if reported.event.ends_a_step() {
+            self.started_step = None;
+        }
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
             TasksEvent::CheckFinished(finished) => self.finish_check(finished, reported.at),
             TasksEvent::GatePassed(e) => self.pass_gate(e.sha.as_ref()),
             TasksEvent::PrOpened(_) => self.since_gate.pull_request_since_gate = true,
+            TasksEvent::StepRunStarted(started) => self.started_step = Some(started.step),
             TasksEvent::TaskDeleted(_) => *self = Self::default(),
             event => {
                 if let Ok(Some(fields)) = TaskFields::read(event) {

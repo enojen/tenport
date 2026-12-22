@@ -3,11 +3,12 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use super::state::NextStep;
 use crate::events::{EventId, event_enum};
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
 use crate::pull_requests::{PrChanged, PullRequestNumber};
-use crate::runs::Branch;
+use crate::runs::{Branch, RunName};
 use crate::tracker::{TrackerStatusChanged, TrackerUrl};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
@@ -67,6 +68,8 @@ event_enum! {
         "try.logs_read" => TryLogsRead(TryLogsRead),
         "try.scenario_finished" => TryScenarioFinished(TryScenarioFinished),
         "runtime.failed" => RuntimeFailed(RuntimeFailed),
+        "step.run_started" => StepRunStarted(StepRunStarted),
+        "step.run_failed" => StepRunFailed(StepRunFailed),
         "pr.opened" => PrOpened(PrOpened),
         "pr.changed" => PrChanged(PrChanged),
         "card.opened" => CardOpened(CardOpened),
@@ -87,6 +90,14 @@ pub struct Reported {
 impl TasksEvent {
     pub fn has_try_rules(&self) -> bool {
         matches!(self, Self::TryScenarioFinished(_) | Self::TryFinished(_))
+    }
+
+    pub fn ends_a_step(&self) -> bool {
+        match self {
+            Self::GatePassed(_) | Self::TryFinished(_) | Self::RuntimeFailed(_) => true,
+            Self::CheckFinished(check) => check.tier == Some(CheckTier::Full),
+            _ => false,
+        }
     }
 
     pub fn subject(&self) -> String {
@@ -116,6 +127,8 @@ impl TasksEvent {
             | Self::TryLogsRead(TryLogsRead { project, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { project, .. })
             | Self::RuntimeFailed(RuntimeFailed { project, .. })
+            | Self::StepRunStarted(StepRunStarted { project, .. })
+            | Self::StepRunFailed(StepRunFailed { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
             | Self::PrChanged(PrChanged { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
@@ -175,6 +188,8 @@ impl TasksEvent {
             | Self::TryLogsRead(TryLogsRead { task, .. })
             | Self::TryScenarioFinished(TryScenarioFinished { task, .. })
             | Self::RuntimeFailed(RuntimeFailed { task, .. })
+            | Self::StepRunStarted(StepRunStarted { task, .. })
+            | Self::StepRunFailed(StepRunFailed { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
             | Self::PrChanged(PrChanged { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
@@ -229,6 +244,27 @@ pub enum RunsOn {
     #[default]
     Local,
     Cluster,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StepRunStarted {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    pub step: NextStep,
+    #[schema(value_type = String, example = "check-run-ten-301-1213-101500")]
+    pub run: RunName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StepRunFailed {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    pub step: NextStep,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

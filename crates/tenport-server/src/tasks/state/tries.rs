@@ -201,11 +201,15 @@ impl TaskState {
         })
     }
 
-    pub(super) fn needs_try(&self, gate: &CommitSha) -> bool {
-        let has_scenarios = matches!(
+    pub fn has_try_scenarios(&self) -> bool {
+        matches!(
             &self.try_record,
             Some(TryRecord::Scenarios { scenarios }) if !scenarios.is_empty()
-        );
+        )
+    }
+
+    pub(super) fn needs_try(&self, gate: &CommitSha) -> bool {
+        let has_scenarios = self.has_try_scenarios();
         let ran_at_gate = !self.try_written_since_last_run
             && self
                 .since_gate

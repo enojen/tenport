@@ -19,10 +19,13 @@ pub use error::TasksError;
 pub use gate_passing::{GateSender, PassedGate, pass_gate};
 pub use model::{
     CheckFinished, CheckTier, CommitSha, CommitStatusWritten, GatePassed, LastChecks, PrOpened,
-    Reported, RunsOn, StartedTask, TaskClosed, TaskCreated, TaskDeleted, TaskId, TaskIdError,
-    TaskStarted, TasksEvent,
+    Reported, RunsOn, RuntimeFailed, StartedTask, StepRunFailed, StepRunStarted, TaskClosed,
+    TaskCreated, TaskDeleted, TaskId, TaskIdError, TaskStarted, TasksEvent,
 };
-pub use reading::{find_last_checks, find_task, fold_task, list_events, worktree_of};
+pub use reading::{
+    find_last_checks, find_task, find_user_who_started, fold_task, fold_task_of_server,
+    list_events, worktree_of,
+};
 pub use recording::{
     Recorded, close_of_issue, delete_task, record_created, record_events, record_events_of_run,
 };
