@@ -1830,8 +1830,12 @@
             ]
           },
           "organization": {
+            "description": "The organization of the lane; left out, the only organization of the user",
             "example": "o-k3x9qa",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "phase": {
             "example": 1,
@@ -1861,7 +1865,6 @@
           }
         },
         "required": [
-          "organization",
           "phase",
           "project_name"
         ],
@@ -1913,12 +1916,15 @@
             "type": "string"
           },
           "organization": {
+            "description": "The organization of the lane; left out, the only organization of the user",
             "example": "o-k3x9qa",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "organization",
           "name",
           "done_when"
         ],
@@ -2271,8 +2277,12 @@
             "type": "string"
           },
           "organization": {
+            "description": "The organization of the lane; left out, the only organization of the user",
             "example": "o-k3x9qa",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "project_name": {
             "description": "The project of the task that waits, by its name",
@@ -2290,7 +2300,6 @@
           }
         },
         "required": [
-          "organization",
           "project_name",
           "task",
           "on_project_name",
@@ -2368,6 +2377,38 @@
           "question",
           "options"
         ],
+        "type": "object"
+      },
+      "OrganizationChoice": {
+        "properties": {
+          "id": {
+            "example": "o-k3x9qa",
+            "type": "string"
+          },
+          "name": {
+            "example": "Wegobi",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "OrganizationRefusal": {
+        "properties": {
+          "organizations": {
+            "description": "Only when the request names no organization and the user is in none or in more than one: the organizations of the user, to name one of them",
+            "items": {
+              "$ref": "#/components/schemas/OrganizationChoice"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "PassedGate": {
@@ -2605,6 +2646,9 @@
           },
           {
             "$ref": "#/components/schemas/StartRefusal"
+          },
+          {
+            "$ref": "#/components/schemas/OrganizationRefusal"
           },
           {
             "properties": {
@@ -5134,6 +5178,7 @@
     },
     "/events": {
       "post": {
+        "description": "A lane event may leave out `organization`: Tenport gives it the only organization of the user, and the stored event keeps the field. A user in none or in more than one organization gets 400 with their organizations",
         "operationId": "record_events",
         "requestBody": {
           "content": {
@@ -5371,10 +5416,11 @@
         "operationId": "list_lanes",
         "parameters": [
           {
+            "description": "The organization of the lane; left out, the only organization of the user",
             "example": "o-k3x9qa",
             "in": "query",
             "name": "organization",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5445,10 +5491,11 @@
             }
           },
           {
+            "description": "The organization of the lane; left out, the only organization of the user",
             "example": "o-k3x9qa",
             "in": "query",
             "name": "organization",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5526,10 +5573,11 @@
             }
           },
           {
+            "description": "The organization of the lane; left out, the only organization of the user",
             "example": "o-k3x9qa",
             "in": "query",
             "name": "organization",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }

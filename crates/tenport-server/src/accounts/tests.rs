@@ -148,6 +148,41 @@ fn a_token_for_a_run_has_its_own_prefix_and_reads_back() {
 }
 
 #[tokio::test]
+async fn an_organization_that_is_named_is_the_organization() {
+    let (db, _dir) = db::temp().await;
+    let added = add_user(&db, Actor::Server, new_user("Wegobi", "enojen"))
+        .await
+        .unwrap();
+    let named = OrganizationId::random();
+    let resolved = resolve_organization(&db, &added.user, Some(named.clone()))
+        .await
+        .unwrap();
+    assert_eq!(resolved, named);
+}
+
+#[tokio::test]
+async fn no_organization_named_is_the_only_organization_of_the_user() {
+    let (db, _dir) = db::temp().await;
+    let added = add_user(&db, Actor::Server, new_user("Wegobi", "enojen"))
+        .await
+        .unwrap();
+    let resolved = resolve_organization(&db, &added.user, None).await.unwrap();
+    assert_eq!(resolved, added.organization);
+}
+
+#[tokio::test]
+async fn no_organization_named_by_a_user_in_none_lists_none() {
+    let (db, _dir) = db::temp().await;
+    let error = resolve_organization(&db, &UserId::random(), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, AccountsError::OrganizationNotChosen { organizations } if organizations.is_empty()),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_user_gets_a_second_token_and_loses_every_token_at_a_delete() {
     let (db, _dir) = db::temp().await;
     let first = add_user(&db, Actor::Server, new_user("Wegobi", "enojen"))

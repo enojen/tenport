@@ -22,6 +22,8 @@ const UNIQUE_GITHUB: &str = "users.github";
 pub enum AccountsError {
     #[error("a user with the GitHub login {github} exists")]
     UserExists { github: GithubLogin },
+    #[error("{}", organization_not_chosen(organizations))]
+    OrganizationNotChosen { organizations: Vec<Membership> },
     #[error("no user has the GitHub login {github}")]
     NoUser { github: GithubLogin },
     #[error(transparent)]
@@ -169,6 +171,21 @@ pub async fn memberships(db: &Db, user: &UserId) -> Result<Vec<Membership>, Acco
     Ok(store::list_memberships_of_user(db, user).await?)
 }
 
+pub async fn resolve_organization(
+    db: &Db,
+    user: &UserId,
+    named: Option<OrganizationId>,
+) -> Result<OrganizationId, AccountsError> {
+    if let Some(organization) = named {
+        return Ok(organization);
+    }
+    let mut organizations = memberships(db, user).await?;
+    if organizations.len() == 1 {
+        return Ok(organizations.remove(0).organization);
+    }
+    Err(AccountsError::OrganizationNotChosen { organizations })
+}
+
 pub async fn find_role(
     db: &Db,
     organization: &OrganizationId,
@@ -199,6 +216,13 @@ pub(crate) async fn find_organization_id(
     name: &Name,
 ) -> Result<Option<OrganizationId>, AccountsError> {
     Ok(store::find_organization_id_by_name(db, name).await?)
+}
+
+fn organization_not_chosen(organizations: &[Membership]) -> String {
+    if organizations.is_empty() {
+        return "the request names no organization and the user is in none".to_owned();
+    }
+    "the request names no organization and the user is in more than one; name one".to_owned()
 }
 
 fn add_organization(events: &mut Vec<Event>, name: Name) -> OrganizationId {
