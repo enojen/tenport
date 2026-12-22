@@ -57,6 +57,7 @@ fn four_lane_events(organization: &str) -> Value {
 }
 
 const LANE_READ: &str = "from lanes where organization_id = ? and id = ?";
+const PHASE_INSERT: &str = "insert into lane_phases";
 
 async fn admin_of_organization(server: &TestServer) -> (Token, String) {
     let token = server.add_user("acme", "ada", Role::Admin).await;
@@ -72,14 +73,14 @@ async fn the_record_names_the_statement_that_ran_more_than_once_with_its_count()
     let (response, record) =
         client::record_queries(&server, client::record_events(&server, &token, &body)).await;
     assert_eq!(response.status(), 200);
-    let repeated_lane_reads: Vec<_> = record
+    let repeated_phase_inserts: Vec<_> = record
         .repeats()
         .into_iter()
-        .filter(|repeat| repeat.statement.contains(LANE_READ))
+        .filter(|repeat| repeat.statement.contains(PHASE_INSERT))
         .collect();
-    assert_eq!(repeated_lane_reads.len(), 1, "{record}");
-    assert_eq!(repeated_lane_reads[0].count, 3, "{record}");
-    assert_eq!(record.count_of(LANE_READ), 3, "{record}");
+    assert_eq!(repeated_phase_inserts.len(), 1, "{record}");
+    assert_eq!(repeated_phase_inserts[0].count, 3, "{record}");
+    assert_eq!(record.count_of(PHASE_INSERT), 3, "{record}");
 }
 
 #[tokio::test]

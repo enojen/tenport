@@ -47,6 +47,10 @@ pub async fn add_agent(server: &TestServer, token: &Token, body: &Value) -> Resp
     send(request(Method::POST, url(server, "/agents", &[]), token).json(body)).await
 }
 
+pub async fn write_login_by_name(server: &TestServer, token: &Token, body: &Value) -> Response {
+    send(request(Method::PUT, url(server, "/agents/login", &[]), token).json(body)).await
+}
+
 pub async fn write_login(
     server: &TestServer,
     token: &Token,

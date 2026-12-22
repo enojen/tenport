@@ -266,13 +266,7 @@ async fn a_user_with_no_agent_cannot_start_a_run() {
 }
 
 async fn put_login_of_name(server: &TestServer, token: &Token, body: Value) -> Response {
-    reqwest::Client::new()
-        .put(server.url("/agents/login"))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
+    client::write_login_by_name(server, token, &body).await
 }
 
 #[tokio::test]
