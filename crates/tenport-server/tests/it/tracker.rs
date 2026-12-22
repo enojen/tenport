@@ -1,30 +1,13 @@
-use reqwest::{Response, StatusCode};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
-use crate::runs::{get, project_of};
+use crate::client;
+use crate::runs::project_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 
 const CLICKUP_KEY: &str = "pk_not_a_real_key";
-
-async fn put(server: &TestServer, token: &Token, path: &str, body: Value) -> Response {
-    reqwest::Client::new()
-        .put(server.url(path))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-}
-
-async fn delete(server: &TestServer, token: &Token, path: &str) -> Response {
-    reqwest::Client::new()
-        .delete(server.url(path))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
-}
 
 fn clickup_tracker() -> Value {
     json!({
@@ -37,15 +20,20 @@ fn clickup_tracker() -> Value {
 
 pub(crate) async fn with_clickup_tracker(server: &TestServer, token: &Token) -> String {
     let project = project_of(server, token).await;
-    let tracker = format!("/projects/{project}/tracker");
     assert_eq!(
-        put(server, token, &tracker, clickup_tracker())
+        client::write_tracker(server, token, &project, &clickup_tracker())
             .await
             .status(),
         StatusCode::OK
     );
-    let key = format!("/projects/{project}/secrets/tracker_api_key");
-    let written = put(server, token, &key, json!({ "value": CLICKUP_KEY })).await;
+    let written = client::write_secret(
+        server,
+        token,
+        &project,
+        "tracker_api_key",
+        &json!({ "value": CLICKUP_KEY }),
+    )
+    .await;
     assert_eq!(written.status(), StatusCode::OK);
     project
 }
@@ -53,7 +41,7 @@ pub(crate) async fn with_clickup_tracker(server: &TestServer, token: &Token) -> 
 async fn with_github_tracker(server: &TestServer, token: &Token) -> String {
     let project = project_of(server, token).await;
     let body = json!({ "kind": "github", "statuses": { "done": "closed" } });
-    let written = put(server, token, &format!("/projects/{project}/tracker"), body).await;
+    let written = client::write_tracker(server, token, &project, &body).await;
     assert_eq!(written.status(), StatusCode::OK);
     project
 }
@@ -64,10 +52,9 @@ async fn an_admin_sets_the_tracker_and_a_member_reads_it() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let member = server.add_user("Wegobi", "ali", Role::Member).await;
     let project = project_of(&server, &admin).await;
-    let path = format!("/projects/{project}/tracker");
-    let written = put(&server, &admin, &path, clickup_tracker()).await;
+    let written = client::write_tracker(&server, &admin, &project, &clickup_tracker()).await;
     assert_eq!(written.status(), StatusCode::OK);
-    let read = get(&server, &member, &path).await;
+    let read = client::find_tracker(&server, &member, &project).await;
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(read.json::<Value>().await.unwrap(), clickup_tracker());
 }
@@ -78,11 +65,12 @@ async fn a_member_cannot_set_the_tracker() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let member = server.add_user("Wegobi", "ali", Role::Member).await;
     let project = project_of(&server, &admin).await;
-    let path = format!("/projects/{project}/tracker");
-    let written = put(&server, &member, &path, clickup_tracker()).await;
+    let written = client::write_tracker(&server, &member, &project, &clickup_tracker()).await;
     assert_eq!(written.status(), StatusCode::FORBIDDEN);
     assert_eq!(
-        get(&server, &admin, &path).await.status(),
+        client::find_tracker(&server, &admin, &project)
+            .await
+            .status(),
         StatusCode::NOT_FOUND
     );
 }
@@ -92,18 +80,19 @@ async fn a_github_tracker_has_open_and_closed_only() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &admin).await;
-    let path = format!("/projects/{project}/tracker");
     for body in [
         json!({ "kind": "github", "statuses": { "done": "complete" } }),
         json!({ "kind": "github", "list": "901234567" }),
         json!({ "kind": "linear" }),
     ] {
-        let written = put(&server, &admin, &path, body.clone()).await;
+        let written = client::write_tracker(&server, &admin, &project, &body.clone()).await;
         assert_eq!(written.status(), StatusCode::BAD_REQUEST, "{body}");
     }
     let closed = json!({ "kind": "github", "statuses": { "done": "Closed" } });
     assert_eq!(
-        put(&server, &admin, &path, closed).await.status(),
+        client::write_tracker(&server, &admin, &project, &closed)
+            .await
+            .status(),
         StatusCode::OK
     );
 }
@@ -113,17 +102,22 @@ async fn a_deleted_tracker_is_gone() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
-    let path = format!("/projects/{project}/tracker");
     assert_eq!(
-        delete(&server, &admin, &path).await.status(),
+        client::delete_tracker(&server, &admin, &project)
+            .await
+            .status(),
         StatusCode::NO_CONTENT
     );
     assert_eq!(
-        get(&server, &admin, &path).await.status(),
+        client::find_tracker(&server, &admin, &project)
+            .await
+            .status(),
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        delete(&server, &admin, &path).await.status(),
+        client::delete_tracker(&server, &admin, &project)
+            .await
+            .status(),
         StatusCode::NOT_FOUND
     );
 }
@@ -148,12 +142,7 @@ async fn a_clickup_task_is_read_with_its_comments_oldest_first() {
             json!({ "comment_text": "first", "user": { "username": "enojen" }, "date": "1764666000000" }),
         ],
     );
-    let read = get(
-        &server,
-        &admin,
-        &format!("/tasks/86c1abcde?project={project}"),
-    )
-    .await;
+    let read = client::read_task(&server, &admin, "86c1abcde", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(
         read.json::<Value>().await.unwrap(),
@@ -185,12 +174,7 @@ async fn a_clickup_task_the_tracker_lacks_is_not_found() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_clickup_tracker(&server, &admin).await;
-    let read = get(
-        &server,
-        &admin,
-        &format!("/tasks/86c1zzzzz?project={project}"),
-    )
-    .await;
+    let read = client::read_task(&server, &admin, "86c1zzzzz", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::NOT_FOUND);
 }
 
@@ -199,14 +183,8 @@ async fn a_clickup_tracker_without_a_key_is_a_conflict() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &admin).await;
-    let path = format!("/projects/{project}/tracker");
-    put(&server, &admin, &path, clickup_tracker()).await;
-    let read = get(
-        &server,
-        &admin,
-        &format!("/tasks/86c1abcde?project={project}"),
-    )
-    .await;
+    client::write_tracker(&server, &admin, &project, &clickup_tracker()).await;
+    let read = client::read_task(&server, &admin, "86c1abcde", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::CONFLICT);
     let problem: Value = read.json().await.unwrap();
     assert!(
@@ -223,7 +201,7 @@ async fn a_project_without_a_tracker_has_no_task_to_read() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &admin).await;
-    let read = get(&server, &admin, &format!("/tasks/7?project={project}")).await;
+    let read = client::read_task(&server, &admin, "7", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::CONFLICT);
 }
 
@@ -253,7 +231,7 @@ async fn a_github_issue_is_read_with_all_its_comments() {
         }),
         comments,
     );
-    let read = get(&server, &admin, &format!("/tasks/7?project={project}")).await;
+    let read = client::read_task(&server, &admin, "7", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::OK);
     let task: Value = read.json().await.unwrap();
     assert_eq!(task["id"], "7");
@@ -273,12 +251,7 @@ async fn a_github_task_id_is_an_issue_number() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
-    let read = get(
-        &server,
-        &admin,
-        &format!("/tasks/TEN-301?project={project}"),
-    )
-    .await;
+    let read = client::read_task(&server, &admin, "TEN-301", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -287,7 +260,7 @@ async fn a_github_tracker_needs_the_github_app_on_the_repository() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
-    let read = get(&server, &admin, &format!("/tasks/7?project={project}")).await;
+    let read = client::read_task(&server, &admin, "7", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::CONFLICT);
 }
 
@@ -297,7 +270,7 @@ async fn only_a_member_reads_a_task() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let stranger = server.add_user("Other", "ayse", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
-    let read = get(&server, &stranger, &format!("/tasks/7?project={project}")).await;
+    let read = client::read_task(&server, &stranger, "7", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::FORBIDDEN);
 }
 
@@ -313,13 +286,7 @@ async fn post_event(
     task: &str,
 ) {
     let body = json!([{ "id": id, "at": now(), "type": kind, "project": project, "task": task }]);
-    let response = reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
+    let response = client::record_events(server, token, &body).await;
     assert_eq!(response.status(), StatusCode::OK);
 }
 
@@ -329,17 +296,8 @@ fn now() -> String {
         .unwrap()
 }
 
-async fn status_change_results(server: &TestServer) -> Vec<Value> {
-    let bodies: Vec<String> = sqlx::query_scalar(
-        "select body from events where type = 'task.tracker_status_changed' order by rowid",
-    )
-    .fetch_all(&server.db)
-    .await
-    .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
+async fn status_change_results(server: &TestServer, scope: &TaskScope<'_>) -> Vec<Value> {
+    stored_events_of_type(server, scope, "task.tracker_status_changed").await
 }
 
 async fn waiting_changes(server: &TestServer) -> i64 {
@@ -349,9 +307,13 @@ async fn waiting_changes(server: &TestServer) -> i64 {
         .unwrap()
 }
 
-async fn results_after_sending(server: &TestServer, expected: usize) -> Vec<Value> {
+async fn results_after_sending(
+    server: &TestServer,
+    scope: &TaskScope<'_>,
+    expected: usize,
+) -> Vec<Value> {
     for _ in 0..100 {
-        let results = status_change_results(server).await;
+        let results = status_change_results(server, scope).await;
         if results.len() >= expected {
             return results;
         }
@@ -402,7 +364,12 @@ async fn a_started_task_moves_to_in_progress_in_clickup() {
         "86c1abcde",
     )
     .await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results[0]["event"], STARTED_ID);
     assert_eq!(results[0]["status"], "in_progress");
     assert_eq!(results[0]["result"], "In Progress");
@@ -434,7 +401,12 @@ async fn a_tracker_that_answers_503_is_asked_again() {
         "86c1abcde",
     )
     .await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results[0]["result"], "in progress");
     assert_eq!(waiting_changes(&server).await, 0);
 }
@@ -459,7 +431,12 @@ async fn a_status_the_list_lacks_fails_at_once() {
         "86c1abcde",
     )
     .await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(
         results[0]["result"],
         "failed: the list has no status in progress; its statuses are: to do, doing, complete"
@@ -500,7 +477,12 @@ async fn only_the_last_status_is_sent() {
     .await;
     wait_for_two_more_failures(&server).await;
     server.clickup.fail_next(0);
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "86c1abcde",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["event"], CLOSED_ID);
     assert_eq!(results[0]["result"], "complete");
@@ -524,24 +506,14 @@ async fn a_closed_task_closes_its_github_issue() {
     );
     post_event(&server, &admin, STARTED_ID, "task.started", &project, "7").await;
     post_event(&server, &admin, CLOSED_ID, "task.closed", &project, "7").await;
-    let results = results_after_sending(&server, 1).await;
+    let scope = TaskScope {
+        token: &admin,
+        project: &project,
+        task: "7",
+    };
+    let results = results_after_sending(&server, &scope, 1).await;
     assert_eq!(results[0]["result"], "closed");
     assert_eq!(server.github.issue(7)["state"], "closed");
-}
-
-pub(crate) async fn post_task(
-    server: &TestServer,
-    token: &Token,
-    project: &str,
-    body: Value,
-) -> Response {
-    reqwest::Client::new()
-        .post(server.url(&format!("/tasks?project={project}")))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
 }
 
 fn new_task(from_agent: bool) -> Value {
@@ -560,7 +532,8 @@ async fn a_member_writes_a_clickup_task_in_the_list_with_the_agent_tag() {
     let member = server.add_user("Wegobi", "ali", Role::Member).await;
     let project = with_clickup_tracker(&server, &admin).await;
     server.clickup.add_list("901234567", &["to do"]);
-    let response = post_task(&server, &member, &project, new_task(true)).await;
+    let response =
+        client::create_task(&server, &member, &[("project", &project)], &new_task(true)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
@@ -585,18 +558,13 @@ async fn a_clickup_task_with_a_parent_goes_to_the_parents_list() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_clickup_tracker(&server, &admin).await;
     let tracker = json!({ "kind": "clickup", "parent": "86c1abcde", "list": "111" });
-    put(
-        &server,
-        &admin,
-        &format!("/projects/{project}/tracker"),
-        tracker,
-    )
-    .await;
+    client::write_tracker(&server, &admin, &project, &tracker).await;
     server
         .clickup
         .add_task("86c1abcde", clickup_task_in_list(), vec![]);
     server.clickup.add_list("901234567", &["to do"]);
-    let response = post_task(&server, &admin, &project, new_task(false)).await;
+    let response =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(false)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let created = server.clickup.created();
     assert_eq!(created[0].0, "901234567");
@@ -609,14 +577,9 @@ async fn a_clickup_tracker_without_list_or_parent_writes_no_task() {
     let server = TestServer::start().await;
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_clickup_tracker(&server, &admin).await;
-    put(
-        &server,
-        &admin,
-        &format!("/projects/{project}/tracker"),
-        json!({ "kind": "clickup" }),
-    )
-    .await;
-    let response = post_task(&server, &admin, &project, new_task(false)).await;
+    client::write_tracker(&server, &admin, &project, &json!({ "kind": "clickup" })).await;
+    let response =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(false)).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let problem: Value = response.json().await.unwrap();
     assert!(
@@ -632,7 +595,8 @@ async fn a_github_issue_is_written_after_its_missing_labels() {
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
     server.github.add_label("tenport");
-    let response = post_task(&server, &admin, &project, new_task(true)).await;
+    let response =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(true)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
@@ -656,7 +620,8 @@ async fn a_label_the_app_may_not_make_is_a_bad_gateway() {
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
     server.github.forbid_labels();
-    let response = post_task(&server, &admin, &project, new_task(true)).await;
+    let response =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(true)).await;
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     let problem: Value = response.json().await.unwrap();
     assert_eq!(problem["code"], "bad-gateway");
@@ -670,7 +635,8 @@ async fn a_github_rate_limit_is_unavailable_with_the_seconds_github_asks_to_wait
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
     server.github.rate_limit_labels(37);
-    let response = post_task(&server, &admin, &project, new_task(true)).await;
+    let response =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(true)).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()["retry-after"], "37");
     let problem: Value = response.json().await.unwrap();
@@ -684,8 +650,10 @@ async fn two_new_github_tasks_use_one_token_of_the_repository() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
-    let first = post_task(&server, &admin, &project, new_task(false)).await;
-    let second = post_task(&server, &admin, &project, new_task(false)).await;
+    let first =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(false)).await;
+    let second =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(false)).await;
     assert_eq!(first.status(), StatusCode::CREATED);
     assert_eq!(second.status(), StatusCode::CREATED);
     assert_eq!(server.github.mints().len(), 1);
@@ -697,10 +665,16 @@ async fn a_new_task_needs_a_member_and_valid_labels() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let stranger = server.add_user("Other", "ayse", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
-    let forbidden = post_task(&server, &stranger, &project, new_task(false)).await;
+    let forbidden = client::create_task(
+        &server,
+        &stranger,
+        &[("project", &project)],
+        &new_task(false),
+    )
+    .await;
     assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
     let bad = json!({ "title": "x", "description": "", "labels": ["a".repeat(51)] });
-    let refused = post_task(&server, &admin, &project, bad).await;
+    let refused = client::create_task(&server, &admin, &[("project", &project)], &bad).await;
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -711,13 +685,14 @@ async fn a_github_task_that_was_written_can_be_read_back() {
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
     server.github.add_label("tenport");
-    let written: Value = post_task(&server, &admin, &project, new_task(true))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let written: Value =
+        client::create_task(&server, &admin, &[("project", &project)], &new_task(true))
+            .await
+            .json()
+            .await
+            .unwrap();
     let id = written["id"].as_str().unwrap();
-    let read = get(&server, &admin, &format!("/tasks/{id}?project={project}")).await;
+    let read = client::read_task(&server, &admin, id, &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::OK);
     let task: Value = read.json().await.unwrap();
     assert_eq!(task["title"], "Read a task through Tenport");
@@ -731,6 +706,6 @@ async fn a_github_task_that_was_never_written_is_not_found() {
     let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = with_github_tracker(&server, &admin).await;
     server.github.install("enojen/tenport");
-    let read = get(&server, &admin, &format!("/tasks/999999?project={project}")).await;
+    let read = client::read_task(&server, &admin, "999999", &[("project", &project)]).await;
     assert_eq!(read.status(), StatusCode::NOT_FOUND);
 }

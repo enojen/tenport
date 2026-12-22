@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::OrganizationId;
 use crate::cluster::SecretName;
+use crate::events::event_enum;
 use crate::hidden::hidden_debug;
 use crate::id::short_id;
 use crate::name::{Name, parsed_text};
@@ -67,32 +68,19 @@ pub struct Project {
     pub repo: Repo,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum ProjectsEvent {
-    #[serde(rename = "project.added")]
-    ProjectAdded(ProjectAdded),
-    #[serde(rename = "project.secret_changed")]
-    SecretChanged(SecretChanged),
-    #[serde(rename = "project.secret_deleted")]
-    SecretDeleted(SecretDeleted),
-    #[serde(rename = "project.tracker_changed")]
-    TrackerChanged(TrackerChanged),
-    #[serde(rename = "project.tracker_deleted")]
-    TrackerDeleted(TrackerDeleted),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type")]
+    pub enum ProjectsEvent {
+        "project.added" => ProjectAdded(ProjectAdded),
+        "project.secret_changed" => SecretChanged(SecretChanged),
+        "project.secret_deleted" => SecretDeleted(SecretDeleted),
+        "project.tracker_changed" => TrackerChanged(TrackerChanged),
+        "project.tracker_deleted" => TrackerDeleted(TrackerDeleted),
+    }
 }
 
 impl ProjectsEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::ProjectAdded(_) => "project.added",
-            Self::SecretChanged(_) => "project.secret_changed",
-            Self::SecretDeleted(_) => "project.secret_deleted",
-            Self::TrackerChanged(_) => "project.tracker_changed",
-            Self::TrackerDeleted(_) => "project.tracker_deleted",
-        }
-    }
-
     pub fn subject(&self) -> String {
         let project = match self {
             Self::ProjectAdded(added) => &added.id,

@@ -1,6 +1,6 @@
 # injector
 
-A box must reach GitHub and its tracker, but it should not hold a token that works anywhere
+A box must reach GitHub, but it should not hold a token that works anywhere
 else. The box holds a placeholder (`tbxph_...`) instead. The injector sits behind the egress
 proxy and writes the real value into each request on its way out.
 

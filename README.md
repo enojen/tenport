@@ -1,85 +1,146 @@
 # Tenport
 
 Tenport is the backend of Tenyard. It is one service, written in Rust, that holds all the state:
-the users and their organizations, the projects, the lanes and their tasks, the agents, the
-events and the costs. Everything else talks to it over HTTP.
+the users and their organizations, the projects, the lanes and their tasks, the agents, the runs,
+the pull requests and the reports. Every change is an event. Tenport writes the event to a log
+and updates its tables in the same transaction. Everything else talks to Tenport over HTTP.
 
-`docs/capabilities.md` says what Tenport must do. Read it first.
-
-## The crates
-
-The repository is a Cargo workspace: one `Cargo.toml` and one `Cargo.lock` at the root, and one
-crate for each program or shared library under `crates/`. Each program has its own image.
-
-| Crate | What it is | Image |
-|---|---|---|
-| `crates/tenport-injector` | The proxy that writes the real token into a box's request to GitHub or its tracker | `ghcr.io/enojen/tenport-injector` |
-| `crates/tenport-procs` | The sidecar of each box pod: the CPU and memory of each group of processes | `ghcr.io/enojen/tenport-procs` |
-| `crates/tenport-server` | The backend, binary `tenport`: with no arguments it serves the API; `tenport user add` adds a user and prints its token once | `ghcr.io/enojen/tenport-server` |
-| `crates/tenport-try-sidecar` | Stands next to a project in a Try, for every project: records each call to it and queries a copy of its database | `ghcr.io/enojen/tenport-try-sidecar` |
-| `crates/tenport-run-credentials` | The request and the answer between the server and the injector | a library |
-
-The injector and procs came from the tenyard repository, where
-their earlier history stays.
+Tenport also talks to the outside for the other repositories. It starts the runs on Kubernetes,
+writes the tasks in the tracker (ClickUp or GitHub Issues), opens the pull request of a task and
+reads its CI from the webhooks of GitHub.
 
 ## The four repositories
 
 | Repository | What it is | How it uses Tenport |
 |---|---|---|
-| `tenport` | The backend: state, accounts, tokens, agents; also the injector and procs | |
-| `tenbox` | The CLI that runs one task through plan, build, check, review and PR | Sends events, asks for state, starts agents. It keeps the git and worktree work |
-| `tenface` | The panel: lanes, tasks and agents, on the phone first | Reads the state over HTTP and SSE. It only shows; it does not change state |
-| `tenyard` | The cluster: k3s on Hetzner, Flux, monitoring | Runs Tenport's images. Holds their manifests and Secrets, not their code |
+| `tenport` | The backend, the injector, procs and the try sidecar | |
+| `tenbox` | The CLI and the box image in which a coding agent works on one task | Sends the events of each task and lane, reads the state, starts runs, opens the pull request |
+| `tenyard` | The cluster: k3s on Hetzner, kept in git and applied by Flux | Runs the images of Tenport and holds their manifests, their Secrets and the run templates |
+| `tenface` | The web panel | Shows the state; Tenport is its backend |
 
-Tenport replaces the server in `tenbox/server` (TypeScript). That server keeps running until
-Tenport does the same work.
+## One task, from the side of Tenport
 
-## The API contract
+1. A task comes from the tracker. `POST /tasks` writes a new one there, and
+   `POST /lanes/{lane}/tasks` writes it and adds it to a phase of a lane.
+2. Tenbox sends `task.started` to `POST /events`, with the branch and the base. Tenport sets the
+   `in_progress` status of the project's tracker on the task.
+3. The worker session records its work as events: `intent.written`, `decision.made`,
+   `proof.recorded`, `note.added`, the `check.finished` of the `fast` tier and
+   `review.finished`. A session in a box sends them with its run token.
+4. `POST /tasks/{task}/gate` checks the events at the pushed HEAD. With no gap, Tenport writes
+   `gate.passed`. Else it answers 409 with the gaps.
+5. `GET /tasks/{task}/state` folds the events of the task and gives the next step: `worker`,
+   `check`, `try`, `pr-worker` or `none`. Tenbox runs that step.
+6. `check`: a run of kind `check-run` runs the `full` tier of the checks at the gate sha. Tenbox
+   sends its `check.finished`.
+7. `try`: a run of kind `project-runtime` starts the project at that sha with the try sidecar
+   next to it. A run of kind `try-agent` then tries the change and records `try.call_made`,
+   `try.db_queried`, `try.logs_read`, `try.scenario_finished` and `try.finished`.
+8. `pr-worker`: `POST /pull-requests` opens the pull request of the task's branch, or updates
+   it. Tenport writes the body from the events of the task and writes `pr.opened`. It also
+   writes each `check.finished` to GitHub as the commit status `tenbox/fast` or `tenbox/full`.
+9. GitHub calls `POST /github/webhook`. Tenport reads the pull request and its CI, and writes
+   `pr.changed` with the fields that changed: the head, the CI, the draft and the mergeable.
+10. A person merges the pull request; Tenport never merges. On the webhook Tenport writes
+    `pr.changed` with `state` `merged`, then `task.closed`, and sets the `done` status of the
+    tracker on the task. For a project with a `github` tracker, the `issues` webhook also
+    closes the task of a closed issue.
 
-Tenport writes the contract as an OpenAPI file. The panel and the CLI make their types from that
-file, so the three repositories cannot disagree about a field.
+A lane is one long piece of work: its goal, its phases in order, and its decisions, notes and
+handoffs. Tenbox sends the `lane.*` events to `POST /events`, and `GET /lanes/{lane}` gives the
+phases with their tasks.
 
-## First steps with Rust
+An agent can find a bug or a missing piece of Tenbox or Tenyard. It files a report with
+`POST /reports`. A person reads the report, then opens it as an issue in `enojen/tenbox` or
+`enojen/tenyard` (`POST /reports/{report}/issue`) or dismisses it.
 
-Rust is installed on this computer with `rustup`; the tools are in `~/.cargo/bin`.
-`rust-toolchain.toml` pins the version (1.99.1, edition 2024), the same as CI and the images;
-`rustup` installs it on the first `cargo` command in this repository.
+## The runs
 
-The commands you will use every day:
+A run is one Kubernetes Job, or a Pod and a Service for a project runtime. Tenport makes it in
+the `tenbox` namespace from the templates in `TENPORT_RUN_TEMPLATE`. A run has one of four kinds:
 
-| Command | What it does |
+| Kind | What it runs |
 |---|---|
-| `cargo build` | Compiles every crate |
-| `cargo build -p tenport-injector` | Compiles one crate |
-| `cargo run -p tenport-procs` | Compiles and starts one program |
-| `cargo test` | Runs the tests |
-| `cargo fmt` | Formats the code |
-| `cargo clippy` | Lints the code; treat each warning as an error |
-| `cargo add <crate>` | Adds a library to `Cargo.toml` |
+| `worker-agent` | One tenbox command in a box, with an agent of the user |
+| `check-run` | The `full` tier of the checks of one commit; Tenport scales BuildKit up for it |
+| `project-runtime` | The running project of one commit, with its backing services and the try sidecar |
+| `try-agent` | The try agent, which tries a project runtime |
 
-In VS Code, install the `rust-analyzer` extension. It shows the types, the errors and the
-completions while you write.
+The box never sees a real token. It gets a placeholder (`tbxph_...`), and the injector asks
+Tenport for the real GitHub token while the run is open (`POST /run-credentials`). A run also
+gets a run token (`tbxr_...`) that reaches only its own task. Tenport records the end of each
+run as `run.finished`, and scales BuildKit down when it is idle.
 
-Where to learn:
+## The crates
 
-- "The Rust Programming Language" (the book): https://doc.rust-lang.org/book/. Chapters 1 to 10
-  are enough to start. Ownership (chapter 4) is the part that is new for a TypeScript developer.
-- "Rust by Example": https://doc.rust-lang.org/rust-by-example/, short examples for each topic.
-- `crates/tenport-injector` is a small Rust service that already runs on the cluster. It uses `tokio`
-  and `hyper`, the same base as the server will use.
+The repository is one Cargo workspace. Each program has its own image.
 
-## The stack (proposed, not decided)
-
-| Need | Crate | Why |
+| Crate | What it is | Image |
 |---|---|---|
-| Async runtime | `tokio` | The base of almost every Rust server; the injector uses it |
-| HTTP and SSE | `axum` | Built on `tokio` and `hyper`; has SSE support |
-| Database | `sqlx` with SQLite | Checks each SQL query at compile time. The tenbox server uses SQLite today |
-| OpenAPI | `utoipa` | Makes the OpenAPI file from the Rust types |
-| Kubernetes | `kube` | Watches Jobs, Pods, Nodes and PVCs, and makes Secrets |
-| JSON | `serde`, `serde_json` | The standard way to read and write JSON |
-| Errors | `thiserror` | One error type per module, with clear messages |
-| Logs | `tracing` | Structured logs |
+| `crates/tenport-server` | The backend, binary `tenport` | `ghcr.io/enojen/tenport-server` |
+| `crates/tenport-injector` | The proxy that writes the real token into a request of a box to GitHub | `ghcr.io/enojen/tenport-injector` |
+| `crates/tenport-procs` | The sidecar of each box pod: the CPU and memory of each group of processes | `ghcr.io/enojen/tenport-procs` |
+| `crates/tenport-try-sidecar` | Stands next to a project runtime: records each call to it and queries its database | `ghcr.io/enojen/tenport-try-sidecar` |
+| `crates/tenport-run-credentials` | The request and the answer between the server and the injector | a library |
+
+The root `Dockerfile` and `compose.yaml` build and start the server in try mode, for the try
+agent of Tenbox. That image is `ghcr.io/enojen/tenport-try`. The server of the cluster is built
+from `crates/tenport-server/Dockerfile`.
+
+## Build, run and test
+
+`rust-toolchain.toml` pins Rust 1.99.1, the same version as the images.
+
+```sh
+cargo build --workspace
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+docker compose up --build       # Tenport in try mode on localhost:18080, with fakes
+```
+
+`tenport` with no arguments serves the API. `tenport user add --name <name> --github <login>
+--organization <organization>` adds a user and prints its token once, as JSON. `tenport token
+add --github <login>` gives a user one more token, and `tenport token delete --github <login>`
+deletes every token of a user, for a token that leaked.
+
+The SQL is checked at compile time. `CLAUDE.md` says how to make the local database, add a
+migration and update `.sqlx/`. The HTTP tests in `crates/tenport-server/tests/it/` start a real
+server on a real SQLite, with a fake cluster and no mocks.
+
+## Configuration
+
+The server reads environment variables. `RUST_LOG` sets the log filter.
+
+| Variable | What it is |
+|---|---|
+| `TENPORT_DATABASE` | The SQLite file. Required |
+| `TENPORT_LISTEN` | The address and the port. Default `127.0.0.1:8080` |
+| `TENPORT_RUN_TEMPLATE` | The directory of the run templates. Default `/etc/tenport/run-template` |
+| `TENPORT_RUN_NAMESPACE` | The namespace of the runs. Default `tenbox` |
+| `TENPORT_BOX_IMAGE` | The box image of a run |
+| `TENPORT_REGISTRY`, `TENPORT_TRY_SIDECAR_IMAGE` | The registry of the project images and the try sidecar image, for a project runtime |
+| `TENPORT_BUILDKIT_NAMESPACE`, `TENPORT_BUILDKIT_STATEFULSET`, `TENPORT_BUILDKIT_IDLE_SECONDS` | BuildKit, and how long it stays up when idle |
+| `TENPORT_RUN_CREDENTIAL_KEY_FILE` | The key of the placeholders. Required |
+| `TENPORT_INJECTOR_TOKEN_FILE` | The token of the injector. Required |
+| `TENPORT_GITHUB_APP_ID`, `TENPORT_GITHUB_APP_KEY_FILE` | The GitHub App. Required |
+| `TENPORT_GITHUB_WEBHOOK_SECRET_FILE` | The webhook secret. Without it, `POST /github/webhook` answers 404 |
+| `TENPORT_MODE`, `TENPORT_TRY_TOKEN` | `try` starts the try mode, with fakes for the cluster, GitHub and ClickUp |
+
+## The API and its events
+
+`crates/tenport-server/openapi.json` is the API as the server makes it, and `GET /openapi.json`
+serves it. Tenbox keeps a copy and checks its events against it. A change only adds: a new
+endpoint, a new event type or a new optional field. `GET /tasks/{task}/events?follow=true` sends
+the events of a task as an SSE stream.
+
+## More
+
+- `CLAUDE.md`: the layout of the code and the rules for a change.
+- `docs/tests.md`: how to write an HTTP test and drive the fakes.
+- `docs/try.md`: the try mode and its fakes.
+- `docs/capabilities.md`: what Tenport must do, and the history of its decisions.
+- The READMEs of the injector, procs and the try sidecar, in their crates.
 
 ## License
 

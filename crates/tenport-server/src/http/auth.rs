@@ -56,6 +56,7 @@ impl FromRequestParts<AppState> for Caller {
             .await
             .map_err(HttpError::internal)?
             .ok_or(HttpError::Unauthorized)?;
+        state.limiter.take_request(&caller.user, Instant::now())?;
         Ok(Self::Run(caller))
     }
 }

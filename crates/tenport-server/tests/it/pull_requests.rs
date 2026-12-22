@@ -4,8 +4,10 @@ use tenport_server::accounts::{Role, Token};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::runs::{get, project_of};
+use crate::client;
+use crate::runs::project_of;
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 
 mod commit_statuses;
 mod refresh_open;
@@ -20,27 +22,6 @@ pub const PULL_REQUEST_WORKFLOW: &str =
 const STARTED_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
 const FAST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
 const FULL_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f42";
-
-async fn post_events(server: &TestServer, token: &Token, body: Value) {
-    let response = reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-pub async fn post_pull_request(server: &TestServer, token: &Token, body: Value) -> Response {
-    reqwest::Client::new()
-        .post(server.url("/pull-requests"))
-        .bearer_auth(token.expose())
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-}
 
 fn event(id: &str, kind: &str, project: &str) -> Value {
     json!({
@@ -83,7 +64,12 @@ const CHECKS: &str =
 async fn post_decision(server: &TestServer, token: &Token, project: &str) {
     let mut decision = event(DECISION_ID, "decision.made", project);
     decision["text"] = json!("keep the slot table");
-    post_events(server, token, json!([decision])).await;
+    assert_eq!(
+        client::record_events(server, token, &json!([decision]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 }
 
 pub async fn task_with_checks(server: &TestServer, token: &Token, title: Option<&str>) -> String {
@@ -104,20 +90,20 @@ pub async fn task_with_checks_and_no_ci(
         check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass"),
         check_finished(FULL_ID, &project, "full", HEAD, "all 9 check(s) pass"),
     ]);
-    post_events(server, token, events).await;
+    assert_eq!(
+        client::record_events(server, token, &events).await.status(),
+        StatusCode::OK
+    );
     project
 }
 
-async fn pr_opened_events(server: &TestServer) -> Vec<Value> {
-    let bodies: Vec<String> =
-        sqlx::query_scalar("select body from events where type = 'pr.opened' order by rowid")
-            .fetch_all(&server.db)
-            .await
-            .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
+async fn pr_opened_events(server: &TestServer, token: &Token, project: &str) -> Vec<Value> {
+    let scope = TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    };
+    stored_events_of_type(server, &scope, "pr.opened").await
 }
 
 fn pull_request_12(project: &str, draft: bool, ci: Option<&str>) -> Value {
@@ -145,7 +131,7 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
     let project = task_with_checks(&server, &token, Some("Open the PR from Tenport")).await;
     post_decision(&server, &token, &project).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
@@ -162,7 +148,7 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
             "draft": true
         })]
     );
-    let opened = pr_opened_events(&server).await;
+    let opened = pr_opened_events(&server, &token, &project).await;
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0]["number"], 12);
     assert_eq!(
@@ -178,10 +164,10 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, Some("Open the PR from Tenport")).await;
-    post_pull_request(&server, &token, wanted(&project, false)).await;
+    client::open_pull_request(&server, &token, &wanted(&project, false)).await;
     post_decision(&server, &token, &project).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -192,7 +178,7 @@ async fn a_second_call_updates_the_open_pull_request_and_writes_no_event() {
     assert_eq!(pull["title"], "Open the PR from Tenport");
     assert_eq!(pull["body"], format!("{DESCRIPTION}\n\n{CHECKS}"));
     assert_eq!(server.github.pull_writes().len(), 2);
-    assert_eq!(pr_opened_events(&server).await.len(), 1);
+    assert_eq!(pr_opened_events(&server, &token, &project).await.len(), 1);
 }
 
 #[tokio::test]
@@ -204,7 +190,7 @@ async fn the_body_comes_from_the_records_of_the_task_and_not_from_a_sent_descrip
     let mut old_client = wanted(&project, false);
     old_client["description"] = json!("Adds it.");
 
-    let response = post_pull_request(&server, &token, old_client).await;
+    let response = client::open_pull_request(&server, &token, &old_client).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
@@ -218,9 +204,9 @@ async fn ready_marks_an_open_draft_ready() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, false)).await;
+    client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, true)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, true)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -228,25 +214,17 @@ async fn ready_marks_an_open_draft_ready() {
         pull_request_12(&project, false, Some("pending"))
     );
     assert_eq!(server.github.marked_ready(), vec!["PR_node_12".to_owned()]);
-    let read = get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await;
+    let read = client::find_pull_request(&server, &token, "12", &[("project", &project)]).await;
     assert_eq!(read.json::<Value>().await.unwrap()["draft"], false);
-    let events: Vec<Value> = get(
-        &server,
-        &token,
-        &format!("/tasks/TEN-301/events?project={project}"),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
+    let events: Vec<Value> =
+        client::list_task_events(&server, &token, "TEN-301", &[("project", &project)])
+            .await
+            .json()
+            .await
+            .unwrap();
     let ready: Vec<&Value> = events
         .iter()
-        .filter(|event| event["type"] == "pr.ready_for_review")
+        .filter(|event| event["type"] == "pr.changed" && event["draft"] == false)
         .collect();
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0]["number"], 12);
@@ -258,76 +236,29 @@ async fn the_answer_of_an_update_is_the_stored_pull_request() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks_and_no_ci(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, false)).await;
+    client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, true)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, true)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let updated: Value = response.json().await.unwrap();
     assert_eq!(updated, pull_request_12(&project, false, Some("none")));
-    let read = get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await;
+    let read = client::find_pull_request(&server, &token, "12", &[("project", &project)]).await;
     assert_eq!(read.json::<Value>().await.unwrap(), updated);
 }
 
 #[tokio::test]
-async fn a_client_cannot_send_pr_ready_for_review() {
+async fn a_client_cannot_send_pr_changed() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
-    let mut ready = event(STARTED_ID, "pr.ready_for_review", &project);
-    ready["number"] = json!(12);
+    let mut changed = event(STARTED_ID, "pr.changed", &project);
+    changed["number"] = json!(12);
+    changed["draft"] = json!(false);
 
-    let response = reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&json!([ready]))
-        .send()
-        .await
-        .unwrap();
+    let response = client::record_events(&server, &token, &json!([changed])).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn a_client_cannot_send_the_pr_events_that_tenport_writes() {
-    let server = TestServer::start().await;
-    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    let project = project_of(&server, &token).await;
-    let mut finished = event(STARTED_ID, "pr.ci_finished", &project);
-    finished["number"] = json!(12);
-    finished["sha"] = json!(HEAD);
-    finished["ci"] = json!("pass");
-    let mut merged = event(FAST_ID, "pr.merged", &project);
-    merged["number"] = json!(12);
-    merged["merge_commit_sha"] = json!(MERGE_COMMIT);
-    merged["head_in_base"] = json!(true);
-    let mut closed = event(FULL_ID, "pr.closed", &project);
-    closed["number"] = json!(12);
-    let mut synchronized = event(STARTED_ID, "pr.synchronized", &project);
-    synchronized["number"] = json!(12);
-    synchronized["head_sha"] = json!(HEAD);
-    let mut converted = event(FAST_ID, "pr.converted_to_draft", &project);
-    converted["number"] = json!(12);
-    let mut mergeable = event(FULL_ID, "pr.mergeable_changed", &project);
-    mergeable["number"] = json!(12);
-    mergeable["mergeable"] = json!(true);
-    mergeable["mergeable_state"] = json!("clean");
-
-    for sent in [finished, merged, closed, synchronized, converted, mergeable] {
-        let response = reqwest::Client::new()
-            .post(server.url("/events"))
-            .bearer_auth(token.expose())
-            .json(&json!([sent]))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
 }
 
 #[tokio::test]
@@ -336,7 +267,7 @@ async fn a_new_pull_request_asked_ready_is_no_draft() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let response = post_pull_request(&server, &token, wanted(&project, true)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, true)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.json::<Value>().await.unwrap()["draft"], false);
@@ -350,7 +281,7 @@ async fn checks_at_an_older_sha_are_stale() {
     let project = task_with_checks(&server, &token, None).await;
     server.github.push_branch("TEN-301", OLD_HEAD);
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -368,13 +299,13 @@ async fn a_push_that_the_open_pull_request_does_not_show_yet_makes_the_checks_st
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, false)).await;
+    client::open_pull_request(&server, &token, &wanted(&project, false)).await;
     let body = server.github.pull(12)["body"].clone();
     server
         .github
         .push_branch_before_the_pull_sees_it("TEN-301", NEW_HEAD);
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -395,14 +326,18 @@ async fn a_task_without_a_fast_check_has_stale_checks() {
     let project = project_of(&server, &token).await;
     server.github.install(REPO);
     server.github.push_branch("TEN-301", HEAD);
-    post_events(
-        &server,
-        &token,
-        json!([started(&project, None, Some("TEN-301"))]),
-    )
-    .await;
+    assert_eq!(
+        client::record_events(
+            &server,
+            &token,
+            &json!([started(&project, None, Some("TEN-301"))])
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -415,9 +350,14 @@ async fn a_task_without_a_branch_is_a_conflict() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&server, &token).await;
     server.github.install(REPO);
-    post_events(&server, &token, json!([started(&project, None, None)])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([started(&project, None, None)]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
-    let response = post_pull_request(&server, &token, wanted(&project, false)).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let detail = response.json::<Value>().await.unwrap()["detail"].clone();
@@ -433,7 +373,7 @@ async fn the_title_is_the_task_id_without_a_stored_title_or_a_tracker() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    post_pull_request(&server, &token, wanted(&project, false)).await;
+    client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
     assert_eq!(server.github.pull(12)["title"], "TEN-301");
 }
@@ -443,12 +383,12 @@ async fn a_member_lists_the_pull_requests_of_a_task_and_reads_one() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
-    post_pull_request(&server, &token, wanted(&project, false)).await;
+    client::open_pull_request(&server, &token, &wanted(&project, false)).await;
 
-    let listed = get(
+    let listed = client::list_pull_requests(
         &server,
         &token,
-        &format!("/pull-requests?project={project}&task=TEN-301"),
+        &[("project", &project), ("task", "TEN-301")],
     )
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
@@ -456,23 +396,13 @@ async fn a_member_lists_the_pull_requests_of_a_task_and_reads_one() {
         listed.json::<Value>().await.unwrap(),
         json!([pull_request_12(&project, true, Some("pending"))])
     );
-    let one = get(
-        &server,
-        &token,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await;
+    let one = client::find_pull_request(&server, &token, "12", &[("project", &project)]).await;
     assert_eq!(one.status(), StatusCode::OK);
     assert_eq!(
         one.json::<Value>().await.unwrap(),
         pull_request_12(&project, true, Some("pending"))
     );
-    let missing = get(
-        &server,
-        &token,
-        &format!("/pull-requests/13?project={project}"),
-    )
-    .await;
+    let missing = client::find_pull_request(&server, &token, "13", &[("project", &project)]).await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 
@@ -485,10 +415,10 @@ async fn the_pull_requests_of_a_task_come_newest_first_in_pages() {
         insert_pull_request(&server, &project, number).await;
     }
 
-    let first = get(
+    let first = client::list_pull_requests(
         &server,
         &token,
-        &format!("/pull-requests?project={project}&task=TEN-301&limit=2"),
+        &[("project", &project), ("task", "TEN-301"), ("limit", "2")],
     )
     .await;
     let link = first.headers()["link"].to_str().unwrap().to_owned();
@@ -497,10 +427,15 @@ async fn the_pull_requests_of_a_task_come_newest_first_in_pages() {
         link,
         format!("</pull-requests?project={project}&task=TEN-301&limit=2&after=15>; rel=\"next\"")
     );
-    let rest = get(
+    let rest = client::list_pull_requests(
         &server,
         &token,
-        &format!("/pull-requests?project={project}&task=TEN-301&limit=2&after=15"),
+        &[
+            ("project", &project),
+            ("task", "TEN-301"),
+            ("limit", "2"),
+            ("after", "15"),
+        ],
     )
     .await;
     assert_eq!(numbers_of(rest).await, vec![12]);
@@ -533,22 +468,42 @@ async fn a_user_of_another_organization_is_forbidden() {
     let stranger = server.add_user("Other", "ayse", Role::Admin).await;
     let project = task_with_checks(&server, &token, None).await;
 
-    let opened = post_pull_request(&server, &stranger, wanted(&project, false)).await;
-    let listed = get(
+    let opened = client::open_pull_request(&server, &stranger, &wanted(&project, false)).await;
+    let listed = client::list_pull_requests(
         &server,
         &stranger,
-        &format!("/pull-requests?project={project}&task=TEN-301"),
+        &[("project", &project), ("task", "TEN-301")],
     )
     .await;
-    let one = get(
-        &server,
-        &stranger,
-        &format!("/pull-requests/12?project={project}"),
-    )
-    .await;
+    let one = client::find_pull_request(&server, &stranger, "12", &[("project", &project)]).await;
 
     assert_eq!(opened.status(), StatusCode::FORBIDDEN);
     assert_eq!(listed.status(), StatusCode::FORBIDDEN);
     assert_eq!(one.status(), StatusCode::FORBIDDEN);
     assert!(server.github.pull_writes().is_empty());
+}
+
+#[tokio::test]
+async fn an_open_pull_request_that_tenport_did_not_store_is_stored_at_the_next_call() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks(&server, &token, None).await;
+    sqlx::query(
+        "create trigger refuse_pr_opened before insert on events when new.type = 'pr.opened'
+         begin select raise(abort, 'the disk is full'); end",
+    )
+    .execute(&server.db)
+    .await
+    .unwrap();
+    let failed = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
+    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    sqlx::query("drop trigger refuse_pr_opened")
+        .execute(&server.db)
+        .await
+        .unwrap();
+
+    let again = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
+
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(pr_opened_events(&server, &token, &project).await.len(), 1);
 }

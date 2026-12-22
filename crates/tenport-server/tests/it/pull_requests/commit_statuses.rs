@@ -1,4 +1,6 @@
 use super::*;
+use crate::github_webhooks::ten_301;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 
 async fn statuses_after_writing(server: &TestServer, sha: &str, expected: usize) -> Vec<Value> {
     for _ in 0..100 {
@@ -11,17 +13,8 @@ async fn statuses_after_writing(server: &TestServer, sha: &str, expected: usize)
     panic!("no commit status was written at {sha}");
 }
 
-async fn written_events(server: &TestServer) -> Vec<Value> {
-    let bodies: Vec<String> = sqlx::query_scalar(
-        "select body from events where type = 'task.commit_status_written' order by rowid",
-    )
-    .fetch_all(&server.db)
-    .await
-    .unwrap();
-    bodies
-        .iter()
-        .map(|body| serde_json::from_str(body).unwrap())
-        .collect()
+async fn written_events(server: &TestServer, scope: &TaskScope<'_>) -> Vec<Value> {
+    stored_events_of_type(server, scope, "task.commit_status_written").await
 }
 
 async fn queued_statuses(server: &TestServer) -> i64 {
@@ -31,9 +24,13 @@ async fn queued_statuses(server: &TestServer) -> i64 {
         .unwrap()
 }
 
-async fn written_events_after_writing(server: &TestServer, expected: usize) -> Vec<Value> {
+async fn written_events_after_writing(
+    server: &TestServer,
+    scope: &TaskScope<'_>,
+    expected: usize,
+) -> Vec<Value> {
     for _ in 0..100 {
-        let written = written_events(server).await;
+        let written = written_events(server, scope).await;
         if written.len() >= expected {
             return written;
         }
@@ -52,6 +49,7 @@ fn failed_full_check(project: &str) -> Value {
     let mut check = event(FULL_ID, "check.finished", project);
     check["tier"] = json!("full");
     check["ok"] = json!(false);
+    check["summary"] = json!("red");
     check["sha"] = json!(HEAD);
     check
 }
@@ -63,7 +61,12 @@ async fn a_fast_check_that_passed_writes_tenbox_fast_success_with_its_summary() 
     let project = installed_project(&server, &token).await;
 
     let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
-    post_events(&server, &token, json!([check])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([check]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
     assert_eq!(
         statuses_after_writing(&server, HEAD, 1).await,
@@ -73,7 +76,7 @@ async fn a_fast_check_that_passed_writes_tenbox_fast_success_with_its_summary() 
             "description": "all 3 check(s) pass"
         })]
     );
-    let written = written_events_after_writing(&server, 1).await;
+    let written = written_events_after_writing(&server, &ten_301(&token, &project), 1).await;
     assert_eq!(written[0]["event"], FAST_ID);
     assert_eq!(written[0]["context"], "tenbox/fast");
     assert_eq!(written[0]["result"], "success");
@@ -86,37 +89,17 @@ async fn a_full_check_that_failed_writes_tenbox_full_failure() {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = installed_project(&server, &token).await;
 
-    post_events(&server, &token, json!([failed_full_check(&project)])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([failed_full_check(&project)]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
     assert_eq!(
         statuses_after_writing(&server, HEAD, 1).await,
         vec![json!({ "state": "failure", "context": "tenbox/full", "description": "red" })]
     );
-}
-
-#[tokio::test]
-async fn a_check_without_a_sha_writes_no_commit_status() {
-    let server = TestServer::start().await;
-    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    let project = installed_project(&server, &token).await;
-    let mut without_sha = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 pass");
-    without_sha["sha"] = Value::Null;
-
-    post_events(
-        &server,
-        &token,
-        json!([without_sha, failed_full_check(&project)]),
-    )
-    .await;
-
-    statuses_after_writing(&server, HEAD, 1).await;
-    let contexts: Vec<Value> = server
-        .github
-        .all_statuses()
-        .iter()
-        .map(|status| status["context"].clone())
-        .collect();
-    assert_eq!(contexts, vec![json!("tenbox/full")]);
 }
 
 #[tokio::test]
@@ -127,7 +110,12 @@ async fn a_rate_limited_commit_status_is_written_again() {
     server.github.rate_limit_status_writes(2, 0);
 
     let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
-    post_events(&server, &token, json!([check])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([check]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
 
     let statuses = statuses_after_writing(&server, HEAD, 1).await;
     assert_eq!(statuses.len(), 1);
@@ -142,7 +130,12 @@ async fn a_waiting_commit_status_is_written_after_a_restart() {
     server.github.rate_limit_status_writes(1, 3600);
 
     let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
-    post_events(&server, &token, json!([check])).await;
+    assert_eq!(
+        client::record_events(&server, &token, &json!([check]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
     for _ in 0..100 {
         if server.github.rate_limited_status_writes_left() == 0 {
             break;
@@ -155,7 +148,12 @@ async fn a_waiting_commit_status_is_written_after_a_restart() {
     restarted.write_commit_statuses(&server.db).await.unwrap();
 
     assert_eq!(server.github.statuses(HEAD).len(), 1);
-    assert_eq!(written_events(&server).await.len(), 1);
+    assert_eq!(
+        written_events(&server, &ten_301(&token, &project))
+            .await
+            .len(),
+        1
+    );
     assert_eq!(queued_statuses(&server).await, 0);
 }
 
@@ -171,14 +169,12 @@ async fn a_client_cannot_send_task_commit_status_written() {
     written["state"] = json!("success");
     written["result"] = json!("success");
 
-    let response = reqwest::Client::new()
-        .post(server.url("/events"))
-        .bearer_auth(token.expose())
-        .json(&json!([written]))
-        .send()
-        .await
-        .unwrap();
+    let response = client::record_events(&server, &token, &json!([written])).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(written_events(&server).await.is_empty());
+    assert!(
+        written_events(&server, &ten_301(&token, &project))
+            .await
+            .is_empty()
+    );
 }

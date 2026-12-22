@@ -3,15 +3,13 @@ use sqlx::{SqliteConnection, SqliteExecutor};
 use time::OffsetDateTime;
 
 use super::model::{
-    CiResult, NewCommitStatus, PullRequest, PullRequestNumber, PullRequestState, QueuedCommitStatus,
+    CiResult, NewCommitStatus, PrChanged, PullRequest, PullRequestNumber, PullRequestState,
+    QueuedCommitStatus,
 };
 use crate::events::{EventId, Stamp};
 use crate::projects::{ProjectId, Repo};
 use crate::runs::Branch;
-use crate::tasks::{
-    CommitSha, CommitStatusWritten, PrCiFinished, PrClosed, PrMergeableChanged, PrMerged,
-    PrSynchronized, TaskId,
-};
+use crate::tasks::{CommitSha, CommitStatusWritten, TaskId};
 
 pub async fn insert_pull_request(
     conn: &mut SqliteConnection,
@@ -39,96 +37,32 @@ pub async fn insert_pull_request(
     Ok(())
 }
 
-pub async fn update_pull_request_draft(
+pub async fn update_pull_request(
     conn: &mut SqliteConnection,
-    project: &ProjectId,
-    number: PullRequestNumber,
-    draft: bool,
+    changed: &PrChanged,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "update pull_requests set draft = ? where project_id = ? and number = ?",
-        draft,
-        project,
-        number,
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-pub async fn update_pull_request_ci(
-    conn: &mut SqliteConnection,
-    finished: &PrCiFinished,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "update pull_requests set head_sha = ?, ci = ? where project_id = ? and number = ?",
-        finished.sha,
-        finished.ci,
-        finished.project,
-        finished.number,
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-pub async fn update_pull_request_head(
-    conn: &mut SqliteConnection,
-    synchronized: &PrSynchronized,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "update pull_requests set head_sha = ?, ci = 'pending' where project_id = ? and number = ?",
-        synchronized.head_sha,
-        synchronized.project,
-        synchronized.number,
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-pub async fn update_pull_request_mergeable(
-    conn: &mut SqliteConnection,
-    changed: &PrMergeableChanged,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "update pull_requests set mergeable = ?, mergeable_state = ?
+        "update pull_requests set
+             head_sha = coalesce(?, head_sha),
+             ci = coalesce(?, case when ? is not null then 'pending' else ci end),
+             draft = coalesce(?, draft),
+             mergeable = coalesce(?, mergeable),
+             mergeable_state = coalesce(?, mergeable_state),
+             state = coalesce(?, state),
+             merge_commit_sha = coalesce(?, merge_commit_sha),
+             head_in_base = coalesce(?, head_in_base)
          where project_id = ? and number = ?",
+        changed.head_sha,
+        changed.ci,
+        changed.head_sha,
+        changed.draft,
         changed.mergeable,
         changed.mergeable_state,
+        changed.state,
+        changed.merge_commit_sha,
+        changed.head_in_base,
         changed.project,
         changed.number,
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-pub async fn update_pull_request_merged(
-    conn: &mut SqliteConnection,
-    merged: &PrMerged,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "update pull_requests set state = 'merged', merge_commit_sha = ?, head_in_base = ?
-         where project_id = ? and number = ?",
-        merged.merge_commit_sha,
-        merged.head_in_base,
-        merged.project,
-        merged.number,
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-pub async fn update_pull_request_closed(
-    conn: &mut SqliteConnection,
-    closed: &PrClosed,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "update pull_requests set state = 'closed' where project_id = ? and number = ?",
-        closed.project,
-        closed.number,
     )
     .execute(conn)
     .await?;

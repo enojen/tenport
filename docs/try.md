@@ -59,7 +59,8 @@ A request takes ids, not names. `GET /me` gives the id of the organization `Try`
 ## The Try paths
 
 A run waits in its fake job until the scenario ends the job; Tenport records the end at the next
-tick, as it does every minute on Kubernetes.
+tick. `POST /try/tick` runs a tick at once, and the server's timer runs one every 30 seconds, as
+on Kubernetes.
 
 | Path | What it does |
 | --- | --- |
@@ -83,8 +84,26 @@ A pull request that is merged:
    `GET /try/requests?service=github` has `POST /repos/<repo>/pulls` with status 201.
 4. `POST /try/github/pulls/<number>/merge`, then the `pull_request` webhook
    `{"action": "closed", "number": <number>, "pull_request": {"number": <number>}, "repository": {"full_name": "<repo>"}}`,
-   signed with the webhook secret, answers 204, and the table `events` has `pr.merged` with
-   `head_in_base: true`.
+   signed with the webhook secret, answers 204, and the table `events` has `pr.changed` with
+   `state: merged` and `head_in_base: true`.
+
+## A task at the gate
+
+`POST /events` refuses with 400 an event that the fold of the task state cannot read, and the
+message names the event and the missing field. A scenario that brings a task to its gate sends
+these bodies (each also has `project` and `task`; `sha` is the 40 digits of the head):
+
+| Event | Body |
+| --- | --- |
+| `task.started` | `{"id": <id>, "at": <time>, "type": "task.started", "project": P, "task": "T-1", "branch": "feat/t-1", "base": "main"}` |
+| `check.finished` (green, fast) | `{"type": "check.finished", "sha": SHA, "tier": "fast", "ok": true, "summary": "all 3 check(s) pass"}`; `ok` and `summary` are both needed, or `checks` to write them from |
+| `review.finished` | `{"type": "review.finished", "sha": SHA, "items": [], "new_words": [], "findings": []}` |
+| `try.written` | `{"type": "try.written", "scenarios": ["one sentence"]}`, or `{"none": true, "reason": "R"}` |
+| `note.added` | `{"type": "note.added", "text": "T"}` |
+
+Then `POST /tasks/T-1/gate?project=P` with `{"head": SHA, "clean": true, "full_checks": false}`
+answers 200 and writes `gate.passed`. Never send `gate.passed` through `POST /events`: it
+answers 400.
 
 ## What the try agent can see
 

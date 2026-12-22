@@ -2,8 +2,9 @@
 
 The Tenbox try agent tries a project with its own tools (`curl`, `jq`). Its calls must still be
 recorded, and it must read the project's database. The try sidecar does both, for every project:
-it knows nothing of Tenport. Tenbox starts it next to the project; the project shares the
-sidecar's network and publishes no port, so every call goes through the sidecar.
+it knows nothing of Tenport. On a computer Tenbox starts it next to the project, and on the
+cluster it is a container of the `project-runtime` run. The project shares the sidecar's network
+and publishes no port, so every call goes through the sidecar.
 
 One static Rust binary on `scratch`.
 
@@ -11,7 +12,7 @@ One static Rust binary on `scratch`.
 
 | Flag | What it is |
 |---|---|
-| `--proxy-listen` | The proxy port: every path goes on to the project as it is. Default `0.0.0.0:7700` |
+| `--proxy-listen` | The proxy port: every path goes on to the project as it is. A body over 8 MB is a 413, and a project that does not answer in 60 seconds is a 502. Default `0.0.0.0:7700` |
 | `--listen` | The sidecar's own port, with only the paths below. Default `0.0.0.0:7701` |
 | `--project` | The project's address, such as `127.0.0.1:8080` |
 | `--database` | Optional: the project's database as a `sqlx` URL, such as `sqlite:///data/tenport.db` |
@@ -30,8 +31,10 @@ One static Rust binary on `scratch`.
   `GET /changes`.
 - `GET /scenario`: `{ scenario }`, the started scenario, null before the first.
 - `POST /db` `{ sql }`: `{ rows }`. The query runs on a new copy of the database (with its `-wal`
-  and `-shm` files), so a write changes only the copy. A wrong query is a 400 `{ error }`; a
-  project with no `--database` is a 404.
+  and `-shm` files), so a write changes only the copy. A query with the word `attach` or `vacuum`
+  is refused, because it reaches a file that is not the copy. A query is stopped after 5 seconds,
+  and one with more than 1000 rows is refused. A wrong, stopped or refused query is a 400
+  `{ error }`; a project with no `--database` is a 404.
 - `POST /plan` `{ sql }`: `{ rows }`, the rows of `EXPLAIN QUERY PLAN <sql>` on a copy of the
   database. It writes no record. A query may keep its unbound `?`.
 - `GET /changes`: `{ tables }`, the rows that changed since the last `POST /scenario`. Each table

@@ -360,9 +360,9 @@ pub struct Recorded {
     request_body = Vec<ReportedEvent>,
     responses(
         (status = OK, description = "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both", body = Recorded),
-        (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together", body = Problem, content_type = PROBLEM_JSON),
+        (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together, or a task event has fields that the fold of the task state cannot read (it names the event and the missing or wrong field; see the fields each event type needs in its schema). Nothing is stored", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a task.started of a task in progress (code task-in-progress, with the branch of the task), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha with no try.written between them (code try-finished; a try.written after the last try.finished of a sha opens a new Try run at that sha). The rules read the events before it in the same request too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a task.started of a task in progress (code task-in-progress, with the branch of the task), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.command_run, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha with no try.written between them (code try-finished; a try.written after the last try.finished of a sha opens a new Try run at that sha). The rules read the events before it in the same request too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn record_events(
@@ -666,6 +666,7 @@ impl From<TasksError> for HttpError {
             | TasksError::GateEventNotAllowed { .. }
             | TasksError::ServerEventNotAllowed { .. }
             | TasksError::CommitStatusEventNotAllowed { .. }
+            | TasksError::UnreadableEvent { .. }
             | TasksError::OutputTooLong { .. } => Self::BadRequest(error.to_string()),
             TasksError::GateRefused {
                 ref missing,

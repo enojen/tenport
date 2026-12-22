@@ -204,3 +204,77 @@ async fn no_change_gives_no_table() {
 
     assert_eq!(json!(changes), json!([]));
 }
+
+#[tokio::test]
+async fn a_query_cannot_write_the_database_through_attach() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let mut open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let sql = format!(
+        "attach database '{}' as real; delete from real.teams",
+        path.display()
+    );
+
+    let _ = database.query(&sql).await;
+    let _ = database.plan(&format!("select 1; {sql}")).await;
+
+    let left: i64 = sqlx::query_scalar("select count(*) from teams")
+        .fetch_one(&mut open)
+        .await
+        .unwrap();
+    assert_eq!(left, 3);
+}
+
+#[tokio::test]
+async fn refuses_a_query_that_reaches_another_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let _open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+
+    let attach = database.query("ATTACH 'other.db' as other").await;
+    let vacuum = database.plan("select 1; vacuum into 'other.db'").await;
+    let column = database.query("select 1 as attached").await;
+
+    assert!(matches!(
+        attach,
+        Err(DatabaseError::ReachesAnotherFile("attach"))
+    ));
+    assert!(matches!(
+        vacuum,
+        Err(DatabaseError::ReachesAnotherFile("vacuum"))
+    ));
+    assert!(column.is_ok());
+}
+
+#[tokio::test]
+async fn a_query_with_more_rows_than_the_limit_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let _open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+
+    let rows = database
+        .query("with recursive c(x) as (select 1 union all select x + 1 from c where x < 5000) select x from c")
+        .await;
+
+    let error = rows.err().unwrap().to_string();
+    assert!(error.contains("more than 1000 rows"), "{error}");
+}
+
+#[tokio::test]
+async fn a_query_that_runs_longer_than_the_limit_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.db");
+    let _open = teams_database(&path).await;
+    let database = Database::parse(&format!("sqlite://{}", path.display())).unwrap();
+    let started = std::time::Instant::now();
+
+    let rows = database
+        .query("with recursive c(x) as (select 1 union all select x + 1 from c where x < 300000000) select count(*) from c")
+        .await;
+
+    assert!(rows.is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(8));
+}

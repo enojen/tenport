@@ -181,3 +181,41 @@ async fn no_organization_named_by_a_user_in_none_lists_none() {
         "{error:?}"
     );
 }
+
+#[tokio::test]
+async fn a_user_gets_a_second_token_and_loses_every_token_at_a_delete() {
+    let (db, _dir) = db::temp().await;
+    let first = add_user(&db, Actor::Server, new_user("Wegobi", "enojen"))
+        .await
+        .unwrap();
+    let github = GithubLogin::parse("enojen").unwrap();
+    let name = Name::parse("token add").unwrap();
+
+    let second = add_token(&db, Actor::Server, &github, name).await.unwrap();
+    let with_both = authenticate(&db, &second.token).await.unwrap();
+    let deleted = delete_tokens(&db, Actor::Server, &github).await.unwrap();
+
+    assert_eq!(with_both.map(|user| user.id), Some(first.user.clone()));
+    assert_eq!(
+        deleted,
+        DeletedTokens {
+            user: first.user,
+            deleted: 2
+        }
+    );
+    assert!(authenticate(&db, &first.token).await.unwrap().is_none());
+    assert!(authenticate(&db, &second.token).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_token_of_a_github_login_that_no_user_has_is_refused() {
+    let (db, _dir) = db::temp().await;
+    let github = GithubLogin::parse("nobody").unwrap();
+    let name = Name::parse("token add").unwrap();
+
+    let added = add_token(&db, Actor::Server, &github, name).await;
+    let deleted = delete_tokens(&db, Actor::Server, &github).await;
+
+    assert!(matches!(added, Err(AccountsError::NoUser { .. })));
+    assert!(matches!(deleted, Err(AccountsError::NoUser { .. })));
+}

@@ -111,3 +111,91 @@ async fn the_position_migration_numbers_the_stored_events_of_each_subject_in_sto
         ]
     );
 }
+
+const BEFORE_PR_CHANGED: i64 = 20261213120000;
+const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+fn old_pr_event(kind: &str, fields: serde_json::Value) -> serde_json::Value {
+    let mut body =
+        serde_json::json!({ "type": kind, "project": "abc123", "task": "TEN-1", "number": 12 });
+    body.as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    body
+}
+
+async fn insert_old_pr_event(db: &Db, position: i64, body: &serde_json::Value) {
+    sqlx::query(
+        "insert into events (id, type, subject, actor, at, body, position)
+         values (?, ?, 'task:abc123/TEN-1', 'server', '', ?, ?)",
+    )
+    .bind(position.to_string())
+    .bind(body["type"].as_str().unwrap())
+    .bind(body.to_string())
+    .bind(position)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+async fn stored_events(db: &Db) -> Vec<(String, serde_json::Value)> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("select type, body from events order by position")
+            .fetch_all(db)
+            .await
+            .unwrap();
+    rows.into_iter()
+        .map(|(kind, body)| (kind, serde_json::from_str(&body).unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_pr_changed_migration_writes_the_old_pr_events_as_pr_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tenport.db");
+    let old = open_at_version(&path, BEFORE_PR_CHANGED).await;
+    let old_events = [
+        old_pr_event("pr.synchronized", serde_json::json!({ "head_sha": SHA })),
+        old_pr_event("pr.ready_for_review", serde_json::json!({})),
+        old_pr_event("pr.converted_to_draft", serde_json::json!({})),
+        old_pr_event(
+            "pr.mergeable_changed",
+            serde_json::json!({ "mergeable": false, "mergeable_state": "dirty" }),
+        ),
+        old_pr_event(
+            "pr.ci_finished",
+            serde_json::json!({ "sha": SHA, "ci": "pass" }),
+        ),
+        old_pr_event(
+            "pr.merged",
+            serde_json::json!({ "merge_commit_sha": SHA, "head_in_base": true }),
+        ),
+        old_pr_event("pr.closed", serde_json::json!({})),
+    ];
+    for (position, body) in (1..).zip(&old_events) {
+        insert_old_pr_event(&old, position, body).await;
+    }
+    old.close().await;
+
+    let db = open(&path).await.unwrap();
+
+    let changed = |fields| ("pr.changed".to_owned(), old_pr_event("pr.changed", fields));
+    let stored = stored_events(&db).await;
+    assert_eq!(
+        stored,
+        [
+            changed(serde_json::json!({ "head_sha": SHA })),
+            changed(serde_json::json!({ "draft": false })),
+            changed(serde_json::json!({ "draft": true })),
+            changed(serde_json::json!({ "mergeable": false, "mergeable_state": "dirty" })),
+            changed(serde_json::json!({ "head_sha": SHA, "ci": "pass" })),
+            changed(
+                serde_json::json!({ "state": "merged", "merge_commit_sha": SHA, "head_in_base": true })
+            ),
+            changed(serde_json::json!({ "state": "closed" })),
+        ]
+    );
+    for (_, body) in stored {
+        serde_json::from_value::<crate::events::Event>(body).unwrap();
+    }
+}

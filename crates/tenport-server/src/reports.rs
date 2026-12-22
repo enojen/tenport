@@ -91,6 +91,7 @@ pub async fn open_issue(
     user: &UserId,
     report: &ReportId,
 ) -> Result<Report, ReportsError> {
+    let _opening = trackers.lock_issue_of_report_opening().await;
     let found = find_new_for_admin(db, user, report).await?;
     let filed = &found.filed;
     let issue = NewTrackerTask::new(

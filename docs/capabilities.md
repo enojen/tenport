@@ -2,7 +2,9 @@
 
 What Tenport must do. Each item has a status:
 
-- **Today**: the tenbox server (`tenbox/server`, TypeScript) does it now. Tenport must do the same.
+- **Today**: Tenport does it now. Until 2026-12-01 this status meant that the tenbox server
+  (`tenbox/server`, TypeScript) did it, and that Tenport had to do the same. That server is gone
+  now (section 9). A row that Tenport has not taken over says so.
 - **Decided**: the user decided it. Tenport is built this way.
 - **Proposed**: a proposal that waits for the user's yes.
 - **Open**: a question with no answer yet.
@@ -19,19 +21,19 @@ What Tenport must do. Each item has a status:
 | Login is with GitHub only | Open |
 | An organization is Tenyard's own group of users and projects. It is not a GitHub organization | Decided |
 | A user is a member of one or more organizations, as `admin` or `member` | Today |
-| Data of the whole cluster, such as costs, is for an organization admin only | Today |
+| Data of the whole cluster, such as costs, is for an organization admin only | Not in Tenport yet: it has no data of the whole cluster (section 9, steps 8 and 9) |
 
 ## 2. Projects
 
 | Capability | Status |
 |---|---|
 | A project belongs to one organization and has a name and a repository | Today |
-| A project is added by hand with a server command (`project add`) | Today; `tenbox init` below replaces it |
+| A project is added by hand: an organization admin calls `POST /projects`. The tenbox server had a command for it (`project add`) | Today; `tenbox init` below replaces it |
 | GitHub access and the tracker belong to the project, not to the organization. They can be different for each project | Decided |
 | A project gets repository access when the GitHub App is installed on its repository. The login's GitHub account only says who the person is | Decided |
 | The tracker of a project is GitHub Issues or ClickUp | Decided |
-| GitHub Issues needs no extra connection: the App can write issues | Proposed |
-| ClickUp needs a personal token (`pk_…`) and a list id for the project. Tenport stores the token and gives it only to that project's sessions and runs | Proposed |
+| GitHub Issues needs no extra connection: the App can write issues | Done (2026-12-02): `PUT /projects/{project}/tracker` with the kind `github`. Tenport writes the issues with the App's token for the repository |
+| ClickUp needs a personal token (`pk_…`) and a list id for the project. Tenport stores the token and gives it only to that project's sessions and runs | Done (2026-12-02) in another form: `PUT /projects/{project}/tracker` with the kind `clickup` takes the `list`. `PUT /projects/{project}/secrets/tracker_api_key` writes the token to the Secret `project-<project id>`, and Tenport keeps no copy. Tenport calls ClickUp itself, so no session or run gets the token |
 | ClickUp OAuth and webhooks. A webhook needs a public address: a Tailscale Funnel node that opens only the webhook path, with an HMAC check | Proposed, later |
 | Each project has its own steps, from its `tenbox.yaml`. Tenport sends them with the project | Decided |
 
@@ -58,6 +60,9 @@ steps of every task in one chain (`worker`, `check`, `try`, `pr-worker`), and `t
 picks the next step from the events of the task. A project with no full checks goes from the gate
 to `try` when the task has Try scenarios and no Try run at the gate sha, else to `pr-worker`;
 the Try rules are the same as after a green full check.
+
+Since 2026-12-09 Tenport folds the events of the task and names the next step
+(`GET /tasks/{task}/state`). `tenbox next` starts the step that Tenport names.
 
 ## 3. Agents
 
@@ -96,10 +101,10 @@ What the Claude Code docs say (checked 2026-11-16):
 
 A lane is one long piece of work: its goal, its phases in order, and its decisions, notes and
 handoffs. A phase is one part of a lane, with a name, a "done when" text and a state
-(`planned`, `started`, `finished`); it can have no task, or many tasks. A task is one PR, as
-before, and it can belong to one phase of one lane. A lane belongs to an organization and can
-hold tasks of any of its projects. Tenbox keeps no lane data: the lane session, the Claude Code
-session the user talks to about a lane, reads the lane from Tenport.
+(`planned`, `started`, `finished`, `skipped`); it can have no task, or many tasks. A task is
+one PR, as before, and it can belong to one phase of one lane. A lane belongs to an
+organization and can hold tasks of any of its projects. Tenbox keeps no lane data: the lane
+session, the Claude Code session the user talks to about a lane, reads the lane from Tenport.
 
 | Capability | Status |
 |---|---|
@@ -128,21 +133,21 @@ user opens a lane; there is no planner. Each task opens its PR into `main`, as b
 | The box never sees the real token. It gets a placeholder, and the injector asks Tenport for the real token while the Job is open (`POST /run-credentials`). This route opens nothing else | Today |
 | The placeholder is made from the Job's uid with a key. A changed key breaks the runs that are open at that time | Today |
 | Tenport reads the boot log of each ended pod and stores it as a `run.finished` event. It lists the runs of a task | Today |
-| The tracker key of a project goes to a Secret. Today the CLI writes it before each Job; Tenport will write it when an admin changes it, and keep no copy (section 9) | Decided |
-| The claude.ai login of the boxes is copied from the computer to a Secret. The agents of section 3 replace this copy | Decided, 2026-11-18 |
+| The tracker key of a project goes to a Secret. Tenport writes it when an admin changes it, and keeps no copy (section 9) | Decided; done: `PUT /projects/{project}/secrets/tracker_api_key`. The CLI no longer writes it, and the Job template of Tenyard does not read it: Tenport calls the tracker itself (section 2) |
+| The claude.ai login of the boxes is copied from the computer to a Secret. The agents of section 3 replace this copy | Decided, 2026-11-18; done: `tenbox agent login` sends the login to `PUT /agents/{agent}/login` |
 
 ## 6. Events, costs and notices
 
 | Capability | Status |
 |---|---|
 | The CLI sends an event each time a task moves. Tenport stores each event once, in one transaction | Today |
-| Tenport watches the Nodes and stores an event when a worker comes or goes, with its Hetzner type and hourly price | Today |
-| Tenport watches the task volumes and stores their size and price | Today |
-| A closed task's volume is deleted after a grace period. An idle open volume sends a notice to ntfy | Today |
-| The costs of a time window: what the workers and the task volumes cost, and each task's share | Today |
-| A `/metrics` page for Prometheus with the workers and the volumes that are up | Today |
-| A copy of the database to a file (`backup`), which goes to Object Storage each day | Today |
-| The API documents itself: `/openapi.json` and `/docs` | Today |
+| Tenport watches the Nodes and stores an event when a worker comes or goes, with its Hetzner type and hourly price | Not in Tenport yet (section 9, step 8) |
+| Tenport watches the task volumes and stores their size and price | Dropped: there are no task volumes (section 9) |
+| A closed task's volume is deleted after a grace period. An idle open volume sends a notice to ntfy | Dropped: there are no task volumes (section 9) |
+| The costs of a time window: what the workers and the task volumes cost, and each task's share | Not in Tenport yet (section 9, step 9) |
+| A `/metrics` page for Prometheus with the workers and the volumes that are up | Not in Tenport yet (section 9, step 9) |
+| A copy of the database to a file (`backup`), which goes to Object Storage each day | Not in Tenport yet (section 9, step 10). Tenport's database has no backup today |
+| The API documents itself: `/openapi.json` and `/docs` | Today for `/openapi.json`; `/docs` is not built (section 9, step 10) |
 
 ### Every change is an event (decided, 2026-11-16)
 
@@ -191,9 +196,11 @@ Rules from the panel's RAM measurements (2026-11-15). Low browser RAM is the use
 
 ## 8. What stays outside Tenport
 
-- The git and worktree work, the checks and the PR: the CLI does them where the code is.
-- The plan, build and close workflows and the skills: they stay with the coding agents. They write their
-  state to Tenport instead of to local files.
+- The git and worktree work and the `fast` checks: the CLI does them where the code is. The
+  `full` checks run in a `check-run` run on the cluster, and Tenport opens the pull request
+  (`POST /pull-requests`).
+- The roles of the Tenbox plugin (`worker`, `reviewer`, `try`) and its skills: they stay with
+  the coding agents. They write their state to Tenport instead of to local files.
 - The cluster's manifests and its own Secrets: they stay in the `tenyard` repository. The
   Secrets `project-<project id>` are the exception: Tenport writes them (section 9).
 
@@ -203,13 +210,15 @@ Tenport takes over every job of the tenbox server, and every talk with the clust
 time. In the end only Tenport talks to Kubernetes: the CLI on a computer and the session in a box
 send their requests to Tenport, and a computer keeps only `TENPORT_URL` and `TENPORT_TOKEN`; no
 kubeconfig, no project secrets. Then `server/` and the CLI's Kubernetes code are
-deleted from tenbox. The live server runs the image of tenbox commit `71dbd66`; no commit after it
-changes the server.
+deleted from tenbox. The live server ran the image of tenbox commit `71dbd66` to its end; no
+commit after it changed the server.
 
 Each step deletes the code it leaves dead, in the same step and in every repository (decided,
 2026-11-18), while the work is fresh: the CLI's Kubernetes code goes in step 6, not in step 11.
-`server/` is the one exception: the live server is frozen at `71dbd66` and still watches the
-nodes, the costs and the backups, so it goes whole in step 11.
+`server/` was the one exception: the live server was frozen at `71dbd66` and still watched the
+nodes, the costs and the backups, so it went whole. `server/` left tenbox on 2026-12-01, and the
+live server left the cluster on 2026-12-07 (tenyard #181). Steps 8 to 10 are not built: Tenport
+stores no nodes and no costs, and its database has no backup yet.
 
 Decided (2026-11-17):
 
@@ -229,7 +238,9 @@ Decided (2026-11-17):
   #131), so a Job of the CLI, whose placeholder the tenbox server writes, has no GitHub until
   step 6. A second proxy would keep the CLI's Jobs working only for that time. Every box pod has the label
   `box: "true"`, and Tetragon and the process metrics select it, so they see the boxes of both.
-- Tenport is open on the tailnet only, like Grafana. A public domain waits for more users.
+- Tenport is open on the tailnet only, like Grafana. A public domain waits for more users. The
+  one exception is `POST /github/webhook`: a Tailscale Funnel node opens this path only, so
+  GitHub can reach it (tenyard, `apps/tenport/tailnet.yaml`).
 - The task home is no longer a volume: a worker agent starts from
   git and from the events in Tenport, so Tenport does not watch volumes.
 - The box's directories come from the project id, not from its name (decided, 2026-11-18):
@@ -244,26 +255,26 @@ Decided (2026-11-17):
   nothing is left. The `project` label stays the name after the move (decided, 2026-11-18): it is
   for reading in kubectl and Grafana; `project-id` is the one that matches.
 
-What the tenbox server and the CLI do, and where Tenport is:
+What the tenbox server and the CLI did, and where Tenport is:
 
-| Today | Tenport |
+| The tenbox server and the CLI | Tenport |
 |---|---|
 | `GET /health`, `GET /openapi.json` | Done |
 | Users, organizations, memberships (`admin` or `member`), tokens; each request needs a user token | Done |
 | `project add` command: a repository joins an organization as a project | Done as `POST /projects` and `GET /projects` |
 | `POST /events`: takes the task events; an id that comes twice is stored once | Done; the CLI sends `task.started` and `task.closed` |
-| The CLI starts, follows, stops and deletes the Jobs with a kubeconfig | Steps 3 and 6 |
+| The CLI starts, follows, stops and deletes the Jobs with a kubeconfig | Done in steps 3 and 6 |
 | The CLI writes the Secret `project-<project id>` before each Job | Done as `PUT /projects/{project}/secrets/{name}`; the CLI stops in step 6 |
 | `POST /run-credentials`: the injector sends a Job's placeholder and gets the real GitHub token, good for one hour and only for that project's repository. This route needs the injector token, not a user token | Done |
 | A placeholder Secret for each new Job | Done |
 | `run.finished` when a box container ends, with the OOM count and the close output from the pod log | Done: with the exit code and the output of every command, not of `close` only |
 | `GET /tasks/{task}/runs`: the runs of a task | Done as `GET /runs?project=<id>&task=<id>` |
-| Nodes, every 30 seconds: a worker that comes or goes, with its Hetzner type and hourly price | Step 8 |
+| Nodes, every 30 seconds: a worker that comes or goes, with its Hetzner type and hourly price | Step 8; not built |
 | Task volumes: their price, the deletion after the grace period and the ntfy notice | Not moved: no task volumes |
-| `GET /costs?from&to`, the `costs` command and `GET /metrics` | Step 9 |
+| `GET /costs?from&to`, the `costs` command and `GET /metrics` | Step 9; not built |
 | `user add` command: a new user; the token shows once, in its output | Done as `tenport user add` |
-| `backup --to <file>` command: a copy of the database. A CronJob runs it each day at 03:00 and keeps 7 days | Step 10 |
-| `GET /docs`: the Swagger page | Step 10 |
+| `backup --to <file>` command: a copy of the database. A CronJob runs it each day at 03:00 and keeps 7 days | Step 10; not built |
+| `GET /docs`: the Swagger page | Step 10; not built |
 
 The steps, in order:
 
@@ -378,21 +389,33 @@ The steps, in order:
      `CreateContainerConfigError` or `ErrImagePull`, stops `logs` and shows the reason.
    - One project, one id: Tenport's. `tenbox.yaml` takes the id that `POST /projects` gives
      (`tenbox-demo`: `7ihtah`, tenbox-demo #22), as `tenbox init` does (section 2).
-   - Still on the computer: the kubeconfig, for one job only. `machines/login` copies the
-     user's Claude login to the cluster with `kubectl`. It leaves when Tenport gives the box
-     its Claude login, with the agents (section 3).
+   - Still on the computer then: the kubeconfig, for one job only. `machines/login` copied the
+     user's Claude login to the cluster with `kubectl`. It left when Tenport gave the box its
+     Claude login, with the agents (section 3): `machines/login` now runs
+     `tenbox agent login`, which calls `PUT /agents/{agent}/login`. The computer needs no
+     kubeconfig.
    - Later: the tracker key goes through the injector, as the GitHub token does, from a login
      on the panel; then the CLI stops putting it. ntfy leaves the tasks when the panel shows
      the notices; it stays for the platform's alerts, to the owner only.
+     The CLI stopped putting the tracker key in another way: Tenport calls the tracker itself
+     (section 2), and a box gets no tracker key. The Job template of Tenyard reads no
+     `ntfy_url` either.
 7. A session in a box reaches Tenport from inside the cluster with a run token that starts runs
    in its own project only, with a limit on nested runs and on open runs at one time.
-8. The cluster watch: nodes, with their Hetzner type and price.
-9. Costs: `GET /costs`, the `costs` command and `GET /metrics`, with the workers.
-10. The `backup` command and `/docs`.
+   Done in part (2026-12-07): each run gets a run token (`tbxr_...`) that reaches only its own
+   task. A run starts no Job while another Job of its task runs (409 `machine-busy`). No other
+   limit on nested runs or open runs is built.
+8. The cluster watch: nodes, with their Hetzner type and price. Not built.
+9. Costs: `GET /costs`, the `costs` command and `GET /metrics`, with the workers. Not built.
+10. The `backup` command and `/docs`. Not built.
 11. The tenbox server stops: copy its data into Tenport, then delete `server/` and the CLI's
     Kubernetes code from tenbox. Tenport's Jobs go back to the label `app: tenyard`, and the
     pod label `box: "true"` (tenyard #123) goes: Tetragon and the process metrics select
     `app: tenyard` again.
+    Done in part: `server/` left tenbox on 2026-12-01, and the server left the cluster on
+    2026-12-07 (tenyard #181). Tenport's Jobs still have
+    `app.kubernetes.io/managed-by: tenport` and no `app` label, and Tetragon and the process
+    metrics still select `box: "true"`.
 
 ## Open questions
 

@@ -2,9 +2,11 @@ use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 
+use crate::client;
 use crate::runs::project_of;
 use crate::server::TestServer;
-use crate::tasks::{post_events, write_gate_passed};
+use crate::stored_events::{TaskScope, stored_events};
+use crate::tasks::write_gate_passed;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -49,6 +51,20 @@ fn call_made(n: usize, project: &str, scenario: i64, logs: &[&str]) -> Value {
     )
 }
 
+fn command_run(n: usize, project: &str, scenario: i64) -> Value {
+    task_event(
+        n,
+        "try.command_run",
+        project,
+        json!({
+            "sha": SHA, "command": "kubectl diff -f app.yaml", "exit_code": 0,
+            "output": "no diff", "truncated": false,
+            "started_at": format!("2026-12-09T10:00:{n:02}Z"), "duration_ms": 120,
+            "scenario": scenario
+        }),
+    )
+}
+
 fn scenario_finished(n: usize, project: &str, scenario: i64) -> Value {
     task_event(
         n,
@@ -68,14 +84,21 @@ fn try_finished(n: usize, project: &str) -> Value {
 }
 
 async fn send(server: &TestServer, token: &Token, events: Vec<Value>) -> Response {
-    post_events(server, token, Value::Array(events)).await
+    client::record_events(server, token, &Value::Array(events)).await
 }
 
-async fn event_types(server: &TestServer) -> Vec<String> {
-    sqlx::query_scalar("select type from events where type like 'try.%' order by rowid")
-        .fetch_all(&server.db)
-        .await
-        .unwrap()
+async fn event_types(server: &TestServer, token: &Token, project: &str) -> Vec<String> {
+    let scope = TaskScope {
+        token,
+        project,
+        task: "TEN-301",
+    };
+    let events = stored_events(server, &scope).await;
+    let types = events.iter().map(|event| event["type"].as_str().unwrap());
+    types
+        .filter(|kind| kind.starts_with("try."))
+        .map(str::to_owned)
+        .collect()
 }
 
 async fn refused(response: Response, code: &str) -> Value {
@@ -86,13 +109,13 @@ async fn refused(response: Response, code: &str) -> Value {
 }
 
 async fn folded_state(server: &TestServer, token: &Token, project: &str) -> Value {
-    let query = format!("project={project}&head={SHA}&clean=true&full_checks=true");
-    let response = reqwest::Client::new()
-        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap();
+    let query = [
+        ("project", project),
+        ("head", SHA),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(server, token, "TEN-301", &query).await;
     let folded: Value = response.json().await.unwrap();
     folded["state"].clone()
 }
@@ -118,7 +141,10 @@ async fn a_scenario_report_without_a_record_of_its_scenario_is_refused_and_not_s
             "scenario 1 of TEN-301 has no call, query or log read of its own since the last gate.passed"
         )
     );
-    assert_eq!(event_types(&server).await, ["try.written", "try.call_made"]);
+    assert_eq!(
+        event_types(&server, &token, &project).await,
+        ["try.written", "try.call_made"]
+    );
 }
 
 #[tokio::test]
@@ -214,13 +240,13 @@ async fn the_rules_read_the_events_before_them_in_one_request_and_the_state_take
 }
 
 async fn step_of(server: &TestServer, token: &Token, project: &str) -> Value {
-    let query = format!("project={project}&head={SHA}&clean=true&full_checks=true");
-    let response = reqwest::Client::new()
-        .get(server.url(&format!("/tasks/TEN-301/state?{query}")))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap();
+    let query = [
+        ("project", project),
+        ("head", SHA),
+        ("clean", "true"),
+        ("full_checks", "true"),
+    ];
+    let response = client::fold_task(server, token, "TEN-301", &query).await;
     let folded: Value = response.json().await.unwrap();
     folded["step"].clone()
 }
@@ -276,4 +302,40 @@ async fn a_try_record_after_a_finished_try_run_opens_a_new_try_run_at_the_same_s
 
     let again = send(&server, &token, vec![try_finished(15, &project)]).await;
     refused(again, "try-finished").await;
+}
+
+#[tokio::test]
+async fn a_scenario_report_with_only_a_command_run_of_its_scenario_is_stored() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let written = send(&server, &token, vec![scenarios_written(1, &project)]).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, SHA).await;
+    let run = vec![command_run(3, &project, 1)];
+    assert_eq!(send(&server, &token, run).await.status(), StatusCode::OK);
+
+    let response = send(&server, &token, vec![scenario_finished(4, &project, 1)]).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        event_types(&server, &token, &project).await,
+        ["try.written", "try.command_run", "try.scenario_finished"]
+    );
+}
+
+#[tokio::test]
+async fn try_runs_of_one_sha_sent_at_the_same_time_are_stored_once() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    write_gate_passed(&server, &project, SHA).await;
+    let sends = (2..10).map(|n| send(&server, &token, vec![try_finished(n, &project)]));
+
+    futures::future::join_all(sends).await;
+
+    assert_eq!(
+        event_types(&server, &token, &project).await,
+        ["try.finished"]
+    );
 }
