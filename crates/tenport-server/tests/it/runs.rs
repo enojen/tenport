@@ -361,16 +361,19 @@ async fn a_run_is_recorded_when_the_client_leaves_before_the_answer() {
         .send()
         .await;
     assert!(left.unwrap_err().is_timeout());
-    tokio::time::sleep(CREATE_TIME * 2).await;
-    let runs: Value = client::list_runs(
-        &server,
-        &token,
-        &[("project", &project), ("task", "TEN-301")],
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
+    let query = [("project", project.as_str()), ("task", "TEN-301")];
+    let mut runs: Value = Value::Null;
+    for _ in 0..100 {
+        runs = client::list_runs(&server, &token, &query)
+            .await
+            .json()
+            .await
+            .unwrap();
+        if !runs.as_array().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(server.cluster.jobs().len(), 1);
     assert_eq!(runs.as_array().unwrap().len(), 1);
 }

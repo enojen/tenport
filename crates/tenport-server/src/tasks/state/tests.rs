@@ -1069,3 +1069,18 @@ fn a_task_that_starts_again_after_a_delete_has_none_of_its_old_state() {
 
     assert_eq!(step_of(&with(&before, &[deleted])), NextStep::Worker);
 }
+
+fn run_started(step: &str) -> Reported {
+    event("step.run_started", json!({ "step": step, "run": "try-ten-1-1" }))
+}
+
+#[test]
+fn a_second_full_check_keeps_the_started_try_step_and_a_gate_clears_it() {
+    let started = [full_check(true, SHA), run_started("try")];
+
+    let second_check = fold(&with(&started, &[full_check(true, SHA)]));
+    let new_gate = fold(&with(&started, &[gate(OTHER)]));
+
+    assert_eq!(second_check.started_step, Some(NextStep::Try));
+    assert_eq!(new_gate.started_step, None);
+}

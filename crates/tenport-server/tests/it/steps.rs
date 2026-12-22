@@ -154,6 +154,7 @@ async fn a_full_check_of_a_cluster_task_starts_one_project_runtime_and_a_second_
 
     assert_eq!(task.server.cluster.project_runtimes().len(), 1);
     assert_eq!(task.count_of("step.run_started").await, 1);
+    assert_eq!(task.count_of("step.run_failed").await, 0);
 }
 
 #[tokio::test]
