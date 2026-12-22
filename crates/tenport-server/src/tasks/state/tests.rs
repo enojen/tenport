@@ -1071,7 +1071,10 @@ fn a_task_that_starts_again_after_a_delete_has_none_of_its_old_state() {
 }
 
 fn run_started(step: &str) -> Reported {
-    event("step.run_started", json!({ "step": step, "run": "try-ten-1-1" }))
+    event(
+        "step.run_started",
+        json!({ "step": step, "run": "try-ten-1-1" }),
+    )
 }
 
 #[test]
