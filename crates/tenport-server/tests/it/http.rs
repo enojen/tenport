@@ -273,6 +273,7 @@ async fn record_run(server: &TestServer, project: &str, run: &str) {
         command: Some(CommandName::Build),
         class: ClassName::parse("build").unwrap(),
         agent: None,
+        build_image: false,
     };
     let event = Event::Runs(RunsEvent::RunStarted(started));
     events::append(&server.db, Actor::Server, event)
@@ -303,4 +304,61 @@ async fn the_runs_of_a_task_come_in_pages_with_a_link_to_the_next() {
     assert!(next_link(&second).is_none());
     let second: Value = second.json().await.unwrap();
     assert_eq!(names(&second), ["task-ten-301-c"]);
+}
+
+async fn open_webhook_that_sends_no_body(server: &TestServer) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt;
+    let mut stream = tokio::net::TcpStream::connect(server.address)
+        .await
+        .unwrap();
+    let head = "POST /github/webhook HTTP/1.1\r\nHost: tenport\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n";
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream
+}
+
+#[tokio::test]
+async fn webhooks_that_send_their_body_slowly_take_no_place_of_the_other_requests() {
+    let limits = Limits {
+        concurrent_requests: 2,
+        request_timeout: Duration::from_secs(5),
+        ..Limits::default()
+    };
+    let server = TestServer::start_with(FakeCluster::default(), limits).await;
+    let token = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let _first = open_webhook_that_sends_no_body(&server).await;
+    let _second = open_webhook_that_sends_no_body(&server).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = Instant::now();
+
+    let response = client::me(&server, &token).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_webhook_over_the_concurrent_webhooks_is_refused_at_once() {
+    let limits = Limits {
+        concurrent_webhooks: 1,
+        ..Limits::default()
+    };
+    let server = TestServer::start_with(FakeCluster::default(), limits).await;
+    let _slow = open_webhook_that_sends_no_body(&server).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let response = reqwest::Client::new()
+        .post(server.url("/github/webhook"))
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(response.headers().contains_key(RETRY_AFTER));
 }

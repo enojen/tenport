@@ -91,9 +91,10 @@ impl TaskState {
         self.keep_worktree(&reported.event);
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
-            TasksEvent::CheckFinished(finished) => self.finish_check(finished),
+            TasksEvent::CheckFinished(finished) => self.finish_check(finished, reported.at),
             TasksEvent::GatePassed(e) => self.pass_gate(e.sha.as_ref()),
             TasksEvent::PrOpened(_) => self.since_gate.pull_request_since_gate = true,
+            TasksEvent::TaskDeleted(_) => *self = Self::default(),
             event => {
                 if let Ok(Some(fields)) = TaskFields::read(event) {
                     self.apply_fields(reported.id, fields);

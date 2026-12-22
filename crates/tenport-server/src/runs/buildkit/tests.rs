@@ -49,6 +49,10 @@ async fn append(fixture: &Fixture, event: RunsEvent) {
 }
 
 async fn start_run(fixture: &Fixture, name: &str, kind: RunKind) {
+    start_run_with(fixture, name, kind, false).await;
+}
+
+async fn start_run_with(fixture: &Fixture, name: &str, kind: RunKind, build_image: bool) {
     let started = RunStarted {
         project: fixture.project.clone(),
         task: task(),
@@ -57,6 +61,7 @@ async fn start_run(fixture: &Fixture, name: &str, kind: RunKind) {
         command: None,
         class: ClassName::parse("build").unwrap(),
         agent: None,
+        build_image,
     };
     append(fixture, RunsEvent::RunStarted(started)).await;
 }
@@ -73,7 +78,7 @@ async fn finish_run(fixture: &Fixture, name: &str) {
 
 async fn scale_down_after(fixture: &Fixture, runs: &Runs, wait: Duration) -> bool {
     let now = OffsetDateTime::now_utc() + wait;
-    runs.scale_down_buildkit_when_idle(&fixture.db, now)
+    runs.scale_buildkit_to_the_check_runs(&fixture.db, now)
         .await
         .unwrap()
 }
@@ -158,4 +163,28 @@ async fn a_scale_that_is_0_already_is_not_set_again() {
     assert!(!scale_down_after(&fixture, &runs, JUST_AFTER_IDLE).await);
 
     assert_eq!(fixture.cluster.scale_writes(), Vec::<u32>::new());
+}
+
+#[tokio::test]
+async fn buildkitd_at_0_goes_up_while_a_run_that_builds_an_image_is_open() {
+    let fixture = fixture().await;
+    let runs = runs_on(fixture.cluster.clone());
+    start_run_with(&fixture, "check-run-ten-1-a", RunKind::CheckRun, true).await;
+    fixture.cluster.set_scale(&buildkitd(), 0);
+
+    assert!(!scale_down_after(&fixture, &runs, JUST_AFTER_IDLE).await);
+
+    assert_eq!(fixture.cluster.scale_of(&buildkitd()), Some(1));
+}
+
+#[tokio::test]
+async fn buildkitd_at_0_stays_down_for_a_check_run_that_builds_no_image() {
+    let fixture = fixture().await;
+    let runs = runs_on(fixture.cluster.clone());
+    start_run(&fixture, "check-run-ten-1-a", RunKind::CheckRun).await;
+    fixture.cluster.set_scale(&buildkitd(), 0);
+
+    scale_down_after(&fixture, &runs, JUST_AFTER_IDLE).await;
+
+    assert_eq!(fixture.cluster.scale_of(&buildkitd()), Some(0));
 }

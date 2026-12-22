@@ -430,3 +430,19 @@ async fn a_run_token_passes_the_gate_of_its_task_as_the_run_and_not_of_another_t
         .unwrap();
     assert_eq!(actor, format!("run:{}", started.run));
 }
+
+#[tokio::test]
+async fn a_run_token_over_the_request_rate_gets_too_many_requests() {
+    let server = TestServer::start().await;
+    let (_, started) = start_run(&server).await;
+    let query = [("project", started.project.as_str())];
+    let reads =
+        (0..30).map(|_| client::list_task_events(&server, &started.run_token, "TEN-301", &query));
+
+    let answers = futures::future::join_all(reads).await;
+
+    let refused = answers
+        .iter()
+        .filter(|response| response.status() == StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.count() > 0);
+}

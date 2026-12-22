@@ -5293,6 +5293,26 @@
             },
             "description": "The body is over 2 MB"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Tenport takes 8 webhooks at a time, and all 8 places are taken; redeliver the webhook later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "502": {
             "content": {
               "application/problem+json": {

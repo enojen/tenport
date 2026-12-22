@@ -630,3 +630,24 @@ async fn a_running_run_has_no_output_yet() {
     assert_eq!(run["exit_code"], Value::Null);
     assert_eq!(run["oom_kill"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_job_whose_run_cannot_be_recorded_is_removed_from_the_cluster() {
+    let server = TestServer::start().await;
+    let token = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let project = project_of(&server, &token).await;
+    sqlx::query(
+        "create trigger refuse_run_started before insert on events when new.type = 'run.started'
+         begin select raise(abort, 'the disk is full'); end",
+    )
+    .execute(&server.db)
+    .await
+    .unwrap();
+
+    let response = client::start_run(&server, &token, &build(&project)).await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(server.cluster.jobs().is_empty());
+}

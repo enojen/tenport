@@ -1,8 +1,8 @@
 use sqlx::{SqliteConnection, SqliteExecutor};
 
 use super::model::{
-    MemberAdded, Membership, OrganizationAdded, OrganizationId, Role, TokenAdded, TokenHash, User,
-    UserAdded, UserId,
+    GithubLogin, MemberAdded, Membership, OrganizationAdded, OrganizationId, Role, TokenAdded,
+    TokenDeleted, TokenHash, TokenId, User, UserAdded, UserId,
 };
 use crate::events::Stamp;
 use crate::name::Name;
@@ -81,6 +81,44 @@ pub async fn insert_token(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+pub async fn delete_token(
+    conn: &mut SqliteConnection,
+    deleted: &TokenDeleted,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "delete from tokens where id = ? and user_id = ?",
+        deleted.id,
+        deleted.user,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn find_user_id_by_github(
+    executor: impl SqliteExecutor<'_>,
+    github: &GithubLogin,
+) -> Result<Option<UserId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select id as "id: UserId" from users where github = ?"#,
+        github,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+pub async fn list_token_ids_of_user(
+    executor: impl SqliteExecutor<'_>,
+    user: &UserId,
+) -> Result<Vec<TokenId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select id as "id: TokenId" from tokens where user_id = ? order by created_at, id"#,
+        user,
+    )
+    .fetch_all(executor)
+    .await
 }
 
 pub async fn find_organization_id_by_name(

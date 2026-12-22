@@ -262,3 +262,22 @@ async fn a_client_cannot_send_a_report_event() {
         .unwrap();
     assert!(listed.is_empty());
 }
+
+#[tokio::test]
+async fn a_report_opened_twice_at_the_same_time_is_one_issue() {
+    let server = TestServer::start().await;
+    let admin = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &admin).await;
+    server.github.install("enojen/tenbox");
+    let report = file_report(&server, &admin, new_report(&project)).await;
+
+    let (first, second) = tokio::join!(
+        client::open_issue(&server, &admin, &report),
+        client::open_issue(&server, &admin, &report)
+    );
+
+    let mut statuses = [first.status(), second.status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!(server.github.created_issues().len(), 1);
+}

@@ -14,7 +14,7 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, MutexGuard, Notify};
 
 use crate::accounts::UserId;
 use crate::cluster::{Cluster, ClusterError};
@@ -107,6 +107,7 @@ pub struct Trackers {
     client: Client,
     status_changes_waiting: Notify,
     status_retries: Retries,
+    issue_of_report_opening: Mutex<()>,
 }
 
 impl Trackers {
@@ -123,7 +124,12 @@ impl Trackers {
             client: https_client(REQUEST_TIMEOUT)?,
             status_changes_waiting: Notify::new(),
             status_retries: Retries::new(status_retry),
+            issue_of_report_opening: Mutex::new(()),
         })
+    }
+
+    pub async fn lock_issue_of_report_opening(&self) -> MutexGuard<'_, ()> {
+        self.issue_of_report_opening.lock().await
     }
 
     pub async fn read_task(

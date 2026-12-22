@@ -1,10 +1,13 @@
 use super::model::{CheckFinished, CheckTier, CommitSha, CommitShaError, NoteAdded};
 use super::*;
 use crate::accounts::Role;
-use crate::db;
+use crate::db::{self, Db};
+use crate::events::{EventId, EventsError};
 use crate::fixtures::{add_user, project_of};
 use crate::name::Name;
+use crate::projects::{ProjectId, ProjectsError};
 use crate::tracker::{TrackerStatusChanged, TrackerTaskStatus, TrackerUrl};
+use time::OffsetDateTime;
 
 fn started(project: &ProjectId, task: &str) -> Reported {
     reported(TasksEvent::TaskStarted(TaskStarted {

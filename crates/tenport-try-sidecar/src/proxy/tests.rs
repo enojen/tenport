@@ -163,3 +163,35 @@ async fn keeps_the_request_id_of_the_caller() {
     assert_eq!(&seen[..], b"from-the-caller");
     assert_eq!(json!(records.list())[0]["request_id"], "from-the-caller");
 }
+
+#[tokio::test]
+async fn a_body_over_the_limit_is_refused_and_not_kept() {
+    let records = Arc::new(Records::default());
+    let proxy = serve(router(Arc::new(Proxy::new(
+        project().await,
+        Arc::clone(&records),
+    ))))
+    .await;
+    let body = "a".repeat(9 * 1024 * 1024);
+
+    let (status, _) = call(&proxy, "POST", "/projects", &body).await;
+
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(records.list().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn records_a_project_that_never_answers_as_a_failed_call() {
+    let records = Arc::new(Records::default());
+    let silent = serve(Router::new().route("/me", get(std::future::pending::<()>))).await;
+    let proxy = serve(router(Arc::new(Proxy::new(silent, Arc::clone(&records))))).await;
+
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(600),
+        call(&proxy, "GET", "/me", ""),
+    )
+    .await;
+
+    assert_eq!(answer.unwrap().0, StatusCode::BAD_GATEWAY);
+    assert_eq!(json!(records.list()[0])["status"], 502);
+}

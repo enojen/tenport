@@ -323,3 +323,19 @@ async fn a_scenario_report_with_only_a_command_run_of_its_scenario_is_stored() {
         ["try.written", "try.command_run", "try.scenario_finished"]
     );
 }
+
+#[tokio::test]
+async fn try_runs_of_one_sha_sent_at_the_same_time_are_stored_once() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    write_gate_passed(&server, &project, SHA).await;
+    let sends = (2..10).map(|n| send(&server, &token, vec![try_finished(n, &project)]));
+
+    futures::future::join_all(sends).await;
+
+    assert_eq!(
+        event_types(&server, &token, &project).await,
+        ["try.finished"]
+    );
+}
