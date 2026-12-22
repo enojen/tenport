@@ -3,8 +3,8 @@ use time::OffsetDateTime;
 
 use super::model::{
     DecisionSource, LaneClosed, LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned,
-    LanePhaseSkipped, LanePhaseStarted, LaneTaskAdded, LaneTaskAfterAdded, LaneTaskAfterRemoved,
-    LaneText, PhaseNumber, PhaseState,
+    LanePhaseSkipped, LanePhaseStarted, LaneProject, LaneTaskAdded, LaneTaskAfterAdded,
+    LaneTaskAfterRemoved, LaneText, PhaseNumber, PhaseState,
 };
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
@@ -254,18 +254,6 @@ pub async fn update_phase_skipped(
     .execute(conn)
     .await?;
     Ok(done.rows_affected() == 1)
-}
-
-pub async fn find_organization_of_project(
-    executor: impl SqliteExecutor<'_>,
-    project: &ProjectId,
-) -> Result<Option<OrganizationId>, sqlx::Error> {
-    sqlx::query_scalar!(
-        r#"select organization_id as "organization_id: OrganizationId" from projects where id = ?"#,
-        project,
-    )
-    .fetch_optional(executor)
-    .await
 }
 
 pub async fn insert_lane_task(
@@ -554,22 +542,6 @@ pub async fn list_decisions_of_lane(
     .await
 }
 
-pub async fn list_projects_named(
-    executor: impl SqliteExecutor<'_>,
-    organization: &OrganizationId,
-    name: &Name,
-) -> Result<Vec<ProjectId>, sqlx::Error> {
-    sqlx::query_scalar!(
-        r#"select id as "id: ProjectId" from projects
-           where organization_id = ? and name = ?
-           order by id"#,
-        organization,
-        name,
-    )
-    .fetch_all(executor)
-    .await
-}
-
 pub async fn find_task_url(
     executor: impl SqliteExecutor<'_>,
     project: &ProjectId,
@@ -601,20 +573,13 @@ pub async fn find_last_handoff(
     .await
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LaneProjectRow {
-    pub id: ProjectId,
-    pub name: Name,
-    pub repo: Repo,
-}
-
 pub async fn list_projects_of_lane(
     executor: impl SqliteExecutor<'_>,
     organization: &OrganizationId,
     lane: &LaneId,
-) -> Result<Vec<LaneProjectRow>, sqlx::Error> {
+) -> Result<Vec<LaneProject>, sqlx::Error> {
     sqlx::query_as!(
-        LaneProjectRow,
+        LaneProject,
         r#"select distinct projects.id as "id: ProjectId", projects.name as "name: Name",
                   projects.repo as "repo: Repo"
            from lane_tasks

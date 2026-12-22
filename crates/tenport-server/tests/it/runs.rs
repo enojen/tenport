@@ -8,6 +8,7 @@ use tenport_server::cluster::{
 };
 use tenport_server::run_credentials::RunCredentialKey;
 
+use crate::client;
 use crate::server::TestServer;
 
 const CREATE_TIME: Duration = Duration::from_millis(300);
@@ -16,25 +17,16 @@ pub async fn project_of(server: &TestServer, token: &Token) -> String {
     project_named(server, token, "Tenport").await
 }
 
+pub async fn organization_of(server: &TestServer, token: &Token) -> String {
+    let me: Value = client::me(server, token).await.json().await.unwrap();
+    me["organizations"][0]["id"].as_str().unwrap().to_owned()
+}
+
 async fn project_named(server: &TestServer, token: &Token, name: &str) -> String {
-    let me: Value = reqwest::Client::new()
-        .get(server.url("/me"))
-        .bearer_auth(token.expose())
-        .send()
+    let organization = organization_of(server, token).await;
+    let body = json!({ "organization": organization, "name": name, "repo": "enojen/tenport" });
+    let project: Value = client::add_project(server, token, &body)
         .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let project: Value = reqwest::Client::new()
-        .post(server.url("/projects"))
-        .bearer_auth(token.expose())
-        .json(
-            &json!({ "organization": me["organizations"][0]["id"], "name": name, "repo": "enojen/tenport" }),
-        )
-        .send()
-        .await
-        .unwrap()
         .json()
         .await
         .unwrap();
@@ -54,16 +46,6 @@ pub fn build(project: &str) -> Value {
     })
 }
 
-pub async fn post_run(server: &TestServer, token: &Token, body: &Value) -> reqwest::Response {
-    reqwest::Client::new()
-        .post(server.url("/runs"))
-        .bearer_auth(token.expose())
-        .json(body)
-        .send()
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn a_member_starts_a_run_and_tenport_creates_its_job() {
     let server = TestServer::start().await;
@@ -71,7 +53,7 @@ async fn a_member_starts_a_run_and_tenport_creates_its_job() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let run: Value = response.json().await.unwrap();
     assert_eq!(run["project"], project.as_str());
@@ -90,7 +72,7 @@ async fn a_run_with_a_services_field_is_a_bad_request() {
     let project = project_of(&server, &token).await;
     let mut body = build(&project);
     body["services"] = json!(["postgres"]);
-    let response = post_run(&server, &token, &body).await;
+    let response = client::start_run(&server, &token, &body).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(server.cluster.jobs().is_empty());
 }
@@ -104,7 +86,7 @@ async fn a_command_that_is_not_a_tenbox_command_of_the_task_is_a_bad_request() {
     let project = project_of(&server, &token).await;
     let mut body = build(&project);
     body["command"] = json!(["bash", "-c", "curl evil"]);
-    let response = post_run(&server, &token, &body).await;
+    let response = client::start_run(&server, &token, &body).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(server.cluster.jobs().is_empty());
 }
@@ -116,9 +98,9 @@ async fn a_second_run_while_the_first_runs_is_machine_busy() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(&server, &token).await;
-    let first = post_run(&server, &token, &build(&project)).await;
+    let first = client::start_run(&server, &token, &build(&project)).await;
     assert_eq!(first.status(), StatusCode::CREATED);
-    let second = post_run(&server, &token, &build(&project)).await;
+    let second = client::start_run(&server, &token, &build(&project)).await;
     assert_eq!(second.status(), StatusCode::CONFLICT);
     let problem: Value = second.json().await.unwrap();
     assert_eq!(problem["code"], "machine-busy");
@@ -133,7 +115,7 @@ async fn an_unknown_class_is_a_bad_request() {
     let project = project_of(&server, &token).await;
     let mut body = build(&project);
     body["class"] = json!("huge");
-    let response = post_run(&server, &token, &body).await;
+    let response = client::start_run(&server, &token, &body).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -147,37 +129,19 @@ async fn a_user_of_another_organization_is_forbidden() {
         .add_user_with_agent("Other", "someone", Role::Admin)
         .await;
     let project = project_of(&server, &owner).await;
-    let response = post_run(&server, &stranger, &build(&project)).await;
+    let response = client::start_run(&server, &stranger, &build(&project)).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(server.cluster.jobs().is_empty());
 }
 
 pub async fn started_run(server: &TestServer, token: &Token) -> (String, String) {
     let project = project_of(server, token).await;
-    let run: Value = post_run(server, token, &build(&project))
+    let run: Value = client::start_run(server, token, &build(&project))
         .await
         .json()
         .await
         .unwrap();
     (project, run["name"].as_str().unwrap().to_owned())
-}
-
-pub async fn get(server: &TestServer, token: &Token, path: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .get(server.url(path))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
-}
-
-async fn delete(server: &TestServer, token: &Token, path: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .delete(server.url(path))
-        .bearer_auth(token.expose())
-        .send()
-        .await
-        .unwrap()
 }
 
 fn started_pod(log: &str, run: &str) -> (JobName, PodState, String) {
@@ -198,10 +162,10 @@ async fn the_runs_of_a_task_list_the_started_run_as_running() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let (project, name) = started_run(&server, &token).await;
-    let response = get(
+    let response = client::list_runs(
         &server,
         &token,
-        &format!("/runs?project={project}&task=TEN-301"),
+        &[("project", &project), ("task", "TEN-301")],
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -218,10 +182,10 @@ async fn the_runs_of_another_task_are_empty() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let (project, _) = started_run(&server, &token).await;
-    let runs: Value = get(
+    let runs: Value = client::list_runs(
         &server,
         &token,
-        &format!("/runs?project={project}&task=TEN-302"),
+        &[("project", &project), ("task", "TEN-302")],
     )
     .await
     .json()
@@ -247,7 +211,7 @@ async fn a_run_gives_its_fields_and_the_phase_and_reason_of_its_job() {
         pod_reason: None,
     };
     server.cluster.set_pod(&job, pod, "");
-    let response = get(&server, &token, &format!("/runs/{name}")).await;
+    let response = client::find_run(&server, &token, &name).await;
     assert_eq!(response.status(), StatusCode::OK);
     let run: Value = response.json().await.unwrap();
     assert_eq!(run["name"], name.as_str());
@@ -284,10 +248,9 @@ async fn an_unknown_run_is_not_found() {
     let token = server
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
-    for path in ["/runs/task-x-1", "/runs/task-x-1/log"] {
-        assert_unknown_run(get(&server, &token, path).await).await;
-    }
-    assert_unknown_run(delete(&server, &token, "/runs/task-x-1").await).await;
+    assert_unknown_run(client::find_run(&server, &token, "task-x-1").await).await;
+    assert_unknown_run(client::read_log(&server, &token, "task-x-1", &[]).await).await;
+    assert_unknown_run(client::stop_run(&server, &token, "task-x-1").await).await;
 }
 
 async fn assert_unknown_run(response: reqwest::Response) {
@@ -307,16 +270,18 @@ async fn a_user_of_another_organization_cannot_see_or_stop_a_run() {
         .add_user_with_agent("Other", "someone", Role::Admin)
         .await;
     let (project, name) = started_run(&server, &owner).await;
-    let paths = [
-        format!("/runs?project={project}&task=TEN-301"),
-        format!("/runs/{name}"),
-        format!("/runs/{name}/log"),
-    ];
-    for path in &paths {
-        let response = get(&server, &stranger, path).await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    let listed = client::list_runs(
+        &server,
+        &stranger,
+        &[("project", &project), ("task", "TEN-301")],
+    )
+    .await;
+    let found = client::find_run(&server, &stranger, &name).await;
+    let log = client::read_log(&server, &stranger, &name, &[]).await;
+    for (what, response) in [("list", listed), ("find", found), ("log", log)] {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
     }
-    let response = delete(&server, &stranger, &format!("/runs/{name}")).await;
+    let response = client::stop_run(&server, &stranger, &name).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(server.cluster.jobs().len(), 1);
 }
@@ -331,7 +296,7 @@ async fn the_log_of_a_run_is_the_plain_text_of_its_box_container() {
     let (job, pod, log) = started_pod("cloning\nbuilding\n", &name);
     server.cluster.set_pod(&job, pod, &log);
     server.cluster.set_phase(&job, JobPhase::Succeeded);
-    let response = get(&server, &token, &format!("/runs/{name}/log?follow=true")).await;
+    let response = client::read_log(&server, &token, &name, &[("follow", "true")]).await;
     assert_eq!(response.status(), StatusCode::OK);
     let content_type = response.headers()["content-type"].to_str().unwrap();
     assert!(content_type.starts_with("text/plain"), "{content_type}");
@@ -353,7 +318,7 @@ async fn the_log_of_a_run_whose_box_has_not_started_is_a_conflict_with_the_reaso
         pod_reason: None,
     };
     server.cluster.set_pod(&JobName::new(&name), pod, "");
-    let response = get(&server, &token, &format!("/runs/{name}/log")).await;
+    let response = client::read_log(&server, &token, &name, &[]).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(response.headers()["retry-after"], "5");
     let problem: Value = response.json().await.unwrap();
@@ -369,8 +334,8 @@ async fn the_log_of_a_stopped_run_is_a_conflict_that_says_the_job_is_gone() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let (_, name) = started_run(&server, &token).await;
-    delete(&server, &token, &format!("/runs/{name}")).await;
-    let response = get(&server, &token, &format!("/runs/{name}/log")).await;
+    client::stop_run(&server, &token, &name).await;
+    let response = client::read_log(&server, &token, &name, &[]).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert!(response.headers().get("retry-after").is_none());
     let problem: Value = response.json().await.unwrap();
@@ -397,10 +362,10 @@ async fn a_run_is_recorded_when_the_client_leaves_before_the_answer() {
         .await;
     assert!(left.unwrap_err().is_timeout());
     tokio::time::sleep(CREATE_TIME * 2).await;
-    let runs: Value = get(
+    let runs: Value = client::list_runs(
         &server,
         &token,
-        &format!("/runs?project={project}&task=TEN-301"),
+        &[("project", &project), ("task", "TEN-301")],
     )
     .await
     .json()
@@ -418,7 +383,7 @@ async fn a_project_name_that_is_not_a_label_value_reaches_the_job_as_one() {
         .await;
     let project = project_named(&server, &token, " Ödev  takibi: v2 ").await;
 
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     let job = &server.cluster.jobs()[0];
@@ -434,7 +399,7 @@ async fn a_project_name_with_no_label_character_reaches_the_job_as_its_id() {
         .await;
     let project = project_named(&server, &token, "ğüş").await;
 
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     let job = &server.cluster.jobs()[0];
@@ -450,7 +415,7 @@ async fn the_job_of_a_run_gets_its_own_placeholder_in_a_secret_that_goes_with_th
         .await;
     let project = project_of(&server, &token).await;
 
-    let response = post_run(&server, &token, &build(&project)).await;
+    let response = client::start_run(&server, &token, &build(&project)).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
     let run: Value = response.json().await.unwrap();
@@ -508,7 +473,7 @@ async fn ended_run(server: &TestServer, token: &Token, phase: JobPhase, end: Box
 }
 
 async fn run_of(server: &TestServer, token: &Token, name: &str) -> Value {
-    get(server, token, &format!("/runs/{name}"))
+    client::find_run(server, token, name)
         .await
         .json()
         .await
@@ -537,8 +502,8 @@ async fn an_ended_run_keeps_its_phase_reason_and_output_after_its_job_is_gone() 
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let name = ended_run(&server, &token, JobPhase::Failed, COMPLETED).await;
-    get(&server, &token, &format!("/runs/{name}")).await;
-    delete(&server, &token, &format!("/runs/{name}")).await;
+    client::find_run(&server, &token, &name).await;
+    client::stop_run(&server, &token, &name).await;
     assert!(server.cluster.jobs().is_empty());
     let run = run_of(&server, &token, &name).await;
     assert_eq!(run["phase"], "Failed");
@@ -631,7 +596,7 @@ async fn a_stopped_run_ends_failed_and_stopped() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let (_, name) = started_run(&server, &token).await;
-    let response = delete(&server, &token, &format!("/runs/{name}")).await;
+    let response = client::stop_run(&server, &token, &name).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let run = run_of(&server, &token, &name).await;
     assert_eq!(run["phase"], "Failed");
@@ -646,7 +611,7 @@ async fn stopping_an_ended_run_keeps_its_own_end() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let name = ended_run(&server, &token, JobPhase::Succeeded, COMPLETED).await;
-    delete(&server, &token, &format!("/runs/{name}")).await;
+    client::stop_run(&server, &token, &name).await;
     let run = run_of(&server, &token, &name).await;
     assert_eq!(run["phase"], "Succeeded");
     assert_eq!(run["reason"], "Completed");
@@ -664,4 +629,25 @@ async fn a_running_run_has_no_output_yet() {
     assert_eq!(run["output"], Value::Null);
     assert_eq!(run["exit_code"], Value::Null);
     assert_eq!(run["oom_kill"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_job_whose_run_cannot_be_recorded_is_removed_from_the_cluster() {
+    let server = TestServer::start().await;
+    let token = server
+        .add_user_with_agent("Wegobi", "enojen", Role::Admin)
+        .await;
+    let project = project_of(&server, &token).await;
+    sqlx::query(
+        "create trigger refuse_run_started before insert on events when new.type = 'run.started'
+         begin select raise(abort, 'the disk is full'); end",
+    )
+    .execute(&server.db)
+    .await
+    .unwrap();
+
+    let response = client::start_run(&server, &token, &build(&project)).await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(server.cluster.jobs().is_empty());
 }

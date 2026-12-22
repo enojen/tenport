@@ -274,6 +274,7 @@
       },
       "CheckFinished": {
         "additionalProperties": {},
+        "description": "Needs `sha`, `tier`, and either `ok` and `summary`, or `checks` to write them from; else it is refused with 400.",
         "properties": {
           "checks": {
             "description": "The raw outcome of each check, as the client ran it. When it is set and ok is absent, Tenport writes ok, summary and output from it before it stores the event.",
@@ -492,6 +493,7 @@
       },
       "DecisionMade": {
         "additionalProperties": {},
+        "description": "Needs `text`.",
         "properties": {
           "project": {
             "type": "string"
@@ -791,6 +793,7 @@
       },
       "IntentWritten": {
         "additionalProperties": {},
+        "description": "Needs `goal`, `behaviours` and `new_files`.",
         "properties": {
           "project": {
             "type": "string"
@@ -1878,6 +1881,27 @@
         ],
         "type": "object"
       },
+      "NewLoginByName": {
+        "properties": {
+          "agent_name": {
+            "example": "personal",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "example": "{\"claudeAiOauth\":{}}",
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
       "NewPhase": {
         "properties": {
           "done_when": {
@@ -2301,6 +2325,7 @@
       },
       "NoteAdded": {
         "additionalProperties": {},
+        "description": "Needs `text`.",
         "properties": {
           "project": {
             "type": "string"
@@ -2440,120 +2465,59 @@
         ],
         "type": "object"
       },
-      "PrCiFinished": {
+      "PrChanged": {
         "properties": {
           "ci": {
-            "$ref": "#/components/schemas/CiResult"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CiResult",
+                "description": "The CI at `head_sha`"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
-          "number": {
-            "example": 12,
-            "format": "int64",
-            "type": "integer"
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
-          "project": {
-            "type": "string"
-          },
-          "sha": {
-            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-            "type": "string"
-          },
-          "task": {
-            "example": "TEN-301",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "task",
-          "number",
-          "sha",
-          "ci"
-        ],
-        "type": "object"
-      },
-      "PrClosed": {
-        "properties": {
-          "number": {
-            "example": 12,
-            "format": "int64",
-            "type": "integer"
-          },
-          "project": {
-            "type": "string"
-          },
-          "task": {
-            "example": "TEN-301",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "task",
-          "number"
-        ],
-        "type": "object"
-      },
-      "PrConvertedToDraft": {
-        "properties": {
-          "number": {
-            "example": 12,
-            "format": "int64",
-            "type": "integer"
-          },
-          "project": {
-            "type": "string"
-          },
-          "task": {
-            "example": "TEN-301",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "task",
-          "number"
-        ],
-        "type": "object"
-      },
-      "PrMergeableChanged": {
-        "properties": {
-          "mergeable": {
-            "type": "boolean"
-          },
-          "mergeable_state": {
-            "example": "clean",
-            "type": "string"
-          },
-          "number": {
-            "example": 12,
-            "format": "int64",
-            "type": "integer"
-          },
-          "project": {
-            "type": "string"
-          },
-          "task": {
-            "example": "TEN-301",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "task",
-          "number",
-          "mergeable",
-          "mergeable_state"
-        ],
-        "type": "object"
-      },
-      "PrMerged": {
-        "properties": {
           "head_in_base": {
-            "type": "boolean"
+            "description": "Whether the head of the branch is in the base after the merge",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "description": "The new head of the branch; without `ci`, the CI is `pending` again",
+            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "merge_commit_sha": {
             "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mergeable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mergeable_state": {
+            "example": "clean",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "number": {
             "example": 12,
@@ -2563,6 +2527,17 @@
           "project": {
             "type": "string"
           },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PullRequestState",
+                "description": "`merged` or `closed` when the pull request ends"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "task": {
             "example": "TEN-301",
             "type": "string"
@@ -2571,9 +2546,7 @@
         "required": [
           "project",
           "task",
-          "number",
-          "merge_commit_sha",
-          "head_in_base"
+          "number"
         ],
         "type": "object"
       },
@@ -2619,55 +2592,6 @@
         "required": [
           "project",
           "task"
-        ],
-        "type": "object"
-      },
-      "PrReadyForReview": {
-        "properties": {
-          "number": {
-            "example": 12,
-            "format": "int64",
-            "type": "integer"
-          },
-          "project": {
-            "type": "string"
-          },
-          "task": {
-            "example": "TEN-301",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "task",
-          "number"
-        ],
-        "type": "object"
-      },
-      "PrSynchronized": {
-        "properties": {
-          "head_sha": {
-            "example": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-            "type": "string"
-          },
-          "number": {
-            "example": 12,
-            "format": "int64",
-            "type": "integer"
-          },
-          "project": {
-            "type": "string"
-          },
-          "task": {
-            "example": "TEN-301",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "task",
-          "number",
-          "head_sha"
         ],
         "type": "object"
       },
@@ -2768,6 +2692,7 @@
       },
       "ProofRecorded": {
         "additionalProperties": {},
+        "description": "Needs `behaviour`, `file`, `test` and `failure`.",
         "properties": {
           "project": {
             "type": "string"
@@ -3093,7 +3018,7 @@
       },
       "ReviewFinished": {
         "additionalProperties": {},
-        "description": "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review.",
+        "description": "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review. Without message it needs `items`, `new_words` and `findings`; else it is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -3319,6 +3244,7 @@
       },
       "RuntimeFailed": {
         "additionalProperties": {},
+        "description": "Needs `sha` and `reason`.",
         "properties": {
           "project": {
             "type": "string"
@@ -3433,6 +3359,7 @@
       },
       "SessionStarted": {
         "additionalProperties": {},
+        "description": "Needs `session`.",
         "properties": {
           "project": {
             "type": "string"
@@ -3457,6 +3384,7 @@
       },
       "SessionStopped": {
         "additionalProperties": {},
+        "description": "Needs `session`.",
         "properties": {
           "project": {
             "type": "string"
@@ -4525,139 +4453,13 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/PrReadyForReview"
+                "$ref": "#/components/schemas/PrChanged"
               },
               {
                 "properties": {
                   "type": {
                     "enum": [
-                      "pr.ready_for_review"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PrCiFinished"
-              },
-              {
-                "properties": {
-                  "type": {
-                    "enum": [
-                      "pr.ci_finished"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PrMerged"
-              },
-              {
-                "properties": {
-                  "type": {
-                    "enum": [
-                      "pr.merged"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PrClosed"
-              },
-              {
-                "properties": {
-                  "type": {
-                    "enum": [
-                      "pr.closed"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PrSynchronized"
-              },
-              {
-                "properties": {
-                  "type": {
-                    "enum": [
-                      "pr.synchronized"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PrConvertedToDraft"
-              },
-              {
-                "properties": {
-                  "type": {
-                    "enum": [
-                      "pr.converted_to_draft"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PrMergeableChanged"
-              },
-              {
-                "properties": {
-                  "type": {
-                    "enum": [
-                      "pr.mergeable_changed"
+                      "pr.changed"
                     ],
                     "type": "string"
                   }
@@ -4895,6 +4697,7 @@
       },
       "TryCallMade": {
         "additionalProperties": {},
+        "description": "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -4944,6 +4747,7 @@
       },
       "TryDbQueried": {
         "additionalProperties": {},
+        "description": "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -4997,6 +4801,7 @@
       },
       "TryFinished": {
         "additionalProperties": {},
+        "description": "Needs `sha` and `errors`.",
         "properties": {
           "project": {
             "type": "string"
@@ -5021,6 +4826,7 @@
       },
       "TryLogsRead": {
         "additionalProperties": {},
+        "description": "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400.",
         "properties": {
           "project": {
             "type": "string"
@@ -5108,6 +4914,7 @@
       },
       "TryScenarioFinished": {
         "additionalProperties": {},
+        "description": "Needs `sha`, `scenario` and `errors`.",
         "properties": {
           "project": {
             "type": "string"
@@ -5132,6 +4939,7 @@
       },
       "TryWritten": {
         "additionalProperties": {},
+        "description": "Needs `scenarios`, or `none` true with `reason`.",
         "properties": {
           "project": {
             "type": "string"
@@ -5302,6 +5110,68 @@
         ]
       }
     },
+    "/agents/login": {
+      "put": {
+        "operationId": "write_login_by_name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLoginByName"
+              }
+            }
+          },
+          "description": "The text of the agent's credentials file, and the name of the agent; with no name, the user's default agent",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrittenLogin"
+                }
+              }
+            },
+            "description": "The login is written to the Secret agent-<agent id>; Tenport keeps no copy and never gives it back"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A value that is not a JSON object, or is too long, or no name and the user has no agent"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user has no agent with this name"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/agents/{agent}/login": {
       "put": {
         "operationId": "write_login",
@@ -5410,7 +5280,7 @@
                 }
               }
             },
-            "description": "The body is not a list of valid events, or it has task events and lane events together"
+            "description": "The body is not a list of valid events, or it has task events and lane events together, or a task event has fields that the fold of the task state cannot read (it names the event and the missing or wrong field; see the fields each event type needs in its schema). Nothing is stored"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -5535,6 +5405,26 @@
               }
             },
             "description": "The body is over 2 MB"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Tenport takes 8 webhooks at a time, and all 8 places are taken; redeliver the webhook later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before asking again",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "502": {
             "content": {
@@ -5686,7 +5576,7 @@
                 }
               }
             },
-            "description": "The lane: its goal, its phases in order, each with its tasks, the fields of its last handoff and the projects of its tasks with their repos. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (pr.merged, task not closed); `closed`"
+            "description": "The lane: its goal, its phases in order, each with its tasks, the fields of its last handoff and the projects of its tasks with their repos. A task is `not_started` before its task.started, `started` after it, and `closed` after its task.closed. `progress` says more: `not_started`; `waiting` (not started, and a task it waits for in `after` is not closed); `working` (started, no open card, no open PR); `asking` (a card.opened with no card.answered); `pr_open` (a PR that is not merged or closed); `merged` (a pr.changed with `state` merged, task not closed); `closed`"
           },
           "400": {
             "content": {
@@ -6745,7 +6635,7 @@
               }
             }
           },
-          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is the description that Tenport writes from the events of the task (the sections Intent, Decisions, Proofs, New words, Try and Review; a `description` that an older client sends is not read), then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.ci_finished with `none` at once; else the CI stays `pending` until it finishes. Tenport never merges",
+          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is the description that Tenport writes from the events of the task (the sections Intent, Decisions, Proofs, New words, Try and Review; a `description` that an older client sends is not read), then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.changed with `ci` `none` at once; else the CI stays `pending` until it finishes. Tenport never merges",
           "required": true
         },
         "responses": {
@@ -6875,7 +6765,7 @@
                 }
               }
             },
-            "description": "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.mergeable_changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport takes GitHub's webhooks, and when it starts it reads each open one from GitHub once: `head_sha` and `ci` are the CI of the last pr.ci_finished (or `pending` after pr.opened), pr.synchronized, pr.ready_for_review, pr.converted_to_draft and pr.mergeable_changed keep `head_sha`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and a merge or a close sets `state`, `merged`, `merge_commit_sha` and `head_in_base`"
+            "description": "The pull request as Tenport stored it. For an open one Tenport first reads `mergeable` and `mergeable_state` from GitHub and writes pr.changed when they changed (GitHub sends no webhook for them); when GitHub does not answer, the stored values come back. Tenport takes GitHub's webhooks, and when it starts it reads each open one from GitHub once: each change that Tenport reads is one pr.changed with only the fields that changed: `head_sha` (a new head makes `ci` `pending` again), `ci`, `draft`, `mergeable` and `mergeable_state` as GitHub has them, and `state`, `merge_commit_sha` and `head_in_base` when the pull request is merged or closed"
           },
           "400": {
             "content": {

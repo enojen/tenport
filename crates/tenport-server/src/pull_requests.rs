@@ -30,9 +30,8 @@ use crate::projects::{self, Project, ProjectId, ProjectsError, Repo};
 use crate::retries::{Retries, StatusRetry};
 use crate::runs::Branch;
 use crate::tasks::{
-    self, CheckFinished, CommitSha, CommitStatusWritten, LastChecks, PrCiFinished, PrClosed,
-    PrConvertedToDraft, PrMergeableChanged, PrMerged, PrOpened, PrReadyForReview, PrSynchronized,
-    StartedTask, TaskId, TasksError, TasksEvent,
+    self, CheckFinished, CommitSha, CommitStatusWritten, LastChecks, PrOpened, StartedTask, TaskId,
+    TasksError, TasksEvent,
 };
 use crate::tracker::Trackers;
 
@@ -42,8 +41,8 @@ use model::NewCommitStatus;
 
 pub use ci::is_tenbox_context;
 pub use model::{
-    CiResult, OpenedOrUpdated, PullRequest, PullRequestNumber, PullRequestState, WantedPullRequest,
-    pull_request_body,
+    CiResult, OpenedOrUpdated, PrChanged, PullRequest, PullRequestNumber, PullRequestState,
+    WantedPullRequest, pull_request_body,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -171,6 +170,7 @@ impl PullRequests {
         let body = pull_request_body(&pull_request_description(&state), &checks);
         match existing {
             Some(found) => {
+                record_opened_unless_stored(db, user, wanted, &found, &checks).await?;
                 let updated = update(db, user, wanted, &pulls, found, &title, &body).await?;
                 let stored = self
                     .settle_ci_of_push(db, &pulls, updated, &task.base, &head)
@@ -408,53 +408,11 @@ pub(crate) async fn apply_commit_status_written(
     Ok(store::delete_commit_status(conn, written).await?)
 }
 
-pub(crate) async fn apply_ready_for_review(
+pub(crate) async fn apply_changed(
     conn: &mut SqliteConnection,
-    ready: &PrReadyForReview,
+    changed: &PrChanged,
 ) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_draft(conn, &ready.project, ready.number, false).await?)
-}
-
-pub(crate) async fn apply_ci_finished(
-    conn: &mut SqliteConnection,
-    finished: &PrCiFinished,
-) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_ci(conn, finished).await?)
-}
-
-pub(crate) async fn apply_merged(
-    conn: &mut SqliteConnection,
-    merged: &PrMerged,
-) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_merged(conn, merged).await?)
-}
-
-pub(crate) async fn apply_closed(
-    conn: &mut SqliteConnection,
-    closed: &PrClosed,
-) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_closed(conn, closed).await?)
-}
-
-pub(crate) async fn apply_synchronized(
-    conn: &mut SqliteConnection,
-    synchronized: &PrSynchronized,
-) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_head(conn, synchronized).await?)
-}
-
-pub(crate) async fn apply_converted_to_draft(
-    conn: &mut SqliteConnection,
-    converted: &PrConvertedToDraft,
-) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_draft(conn, &converted.project, converted.number, true).await?)
-}
-
-pub(crate) async fn apply_mergeable_changed(
-    conn: &mut SqliteConnection,
-    changed: &PrMergeableChanged,
-) -> Result<(), ApplyError> {
-    Ok(store::update_pull_request_mergeable(conn, changed).await?)
+    Ok(store::update_pull_request(conn, changed).await?)
 }
 
 fn opened_pull_request(opened: &PrOpened) -> Option<PullRequest> {
@@ -554,12 +512,11 @@ async fn record_ready_for_review(
     wanted: &WantedPullRequest,
     number: PullRequestNumber,
 ) -> Result<(), PullRequestsError> {
-    let ready = PrReadyForReview {
-        project: wanted.project.clone(),
-        task: wanted.task.clone(),
-        number,
+    let ready = PrChanged {
+        draft: Some(false),
+        ..PrChanged::unchanged(wanted.project.clone(), wanted.task.clone(), number)
     };
-    let event = Event::Tasks(TasksEvent::PrReadyForReview(ready));
+    let event = Event::Tasks(TasksEvent::PrChanged(ready));
     events::append(db, Actor::User(user.clone()), event).await?;
     Ok(())
 }
@@ -590,19 +547,44 @@ async fn open(
     checks: &LastChecks,
 ) -> Result<PullRequest, PullRequestsError> {
     let created = pulls.create(new).await?;
-    let opened = PrOpened {
-        project: wanted.project.clone(),
-        task: wanted.task.clone(),
-        sha: checks.fast.as_ref().and_then(|fast| fast.sha.clone()),
-        number: Some(created.number),
-        url: Some(created.html_url.clone()),
-        draft: Some(created.draft),
-        fields: Map::new(),
-    };
-    let event = Event::Tasks(TasksEvent::PrOpened(opened));
-    events::append(db, Actor::User(user.clone()), event).await?;
+    record_opened(db, user, wanted, &created, checks).await?;
     Ok(PullRequest {
         ci: Some(CiResult::Pending),
         ..pull_request_of(wanted, created)
     })
+}
+
+async fn record_opened_unless_stored(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    pull: &GithubPull,
+    checks: &LastChecks,
+) -> Result<(), PullRequestsError> {
+    let stored = store::find_pull_request(db, &wanted.project, pull.number).await?;
+    if stored.is_some() {
+        return Ok(());
+    }
+    record_opened(db, user, wanted, pull, checks).await
+}
+
+async fn record_opened(
+    db: &Db,
+    user: &UserId,
+    wanted: &WantedPullRequest,
+    pull: &GithubPull,
+    checks: &LastChecks,
+) -> Result<(), PullRequestsError> {
+    let opened = PrOpened {
+        project: wanted.project.clone(),
+        task: wanted.task.clone(),
+        sha: checks.fast.as_ref().and_then(|fast| fast.sha.clone()),
+        number: Some(pull.number),
+        url: Some(pull.html_url.clone()),
+        draft: Some(pull.draft),
+        fields: Map::new(),
+    };
+    let event = Event::Tasks(TasksEvent::PrOpened(opened));
+    events::append(db, Actor::User(user.clone()), event).await?;
+    Ok(())
 }

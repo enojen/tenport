@@ -12,6 +12,33 @@ use crate::reports::ReportsEvent;
 use crate::runs::{RunName, RunsEvent};
 use crate::tasks::TasksEvent;
 
+macro_rules! event_enum {
+    (
+        $(#[$attribute:meta])*
+        $visibility:vis enum $name:ident {
+            $($kind:tt => $variant:ident($body:ty),)*
+        }
+    ) => {
+        $(#[$attribute])*
+        $visibility enum $name {
+            $(
+                #[serde(rename = $kind)]
+                $variant($body),
+            )*
+        }
+
+        impl $name {
+            pub fn kind(&self) -> &'static str {
+                match self {
+                    $(Self::$variant(_) => $kind,)*
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use event_enum;
+
 pub(super) const SERVER_ACTOR: &str = "server";
 const RUN_ACTOR_PREFIX: &str = "run:";
 

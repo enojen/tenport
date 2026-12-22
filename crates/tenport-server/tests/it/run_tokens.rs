@@ -5,9 +5,11 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::{FakeCluster, JobName, JobPhase, SecretName};
 
-use crate::pull_requests::{post_pull_request, task_with_checks, wanted};
-use crate::runs::{build, post_run, project_of};
+use crate::client;
+use crate::pull_requests::{task_with_checks, wanted};
+use crate::runs::{build, project_of};
 use crate::server::TestServer;
+use crate::stored_events::{TaskScope, stored_events_of_type};
 use crate::tracker::with_clickup_tracker;
 
 const FIRST_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40";
@@ -16,12 +18,12 @@ const SECOND_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f41";
 struct Started {
     project: String,
     run: String,
-    run_token: String,
+    run_token: Token,
 }
 
-fn run_token_of(server: &TestServer, run: &str) -> String {
+fn run_token_of(server: &TestServer, run: &str) -> Token {
     let secret = SecretName::new(format!("{run}-token"));
-    server.cluster.secret(&secret).unwrap()["token"].clone()
+    Token::parse(&server.cluster.secret(&secret).unwrap()["token"]).unwrap()
 }
 
 async fn start_run(server: &TestServer) -> (Token, Started) {
@@ -29,7 +31,7 @@ async fn start_run(server: &TestServer) -> (Token, Started) {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = project_of(server, &token).await;
-    let run: Value = post_run(server, &token, &build(&project))
+    let run: Value = client::start_run(server, &token, &build(&project))
         .await
         .json()
         .await
@@ -61,22 +63,6 @@ fn note(id: &str, project: &str, task: &str) -> Value {
     })
 }
 
-async fn send(
-    server: &TestServer,
-    bearer: &str,
-    method: &str,
-    path: &str,
-    body: &Value,
-) -> Response {
-    let client = reqwest::Client::new();
-    let url = server.url(path);
-    let request = match method {
-        "POST" => client.post(url).json(body),
-        _ => client.get(url),
-    };
-    request.bearer_auth(bearer).send().await.unwrap()
-}
-
 async fn problem_code(response: Response) -> String {
     let problem: Value = response.json().await.unwrap();
     problem["code"].as_str().unwrap().to_owned()
@@ -89,9 +75,9 @@ async fn every_run_gets_its_own_run_token_in_a_secret_that_goes_with_the_job() {
 
     let secret = SecretName::new(format!("{}-token", started.run));
     assert!(
-        started.run_token.starts_with("tbxr_"),
+        started.run_token.expose().starts_with("tbxr_"),
         "{}",
-        started.run_token
+        started.run_token.expose()
     );
     let owner = server.cluster.secret_owner(&secret).unwrap();
     let job = JobName::new(&started.run);
@@ -103,7 +89,7 @@ async fn every_run_gets_its_own_run_token_in_a_secret_that_goes_with_the_job() {
             .await
             .unwrap();
     assert_eq!(stored.len(), 1);
-    assert!(!stored[0].contains(&started.run_token));
+    assert!(!stored[0].contains(started.run_token.expose()));
     let placeholder = SecretName::new(format!("{}-placeholder", started.run));
     assert!(server.cluster.secret(&placeholder).is_some());
 }
@@ -114,15 +100,15 @@ async fn a_run_token_sends_an_event_of_its_task_and_reads_the_events_of_its_task
     let (_, started) = start_run(&server).await;
     let events = json!([note(FIRST_ID, &started.project, "TEN-301")]);
 
-    let sent = send(&server, &started.run_token, "POST", "/events", &events).await;
+    let sent = client::record_events(&server, &started.run_token, &events).await;
 
     assert_eq!(sent.status(), StatusCode::OK);
     assert_eq!(
         sent.json::<Value>().await.unwrap(),
         json!({ "stored": 1, "skipped": 0 })
     );
-    let path = format!("/tasks/TEN-301/events?project={}", started.project);
-    let read = send(&server, &started.run_token, "GET", &path, &json!(null)).await;
+    let query = [("project", started.project.as_str())];
+    let read = client::list_task_events(&server, &started.run_token, "TEN-301", &query).await;
     assert_eq!(read.status(), StatusCode::OK);
     let read: Value = read.json().await.unwrap();
     assert_eq!(read.as_array().unwrap().len(), 1);
@@ -138,7 +124,7 @@ async fn a_run_token_sends_an_event_of_its_task_and_reads_the_events_of_its_task
 #[tokio::test]
 async fn a_run_token_is_refused_for_an_event_or_a_read_of_another_task_or_project() {
     let server = TestServer::start().await;
-    let (_, started) = start_run(&server).await;
+    let (user, started) = start_run(&server).await;
     let other_task = json!([note(FIRST_ID, &started.project, "TEN-302")]);
     let other_project = json!([note(SECOND_ID, "zzzzzz", "TEN-301")]);
     let mixed = json!([
@@ -147,22 +133,38 @@ async fn a_run_token_is_refused_for_an_event_or_a_read_of_another_task_or_projec
     ]);
 
     for body in [other_task, other_project, mixed] {
-        let sent = send(&server, &started.run_token, "POST", "/events", &body).await;
+        let sent = client::record_events(&server, &started.run_token, &body).await;
         assert_eq!(sent.status(), StatusCode::FORBIDDEN);
         assert_eq!(problem_code(sent).await, "forbidden");
     }
-    for path in [
-        format!("/tasks/TEN-302/events?project={}", started.project),
-        "/tasks/TEN-301/events?project=zzzzzz".to_owned(),
-    ] {
-        let read = send(&server, &started.run_token, "GET", &path, &json!(null)).await;
-        assert_eq!(read.status(), StatusCode::FORBIDDEN);
+    let other_task_read = client::list_task_events(
+        &server,
+        &started.run_token,
+        "TEN-302",
+        &[("project", &started.project)],
+    )
+    .await;
+    let other_project_read = client::list_task_events(
+        &server,
+        &started.run_token,
+        "TEN-301",
+        &[("project", "zzzzzz")],
+    )
+    .await;
+    assert_eq!(other_task_read.status(), StatusCode::FORBIDDEN);
+    assert_eq!(other_project_read.status(), StatusCode::FORBIDDEN);
+    for task in ["TEN-301", "TEN-302"] {
+        let scope = TaskScope {
+            token: &user,
+            project: &started.project,
+            task,
+        };
+        assert!(
+            stored_events_of_type(&server, &scope, "note.added")
+                .await
+                .is_empty()
+        );
     }
-    let stored: i64 = sqlx::query_scalar("select count(*) from events where type = 'note.added'")
-        .fetch_one(&server.db)
-        .await
-        .unwrap();
-    assert_eq!(stored, 0);
 }
 
 #[tokio::test]
@@ -171,14 +173,7 @@ async fn a_run_token_starts_the_next_run_of_its_task_while_its_own_job_runs() {
     let (user, started) = start_run(&server).await;
     wait_for_a_new_run_name().await;
 
-    let next = send(
-        &server,
-        &started.run_token,
-        "POST",
-        "/runs",
-        &build(&started.project),
-    )
-    .await;
+    let next = client::start_run(&server, &started.run_token, &build(&started.project)).await;
 
     assert_eq!(next.status(), StatusCode::CREATED);
     assert_eq!(server.cluster.jobs().len(), 2);
@@ -197,28 +192,15 @@ async fn a_run_token_does_not_start_a_run_while_another_job_of_the_task_runs() {
     let server = TestServer::start().await;
     let (_, first) = start_run(&server).await;
     wait_for_a_new_run_name().await;
-    let second: Value = send(
-        &server,
-        &first.run_token,
-        "POST",
-        "/runs",
-        &build(&first.project),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
+    let second: Value = client::start_run(&server, &first.run_token, &build(&first.project))
+        .await
+        .json()
+        .await
+        .unwrap();
     let second_token = run_token_of(&server, second["name"].as_str().unwrap());
 
     wait_for_a_new_run_name().await;
-    let third = send(
-        &server,
-        &second_token,
-        "POST",
-        "/runs",
-        &build(&first.project),
-    )
-    .await;
+    let third = client::start_run(&server, &second_token, &build(&first.project)).await;
 
     assert_eq!(third.status(), StatusCode::CONFLICT);
     assert_eq!(problem_code(third).await, "machine-busy");
@@ -235,7 +217,7 @@ async fn a_run_token_does_not_start_a_run_of_another_task_or_project() {
     let other_project = build("zzzzzz");
 
     for body in [other_task, other_project] {
-        let response = send(&server, &started.run_token, "POST", "/runs", &body).await;
+        let response = client::start_run(&server, &started.run_token, &body).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
     assert_eq!(server.cluster.jobs().len(), 1);
@@ -245,12 +227,17 @@ async fn a_run_token_does_not_start_a_run_of_another_task_or_project() {
 async fn a_run_token_is_refused_on_every_other_endpoint_as_no_token_is() {
     let server = TestServer::start().await;
     let (_, started) = start_run(&server).await;
-    let path = format!("/runs?project={}&task=TEN-301", started.project);
+    let query = [("project", started.project.as_str()), ("task", "TEN-301")];
 
-    for path in ["/me", path.as_str()] {
-        let with_token = send(&server, &started.run_token, "GET", path, &json!(null)).await;
-        let without = reqwest::get(server.url(path)).await.unwrap();
-        assert_eq!(with_token.status(), StatusCode::UNAUTHORIZED, "{path}");
+    let with_token_me = client::me(&server, &started.run_token).await;
+    let with_token_runs = client::list_runs(&server, &started.run_token, &query).await;
+    let without_me = reqwest::get(server.url("/me")).await.unwrap();
+    let without_runs =
+        reqwest::get(server.url(&format!("/runs?project={}&task=TEN-301", started.project)))
+            .await
+            .unwrap();
+    for (with_token, without) in [(with_token_me, without_me), (with_token_runs, without_runs)] {
+        assert_eq!(with_token.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(without.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(problem_code(with_token).await, problem_code(without).await);
     }
@@ -264,18 +251,11 @@ async fn a_run_token_of_a_finished_run_is_refused() {
         .cluster
         .set_phase(&JobName::new(&started.run), JobPhase::Succeeded);
     let events = json!([note(FIRST_ID, &started.project, "TEN-301")]);
-    let path = format!("/tasks/TEN-301/events?project={}", started.project);
+    let query = [("project", started.project.as_str())];
 
-    let sent = send(&server, &started.run_token, "POST", "/events", &events).await;
-    let read = send(&server, &started.run_token, "GET", &path, &json!(null)).await;
-    let next = send(
-        &server,
-        &started.run_token,
-        "POST",
-        "/runs",
-        &build(&started.project),
-    )
-    .await;
+    let sent = client::record_events(&server, &started.run_token, &events).await;
+    let read = client::list_task_events(&server, &started.run_token, "TEN-301", &query).await;
+    let next = client::start_run(&server, &started.run_token, &build(&started.project)).await;
 
     for response in [sent, read, next] {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -286,16 +266,11 @@ async fn a_run_token_of_a_finished_run_is_refused() {
 async fn a_run_token_of_a_run_whose_job_is_gone_is_refused() {
     let server = TestServer::start().await;
     let (user, started) = start_run(&server).await;
-    let stopped = reqwest::Client::new()
-        .delete(server.url(&format!("/runs/{}", started.run)))
-        .bearer_auth(user.expose())
-        .send()
-        .await
-        .unwrap();
+    let stopped = client::stop_run(&server, &user, &started.run).await;
     assert_eq!(stopped.status(), StatusCode::NO_CONTENT);
     let events = json!([note(FIRST_ID, &started.project, "TEN-301")]);
 
-    let sent = send(&server, &started.run_token, "POST", "/events", &events).await;
+    let sent = client::record_events(&server, &started.run_token, &events).await;
 
     assert_eq!(sent.status(), StatusCode::UNAUTHORIZED);
 }
@@ -321,7 +296,11 @@ async fn start_run_on_clickup_task(server: &TestServer) -> Started {
     let mut body = build(&project);
     body["task"] = json!(CLICKUP_TASK);
     body["command"] = json!(["tenbox", "build", CLICKUP_TASK]);
-    let run: Value = post_run(server, &token, &body).await.json().await.unwrap();
+    let run: Value = client::start_run(server, &token, &body)
+        .await
+        .json()
+        .await
+        .unwrap();
     let run = run["name"].as_str().unwrap().to_owned();
     let run_token = run_token_of(server, &run);
     Started {
@@ -335,22 +314,25 @@ async fn start_run_on_clickup_task(server: &TestServer) -> Started {
 async fn a_run_token_reads_its_own_task_and_is_refused_for_another_task_or_project() {
     let server = TestServer::start().await;
     let started = start_run_on_clickup_task(&server).await;
-    let own = format!("/tasks/{CLICKUP_TASK}?project={}", started.project);
+    let own = [("project", started.project.as_str())];
 
-    let read = send(&server, &started.run_token, "GET", &own, &json!(null)).await;
+    let read = client::read_task(&server, &started.run_token, CLICKUP_TASK, &own).await;
 
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(
         read.json::<Value>().await.unwrap()["title"],
         "Add the field"
     );
-    for path in [
-        format!("/tasks/86c1other?project={}", started.project),
-        format!("/tasks/{CLICKUP_TASK}?project=zzzzzz"),
-    ] {
-        let refused = send(&server, &started.run_token, "GET", &path, &json!(null)).await;
-        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{path}");
-    }
+    let other_task = client::read_task(&server, &started.run_token, "86c1other", &own).await;
+    let other_project = client::read_task(
+        &server,
+        &started.run_token,
+        CLICKUP_TASK,
+        &[("project", "zzzzzz")],
+    )
+    .await;
+    assert_eq!(other_task.status(), StatusCode::FORBIDDEN);
+    assert_eq!(other_project.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -360,9 +342,9 @@ async fn a_run_token_of_a_finished_run_does_not_read_its_task() {
     server
         .cluster
         .set_phase(&JobName::new(&started.run), JobPhase::Succeeded);
-    let own = format!("/tasks/{CLICKUP_TASK}?project={}", started.project);
+    let own = [("project", started.project.as_str())];
 
-    let read = send(&server, &started.run_token, "GET", &own, &json!(null)).await;
+    let read = client::read_task(&server, &started.run_token, CLICKUP_TASK, &own).await;
 
     assert_eq!(read.status(), StatusCode::UNAUTHORIZED);
 }
@@ -374,18 +356,18 @@ async fn a_run_token_opens_the_pull_request_of_its_own_task_and_is_refused_for_a
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = task_with_checks(&server, &user, Some("Add the field")).await;
-    let run: Value = post_run(&server, &user, &build(&project))
+    let run: Value = client::start_run(&server, &user, &build(&project))
         .await
         .json()
         .await
         .unwrap();
-    let run_token = Token::parse(&run_token_of(&server, run["name"].as_str().unwrap())).unwrap();
+    let run_token = run_token_of(&server, run["name"].as_str().unwrap());
     let mut other_task = wanted(&project, false);
     other_task["task"] = json!("TEN-302");
 
-    let refused = post_pull_request(&server, &run_token, other_task).await;
+    let refused = client::open_pull_request(&server, &run_token, &other_task).await;
     let own = wanted(&project, false);
-    let opened = post_pull_request(&server, &run_token, own).await;
+    let opened = client::open_pull_request(&server, &run_token, &own).await;
 
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert_eq!(opened.status(), StatusCode::CREATED);
@@ -399,18 +381,18 @@ async fn a_run_token_of_a_finished_run_does_not_open_a_pull_request() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let project = task_with_checks(&server, &user, None).await;
-    let run: Value = post_run(&server, &user, &build(&project))
+    let run: Value = client::start_run(&server, &user, &build(&project))
         .await
         .json()
         .await
         .unwrap();
     let name = run["name"].as_str().unwrap();
-    let run_token = Token::parse(&run_token_of(&server, name)).unwrap();
+    let run_token = run_token_of(&server, name);
     server
         .cluster
         .set_phase(&JobName::new(name), JobPhase::Succeeded);
 
-    let opened = post_pull_request(&server, &run_token, wanted(&project, false)).await;
+    let opened = client::open_pull_request(&server, &run_token, &wanted(&project, false)).await;
 
     assert_eq!(opened.status(), StatusCode::UNAUTHORIZED);
 }
@@ -431,14 +413,13 @@ async fn a_run_token_passes_the_gate_of_its_task_as_the_run_and_not_of_another_t
           "type": "try.written", "project": started.project, "task": "TEN-301",
           "none": true, "reason": "a CLI" },
     ]);
-    let sent = send(&server, &started.run_token, "POST", "/events", &records).await;
+    let sent = client::record_events(&server, &started.run_token, &records).await;
     assert_eq!(sent.status(), StatusCode::OK);
     let gate = json!({ "head": head, "clean": true, "full_checks": false });
 
-    let other = format!("/tasks/TEN-302/gate?project={}", started.project);
-    let refused = send(&server, &started.run_token, "POST", &other, &gate).await;
-    let own = format!("/tasks/TEN-301/gate?project={}", started.project);
-    let passed = send(&server, &started.run_token, "POST", &own, &gate).await;
+    let query = [("project", started.project.as_str())];
+    let refused = client::pass_gate(&server, &started.run_token, "TEN-302", &query, &gate).await;
+    let passed = client::pass_gate(&server, &started.run_token, "TEN-301", &query, &gate).await;
 
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert_eq!(passed.status(), StatusCode::OK);
@@ -448,4 +429,20 @@ async fn a_run_token_passes_the_gate_of_its_task_as_the_run_and_not_of_another_t
         .await
         .unwrap();
     assert_eq!(actor, format!("run:{}", started.run));
+}
+
+#[tokio::test]
+async fn a_run_token_over_the_request_rate_gets_too_many_requests() {
+    let server = TestServer::start().await;
+    let (_, started) = start_run(&server).await;
+    let query = [("project", started.project.as_str())];
+    let reads =
+        (0..30).map(|_| client::list_task_events(&server, &started.run_token, "TEN-301", &query));
+
+    let answers = futures::future::join_all(reads).await;
+
+    let refused = answers
+        .iter()
+        .filter(|response| response.status() == StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.count() > 0);
 }

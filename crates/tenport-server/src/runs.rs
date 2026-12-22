@@ -316,6 +316,7 @@ impl Runs {
             command: launch.command,
             class: launch.class,
             agent: launch.agent,
+            build_image: launch.build_image,
         };
         let token_added = RunTokenAdded {
             project: project.id,
@@ -328,7 +329,13 @@ impl Runs {
             Event::Runs(RunsEvent::RunStarted(started)),
             Event::Runs(RunsEvent::RunTokenAdded(token_added)),
         ];
-        events::append_all(db, Actor::User(starter.user.clone()), events).await?;
+        let actor = Actor::User(starter.user.clone());
+        if let Err(error) = events::append_all(db, actor, events).await {
+            self.cluster
+                .delete_job(&JobName::from(&created.name))
+                .await?;
+            return Err(error.into());
+        }
         if launch.build_image {
             self.scale_up_buildkit_for_check_run().await;
         }

@@ -4,6 +4,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::UserId;
 use crate::cluster::SecretName;
+use crate::events::event_enum;
 use crate::hidden::hidden_debug;
 use crate::id::short_id;
 use crate::name::Name;
@@ -28,23 +29,16 @@ pub struct Agent {
     pub login_changed: Option<OffsetDateTime>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum AgentsEvent {
-    #[serde(rename = "agent.added")]
-    AgentAdded(AgentAdded),
-    #[serde(rename = "agent.login_changed")]
-    LoginChanged(LoginChanged),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type")]
+    pub enum AgentsEvent {
+        "agent.added" => AgentAdded(AgentAdded),
+        "agent.login_changed" => LoginChanged(LoginChanged),
+    }
 }
 
 impl AgentsEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::AgentAdded(_) => "agent.added",
-            Self::LoginChanged(_) => "agent.login_changed",
-        }
-    }
-
     pub fn subject(&self) -> String {
         let agent = match self {
             Self::AgentAdded(added) => &added.agent,

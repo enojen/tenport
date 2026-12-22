@@ -44,10 +44,11 @@ reads its CI from the webhooks of GitHub.
    it. Tenport writes the body from the events of the task and writes `pr.opened`. It also
    writes each `check.finished` to GitHub as the commit status `tenbox/fast` or `tenbox/full`.
 9. GitHub calls `POST /github/webhook`. Tenport reads the pull request and its CI, and writes
-   `pr.ci_finished`, `pr.synchronized`, `pr.mergeable_changed` and the other `pr.*` events.
+   `pr.changed` with the fields that changed: the head, the CI, the draft and the mergeable.
 10. A person merges the pull request; Tenport never merges. On the webhook Tenport writes
-    `pr.merged` and `task.closed`, and sets the `done` status of the tracker on the task. For a
-    project with a `github` tracker, the `issues` webhook also closes the task of a closed issue.
+    `pr.changed` with `state` `merged`, then `task.closed`, and sets the `done` status of the
+    tracker on the task. For a project with a `github` tracker, the `issues` webhook also
+    closes the task of a closed issue.
 
 A lane is one long piece of work: its goal, its phases in order, and its decisions, notes and
 handoffs. Tenbox sends the `lane.*` events to `POST /events`, and `GET /lanes/{lane}` gives the
@@ -103,7 +104,9 @@ docker compose up --build       # Tenport in try mode on localhost:18080, with f
 ```
 
 `tenport` with no arguments serves the API. `tenport user add --name <name> --github <login>
---organization <organization>` adds a user and prints its token once, as JSON.
+--organization <organization>` adds a user and prints its token once, as JSON. `tenport token
+add --github <login>` gives a user one more token, and `tenport token delete --github <login>`
+deletes every token of a user, for a token that leaked.
 
 The SQL is checked at compile time. `CLAUDE.md` says how to make the local database, add a
 migration and update `.sqlx/`. The HTTP tests in `crates/tenport-server/tests/it/` start a real
@@ -138,6 +141,7 @@ the events of a task as an SSE stream.
 ## More
 
 - `CLAUDE.md`: the layout of the code and the rules for a change.
+- `docs/tests.md`: how to write an HTTP test and drive the fakes.
 - `docs/try.md`: the try mode and its fakes.
 - `docs/capabilities.md`: what Tenport must do, and the history of its decisions.
 - The READMEs of the injector, procs and the try sidecar, in their crates.

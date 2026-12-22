@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
+use crate::events::event_enum;
 use crate::id::short_id;
 use crate::name::{Name, parsed_text};
 
@@ -168,35 +169,26 @@ pub struct Membership {
     pub role: Role,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum AccountsEvent {
-    #[serde(rename = "organization.added")]
-    OrganizationAdded(OrganizationAdded),
-    #[serde(rename = "user.added")]
-    UserAdded(UserAdded),
-    #[serde(rename = "member.added")]
-    MemberAdded(MemberAdded),
-    #[serde(rename = "token.added")]
-    TokenAdded(TokenAdded),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type")]
+    pub enum AccountsEvent {
+        "organization.added" => OrganizationAdded(OrganizationAdded),
+        "user.added" => UserAdded(UserAdded),
+        "member.added" => MemberAdded(MemberAdded),
+        "token.added" => TokenAdded(TokenAdded),
+        "token.deleted" => TokenDeleted(TokenDeleted),
+    }
 }
 
 impl AccountsEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::OrganizationAdded(_) => "organization.added",
-            Self::UserAdded(_) => "user.added",
-            Self::MemberAdded(_) => "member.added",
-            Self::TokenAdded(_) => "token.added",
-        }
-    }
-
     pub fn subject(&self) -> String {
         match self {
             Self::OrganizationAdded(added) => format!("organization:{}", added.id),
             Self::UserAdded(added) => format!("user:{}", added.id),
             Self::MemberAdded(added) => format!("user:{}", added.user),
             Self::TokenAdded(added) => format!("user:{}", added.user),
+            Self::TokenDeleted(deleted) => format!("user:{}", deleted.user),
         }
     }
 }
@@ -228,4 +220,10 @@ pub struct TokenAdded {
     pub user: UserId,
     pub name: Name,
     pub hash: TokenHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenDeleted {
+    pub id: TokenId,
+    pub user: UserId,
 }

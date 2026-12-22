@@ -67,8 +67,8 @@ pub async fn insert_run(
 ) -> Result<(), sqlx::Error> {
     let command = started.command.map(CommandName::as_str);
     sqlx::query!(
-        "insert into runs (name, project_id, task_id, kind, command, class, agent_id, created_at, created_by)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "insert into runs (name, project_id, task_id, kind, command, class, agent_id, build_image, created_at, created_by)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         started.run,
         started.project,
         started.task,
@@ -76,6 +76,7 @@ pub async fn insert_run(
         command,
         started.class,
         started.agent,
+        started.build_image,
         stamp.at,
         stamp.actor,
     )
@@ -221,6 +222,14 @@ pub async fn count_unfinished_check_runs(
     )
     .fetch_one(executor)
     .await
+}
+
+pub async fn count_unfinished_runs_that_build_an_image(
+    executor: impl SqliteExecutor<'_>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!("select count(*) from runs where build_image = 1 and finished_at is null")
+        .fetch_one(executor)
+        .await
 }
 
 pub async fn find_last_check_run_finish(

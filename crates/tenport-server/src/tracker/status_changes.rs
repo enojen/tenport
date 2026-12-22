@@ -3,11 +3,13 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{TrackerError, TrackerKind, Trackers};
+use super::{
+    TrackerError, TrackerKind, TrackerStatusChange, TrackerStatusChanged, Trackers, store,
+};
 use crate::db::Db;
 use crate::events::{self, Actor, Event};
 use crate::projects;
-use crate::tasks::{self, TasksEvent, TrackerStatusChange, TrackerStatusChanged};
+use crate::tasks::TasksEvent;
 
 const FAILED_PREFIX: &str = "failed: ";
 
@@ -42,7 +44,7 @@ impl Trackers {
     }
 
     pub async fn send_status_changes(&self, db: &Db) -> Result<Option<Instant>, TrackerError> {
-        let changes = tasks::list_tracker_status_changes(db).await?;
+        let changes = store::list_tracker_status_changes(db).await?;
         let waiting: Vec<_> = changes.iter().map(|change| change.event).collect();
         self.status_retries.forget_all_but(&waiting);
         for change in changes
@@ -79,9 +81,7 @@ impl Trackers {
             result,
         };
         let event = Event::Tasks(TasksEvent::TrackerStatusChanged(changed));
-        events::append(db, Actor::Server, event)
-            .await
-            .map_err(tasks::TasksError::from)?;
+        events::append(db, Actor::Server, event).await?;
         self.status_retries.forget(change.event);
         Ok(())
     }

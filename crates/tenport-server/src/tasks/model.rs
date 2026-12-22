@@ -4,12 +4,12 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::state::NextStep;
-use crate::events::EventId;
+use crate::events::{EventId, event_enum};
 use crate::name::{Name, parsed_text};
 use crate::projects::ProjectId;
-use crate::pull_requests::{CiResult, PullRequestNumber};
+use crate::pull_requests::{PrChanged, PullRequestNumber};
 use crate::runs::{Branch, RunName};
-use crate::tracker::TrackerUrl;
+use crate::tracker::{TrackerStatusChanged, TrackerUrl};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[serde(try_from = "String", into = "String")]
@@ -43,81 +43,48 @@ impl TaskId {
 
 parsed_text!(TaskId, TaskIdError);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "type")]
-pub enum TasksEvent {
-    #[serde(rename = "task.created")]
-    TaskCreated(TaskCreated),
-    #[serde(rename = "task.started")]
-    TaskStarted(TaskStarted),
-    #[serde(rename = "task.closed")]
-    TaskClosed(TaskClosed),
-    #[serde(rename = "task.deleted")]
-    TaskDeleted(TaskDeleted),
-    #[serde(rename = "session.started")]
-    SessionStarted(SessionStarted),
-    #[serde(rename = "session.stopped")]
-    SessionStopped(SessionStopped),
-    #[serde(rename = "intent.written")]
-    IntentWritten(IntentWritten),
-    #[serde(rename = "decision.made")]
-    DecisionMade(DecisionMade),
-    #[serde(rename = "note.added")]
-    NoteAdded(NoteAdded),
-    #[serde(rename = "check.finished")]
-    CheckFinished(CheckFinished),
-    #[serde(rename = "proof.recorded")]
-    ProofRecorded(ProofRecorded),
-    #[serde(rename = "review.finished")]
-    ReviewFinished(ReviewFinished),
-    #[serde(rename = "try.written")]
-    TryWritten(TryWritten),
-    #[serde(rename = "gate.passed")]
-    GatePassed(GatePassed),
-    #[serde(rename = "try.finished")]
-    TryFinished(TryFinished),
-    #[serde(rename = "try.call_made")]
-    TryCallMade(TryCallMade),
-    #[serde(rename = "try.command_run")]
-    TryCommandRun(TryCommandRun),
-    #[serde(rename = "try.db_queried")]
-    TryDbQueried(TryDbQueried),
-    #[serde(rename = "try.logs_read")]
-    TryLogsRead(TryLogsRead),
-    #[serde(rename = "try.scenario_finished")]
-    TryScenarioFinished(TryScenarioFinished),
-    #[serde(rename = "runtime.failed")]
-    RuntimeFailed(RuntimeFailed),
-    #[serde(rename = "step.run_started")]
-    StepRunStarted(StepRunStarted),
-    #[serde(rename = "step.run_failed")]
-    StepRunFailed(StepRunFailed),
-    #[serde(rename = "pr.opened")]
-    PrOpened(PrOpened),
-    #[serde(rename = "pr.ready_for_review")]
-    PrReadyForReview(PrReadyForReview),
-    #[serde(rename = "pr.ci_finished")]
-    PrCiFinished(PrCiFinished),
-    #[serde(rename = "pr.merged")]
-    PrMerged(PrMerged),
-    #[serde(rename = "pr.closed")]
-    PrClosed(PrClosed),
-    #[serde(rename = "pr.synchronized")]
-    PrSynchronized(PrSynchronized),
-    #[serde(rename = "pr.converted_to_draft")]
-    PrConvertedToDraft(PrConvertedToDraft),
-    #[serde(rename = "pr.mergeable_changed")]
-    PrMergeableChanged(PrMergeableChanged),
-    #[serde(rename = "card.opened")]
-    CardOpened(CardOpened),
-    #[serde(rename = "card.answered")]
-    CardAnswered(CardAnswered),
-    #[serde(rename = "card.expired")]
-    CardExpired(CardExpired),
-    #[serde(rename = "task.tracker_status_changed")]
-    TrackerStatusChanged(TrackerStatusChanged),
-    #[serde(rename = "task.commit_status_written")]
-    CommitStatusWritten(CommitStatusWritten),
+event_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+    #[serde(tag = "type")]
+    pub enum TasksEvent {
+        "task.created" => TaskCreated(TaskCreated),
+        "task.started" => TaskStarted(TaskStarted),
+        "task.closed" => TaskClosed(TaskClosed),
+        "task.deleted" => TaskDeleted(TaskDeleted),
+        "session.started" => SessionStarted(SessionStarted),
+        "session.stopped" => SessionStopped(SessionStopped),
+        "intent.written" => IntentWritten(IntentWritten),
+        "decision.made" => DecisionMade(DecisionMade),
+        "note.added" => NoteAdded(NoteAdded),
+        "check.finished" => CheckFinished(CheckFinished),
+        "proof.recorded" => ProofRecorded(ProofRecorded),
+        "review.finished" => ReviewFinished(ReviewFinished),
+        "try.written" => TryWritten(TryWritten),
+        "gate.passed" => GatePassed(GatePassed),
+        "try.finished" => TryFinished(TryFinished),
+        "try.call_made" => TryCallMade(TryCallMade),
+        "try.command_run" => TryCommandRun(TryCommandRun),
+        "try.db_queried" => TryDbQueried(TryDbQueried),
+        "try.logs_read" => TryLogsRead(TryLogsRead),
+        "try.scenario_finished" => TryScenarioFinished(TryScenarioFinished),
+        "runtime.failed" => RuntimeFailed(RuntimeFailed),
+        "step.run_started" => StepRunStarted(StepRunStarted),
+        "step.run_failed" => StepRunFailed(StepRunFailed),
+        "pr.opened" => PrOpened(PrOpened),
+        "pr.changed" => PrChanged(PrChanged),
+        "card.opened" => CardOpened(CardOpened),
+        "card.answered" => CardAnswered(CardAnswered),
+        "card.expired" => CardExpired(CardExpired),
+        "task.tracker_status_changed" => TrackerStatusChanged(TrackerStatusChanged),
+        "task.commit_status_written" => CommitStatusWritten(CommitStatusWritten),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Reported {
+    pub id: EventId,
+    pub at: OffsetDateTime,
+    pub event: TasksEvent,
 }
 
 impl TasksEvent {
@@ -130,47 +97,6 @@ impl TasksEvent {
             Self::GatePassed(_) | Self::TryFinished(_) | Self::RuntimeFailed(_) => true,
             Self::CheckFinished(check) => check.tier == Some(CheckTier::Full),
             _ => false,
-        }
-    }
-
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::TaskCreated(_) => "task.created",
-            Self::TaskStarted(_) => "task.started",
-            Self::TaskClosed(_) => "task.closed",
-            Self::TaskDeleted(_) => "task.deleted",
-            Self::SessionStarted(_) => "session.started",
-            Self::SessionStopped(_) => "session.stopped",
-            Self::IntentWritten(_) => "intent.written",
-            Self::DecisionMade(_) => "decision.made",
-            Self::NoteAdded(_) => "note.added",
-            Self::CheckFinished(_) => "check.finished",
-            Self::ProofRecorded(_) => "proof.recorded",
-            Self::ReviewFinished(_) => "review.finished",
-            Self::TryWritten(_) => "try.written",
-            Self::GatePassed(_) => "gate.passed",
-            Self::TryFinished(_) => "try.finished",
-            Self::TryCallMade(_) => "try.call_made",
-            Self::TryCommandRun(_) => "try.command_run",
-            Self::TryDbQueried(_) => "try.db_queried",
-            Self::TryLogsRead(_) => "try.logs_read",
-            Self::TryScenarioFinished(_) => "try.scenario_finished",
-            Self::RuntimeFailed(_) => "runtime.failed",
-            Self::StepRunStarted(_) => "step.run_started",
-            Self::StepRunFailed(_) => "step.run_failed",
-            Self::PrOpened(_) => "pr.opened",
-            Self::PrReadyForReview(_) => "pr.ready_for_review",
-            Self::PrCiFinished(_) => "pr.ci_finished",
-            Self::PrMerged(_) => "pr.merged",
-            Self::PrClosed(_) => "pr.closed",
-            Self::PrSynchronized(_) => "pr.synchronized",
-            Self::PrConvertedToDraft(_) => "pr.converted_to_draft",
-            Self::PrMergeableChanged(_) => "pr.mergeable_changed",
-            Self::CardOpened(_) => "card.opened",
-            Self::CardAnswered(_) => "card.answered",
-            Self::CardExpired(_) => "card.expired",
-            Self::TrackerStatusChanged(_) => "task.tracker_status_changed",
-            Self::CommitStatusWritten(_) => "task.commit_status_written",
         }
     }
 
@@ -204,13 +130,7 @@ impl TasksEvent {
             | Self::StepRunStarted(StepRunStarted { project, .. })
             | Self::StepRunFailed(StepRunFailed { project, .. })
             | Self::PrOpened(PrOpened { project, .. })
-            | Self::PrReadyForReview(PrReadyForReview { project, .. })
-            | Self::PrCiFinished(PrCiFinished { project, .. })
-            | Self::PrMerged(PrMerged { project, .. })
-            | Self::PrClosed(PrClosed { project, .. })
-            | Self::PrSynchronized(PrSynchronized { project, .. })
-            | Self::PrConvertedToDraft(PrConvertedToDraft { project, .. })
-            | Self::PrMergeableChanged(PrMergeableChanged { project, .. })
+            | Self::PrChanged(PrChanged { project, .. })
             | Self::CardOpened(CardOpened { project, .. })
             | Self::CardAnswered(CardAnswered { project, .. })
             | Self::CardExpired(CardExpired { project, .. }) => project,
@@ -271,13 +191,7 @@ impl TasksEvent {
             | Self::StepRunStarted(StepRunStarted { task, .. })
             | Self::StepRunFailed(StepRunFailed { task, .. })
             | Self::PrOpened(PrOpened { task, .. })
-            | Self::PrReadyForReview(PrReadyForReview { task, .. })
-            | Self::PrCiFinished(PrCiFinished { task, .. })
-            | Self::PrMerged(PrMerged { task, .. })
-            | Self::PrClosed(PrClosed { task, .. })
-            | Self::PrSynchronized(PrSynchronized { task, .. })
-            | Self::PrConvertedToDraft(PrConvertedToDraft { task, .. })
-            | Self::PrMergeableChanged(PrMergeableChanged { task, .. })
+            | Self::PrChanged(PrChanged { task, .. })
             | Self::CardOpened(CardOpened { task, .. })
             | Self::CardAnswered(CardAnswered { task, .. })
             | Self::CardExpired(CardExpired { task, .. }) => task,
@@ -390,23 +304,36 @@ macro_rules! task_event_with_fields {
 }
 
 task_event_with_fields!(
+    #[doc = "Needs `session`."]
     SessionStarted,
+    #[doc = "Needs `session`."]
     SessionStopped,
+    #[doc = "Needs `goal`, `behaviours` and `new_files`."]
     IntentWritten,
+    #[doc = "Needs `text`."]
     DecisionMade,
+    #[doc = "Needs `text`."]
     NoteAdded,
+    #[doc = "Needs `behaviour`, `file`, `test` and `failure`."]
     ProofRecorded,
-    #[doc = "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review."]
+    #[doc = "The review of the reviewer: either items, new_words and findings (and text), or message, the raw message of the reviewer. With message and no items, Tenport writes items, new_words and findings from the last json block of the message, or text, the message, when that block is not a review. Without message it needs `items`, `new_words` and `findings`; else it is refused with 400."]
     ReviewFinished,
+    #[doc = "Needs `scenarios`, or `none` true with `reason`."]
     TryWritten,
     GatePassed,
+    #[doc = "Needs `sha` and `errors`."]
     TryFinished,
+    #[doc = "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400."]
     TryCallMade,
     #[doc = "One command that the try agent ran in a Try with no service to start. It has command (the command line), exit_code, output (at most 50 lines and 64 KiB, cut like the other Try records), truncated, started_at, duration_ms and scenario. It counts as a record of its scenario, as try.call_made does."]
     TryCommandRun,
+    #[doc = "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400."]
     TryDbQueried,
+    #[doc = "Reads `scenario`, `started_at`, `method`, `path` and `logs`, each optional; a wrong type is refused with 400."]
     TryLogsRead,
+    #[doc = "Needs `sha`, `scenario` and `errors`."]
     TryScenarioFinished,
+    #[doc = "Needs `sha` and `reason`."]
     RuntimeFailed,
     #[doc = "A question of the worker. It has `question` and `options`, and no `card` field of its own: the card is known by the `id` of this event, which `card.answered` and `card.expired` name in their `card` field."]
     CardOpened,
@@ -417,6 +344,7 @@ task_event_with_fields!(
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[doc = "Needs `sha`, `tier`, and either `ok` and `summary`, or `checks` to write them from; else it is refused with 400."]
 pub struct CheckFinished {
     #[schema(value_type = String)]
     pub project: ProjectId,
@@ -484,87 +412,6 @@ pub struct PrOpened {
     pub fields: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrReadyForReview {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrCiFinished {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
-    pub sha: CommitSha,
-    pub ci: CiResult,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrMerged {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
-    pub merge_commit_sha: CommitSha,
-    pub head_in_base: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrClosed {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrSynchronized {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    #[schema(value_type = String, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
-    pub head_sha: CommitSha,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrConvertedToDraft {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PrMergeableChanged {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = i64, example = 12)]
-    pub number: PullRequestNumber,
-    pub mergeable: bool,
-    #[schema(example = "clean")]
-    pub mergeable_state: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckTier {
@@ -601,27 +448,6 @@ impl CommitSha {
 
 parsed_text!(CommitSha, CommitShaError);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
-pub enum TrackerTaskStatus {
-    InProgress,
-    Done,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct TrackerStatusChanged {
-    #[schema(value_type = String)]
-    pub project: ProjectId,
-    #[schema(value_type = String, example = "TEN-301")]
-    pub task: TaskId,
-    #[schema(value_type = String, example = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f40")]
-    pub event: EventId,
-    pub status: TrackerTaskStatus,
-    #[schema(example = "in progress")]
-    pub result: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CommitStatusWritten {
     #[schema(value_type = String)]
@@ -638,15 +464,6 @@ pub struct CommitStatusWritten {
     pub state: String,
     #[schema(example = "success")]
     pub result: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrackerStatusChange {
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub status: TrackerTaskStatus,
-    pub event: EventId,
-    pub at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

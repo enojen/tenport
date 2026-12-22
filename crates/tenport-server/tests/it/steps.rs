@@ -9,9 +9,9 @@ use tenport_server::name::Name;
 use tenport_server::projects::ProjectId;
 use tenport_server::tasks::{CommitSha, GatePassed, TaskId, TasksEvent};
 
-use crate::runs::{get, post_run, project_of};
+use crate::client;
+use crate::runs::project_of;
 use crate::server::TestServer;
-use crate::tasks::post_events;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const MANIFEST: &str = "id: \"0bh4gb\"
@@ -73,7 +73,7 @@ impl ClusterTask {
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
-        post_events(&self.server, &self.token, json!([event]))
+        client::record_events(&self.server, &self.token, &json!([event]))
             .await
             .status()
     }
@@ -110,13 +110,8 @@ impl ClusterTask {
     }
 
     async fn post_next(&self) -> reqwest::Response {
-        let path = format!("/tasks/TEN-301/next?project={}", self.project);
-        reqwest::Client::new()
-            .post(self.server.url(&path))
-            .bearer_auth(self.token.expose())
-            .send()
-            .await
-            .unwrap()
+        let query = [("project", self.project.as_str())];
+        client::start_next_step(&self.server, &self.token, "TEN-301", &query).await
     }
 }
 
@@ -133,13 +128,8 @@ async fn user_with_email_and_agent(server: &TestServer) -> Token {
         .await
         .unwrap()
         .token;
-    let response = reqwest::Client::new()
-        .post(server.url("/agents"))
-        .bearer_auth(token.expose())
-        .json(&json!({ "kind": "claude-code", "name": "personal" }))
-        .send()
-        .await
-        .unwrap();
+    let agent = json!({ "kind": "claude-code", "name": "personal" });
+    let response = client::add_agent(server, &token, &agent).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     token
 }
@@ -229,7 +219,7 @@ async fn a_run_post_for_a_step_that_tenport_started_is_refused_with_step_already
         "sha": SHA,
     });
 
-    let response = post_run(&task.server, &task.token, &body).await;
+    let response = client::start_run(&task.server, &task.token, &body).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let problem: Value = response.json().await.unwrap();
@@ -273,10 +263,10 @@ async fn the_next_endpoint_starts_nothing_for_a_local_task() {
     let started: Value = response.json().await.unwrap();
     assert!(started["run"].is_null());
     assert!(task.server.cluster.jobs().is_empty());
-    let runs = get(
+    let runs = client::list_runs(
         &task.server,
         &task.token,
-        &format!("/runs?project={}&task=TEN-301", task.project),
+        &[("project", &task.project), ("task", "TEN-301")],
     )
     .await;
     let runs: Value = runs.json().await.unwrap();

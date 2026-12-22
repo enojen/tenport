@@ -10,13 +10,14 @@ use super::AppState;
 use super::auth::CurrentUser;
 use super::error::{HttpError, PROBLEM_JSON, Problem};
 use super::extract::{Json, Path};
-use crate::agents::{self, AgentId, AgentKind, AgentLogin, AgentsError, LoginState};
+use crate::agents::{self, AgentId, AgentKind, AgentLogin, AgentsError, LoginState, NamedLogin};
 use crate::name::Name;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(add_agent, list_agents))
         .routes(routes!(write_login))
+        .routes(routes!(write_login_by_name))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -139,11 +140,46 @@ pub async fn write_login(
     Ok(Json(written.into()))
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct NewLoginByName {
+    #[schema(value_type = Option<String>, example = "personal")]
+    agent_name: Option<Name>,
+    #[schema(value_type = String, min_length = 1, max_length = 16384, example = "{\"claudeAiOauth\":{}}")]
+    value: AgentLogin,
+}
+
+#[utoipa::path(
+    put,
+    path = "/agents/login",
+    security(("bearer" = [])),
+    request_body(content = NewLoginByName, description = "The text of the agent's credentials file, and the name of the agent; with no name, the user's default agent"),
+    responses(
+        (status = OK, description = "The login is written to the Secret agent-<agent id>; Tenport keeps no copy and never gives it back", body = WrittenLogin),
+        (status = BAD_REQUEST, description = "A value that is not a JSON object, or is too long, or no name and the user has no agent", body = Problem, content_type = PROBLEM_JSON),
+        (status = NOT_FOUND, description = "The user has no agent with this name", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+pub async fn write_login_by_name(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Json(body): Json<NewLoginByName>,
+) -> Result<Json<WrittenLogin>, HttpError> {
+    let cluster = state.cluster.as_ref();
+    let request = NamedLogin {
+        agent_name: body.agent_name.as_ref(),
+        login: &body.value,
+    };
+    let written = agents::write_login_by_name(&state.db, cluster, &user.id, request).await?;
+    Ok(Json(written.into()))
+}
+
 impl From<AgentsError> for HttpError {
     fn from(error: AgentsError) -> Self {
         match error {
             AgentsError::NameTaken { .. } => Self::Conflict(error.to_string()),
-            AgentsError::NotFound { .. } => Self::NotFound(error.to_string()),
+            AgentsError::NotFound { .. } | AgentsError::NameNotFound { .. } => {
+                Self::NotFound(error.to_string())
+            }
             AgentsError::NoAgent => Self::NoAgent(error.to_string()),
             other => Self::internal(other),
         }

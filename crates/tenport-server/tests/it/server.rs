@@ -3,6 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
+use axum::extract::Request;
+use axum::middleware::{self, Next};
 use tempfile::TempDir;
 use tenport_server::accounts::{self, GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{FakeCluster, StatefulSetRef};
@@ -20,6 +23,10 @@ use tenport_server::runs::{Buildkit, ProjectRuntimeSettings, RunTemplate, Runs};
 use tenport_server::steps::{RuntimeWait, Steps};
 use tenport_server::tracker::Trackers;
 use tokio::net::TcpListener;
+use tracing::Instrument;
+
+use crate::client;
+use crate::query_record::{self, CALL_HEADER, CALL_SPAN_TARGET};
 
 pub struct TestServer {
     pub address: SocketAddr,
@@ -65,6 +72,7 @@ impl TestServer {
         in_try_mode: bool,
     ) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
+        query_record::install();
         let dir = tempfile::tempdir().unwrap();
         let db = db::open(&dir.path().join("tenport.db")).await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -104,7 +112,7 @@ impl TestServer {
         );
         let runs = Arc::new(runs);
         let steps = Arc::new(Steps::new(runs.clone(), RUNTIME_WAIT));
-        let app = router(AppState {
+        let app = tag_query_record_calls(router(AppState {
             db: db.clone(),
             cluster: cluster.clone(),
             runs,
@@ -118,7 +126,7 @@ impl TestServer {
             fake_cluster: in_try_mode.then(|| cluster.clone()),
             fake_github: in_try_mode.then(|| github.clone()),
             fake_requests: in_try_mode.then(|| requests.clone()),
-        });
+        }));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
             address,
@@ -169,13 +177,8 @@ impl TestServer {
 
     pub async fn add_user_with_agent(&self, organization: &str, github: &str, role: Role) -> Token {
         let token = self.add_user(organization, github, role).await;
-        let response = reqwest::Client::new()
-            .post(self.url("/agents"))
-            .bearer_auth(token.expose())
-            .json(&serde_json::json!({ "kind": "claude-code", "name": "personal" }))
-            .send()
-            .await
-            .unwrap();
+        let body = serde_json::json!({ "kind": "claude-code", "name": "personal" });
+        let response = client::add_agent(self, &token, &body).await;
         assert_eq!(response.status(), reqwest::StatusCode::CREATED);
         token
     }
@@ -205,6 +208,23 @@ fn runs_on(
             sidecar_image: Some(SIDECAR_IMAGE.to_owned()),
         },
     )
+}
+
+fn tag_query_record_calls(router: Router) -> Router {
+    router.layer(middleware::from_fn(
+        |request: Request, next: Next| async move {
+            let call = request
+                .headers()
+                .get(CALL_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let Some(call) = call else {
+                return next.run(request).await;
+            };
+            let span = tracing::info_span!(target: CALL_SPAN_TARGET, "call", query_record = %call);
+            next.run(request).instrument(span).await
+        },
+    ))
 }
 
 const RUNTIME_WAIT: RuntimeWait = RuntimeWait {
