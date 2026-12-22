@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
@@ -8,7 +8,7 @@ use axum::http::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
@@ -17,6 +17,8 @@ use time::OffsetDateTime;
 use crate::records::{CallRecord, Record, Records, json_or_text, milliseconds_since};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+const BODY_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+const PROJECT_TIME: Duration = Duration::from_secs(60);
 
 pub struct Proxy {
     project: String,
@@ -50,9 +52,9 @@ async fn forward(State(proxy): State<Arc<Proxy>>, request: Request) -> Response 
     let scenario = proxy.records.scenario();
     let (mut parts, body) = request.into_parts();
     let request_id = request_id_of(&mut parts.headers);
-    let body = match to_bytes(body, usize::MAX).await {
+    let body = match to_bytes(body, BODY_LIMIT_BYTES).await {
         Ok(body) => body,
-        Err(why) => return (StatusCode::BAD_REQUEST, why.to_string()).into_response(),
+        Err(why) => return refused_body(why),
     };
     let path = parts
         .uri
@@ -100,13 +102,33 @@ async fn send(proxy: &Proxy, parts: Parts, body: Bytes, path: &str) -> Answer {
     }
 }
 
+fn refused_body(why: axum::Error) -> Response {
+    let text = why.to_string();
+    let status = if why.into_inner().is::<LengthLimitError>() {
+        StatusCode::PAYLOAD_TOO_LARGE
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, text).into_response()
+}
+
 async fn ask_project(proxy: &Proxy, request: axum::http::Request<Full<Bytes>>) -> Answer {
+    match tokio::time::timeout(PROJECT_TIME, read_answer(proxy, request)).await {
+        Ok(answer) => answer,
+        Err(_) => failed(format!(
+            "the project did not answer in {} seconds",
+            PROJECT_TIME.as_secs()
+        )),
+    }
+}
+
+async fn read_answer(proxy: &Proxy, request: axum::http::Request<Full<Bytes>>) -> Answer {
     let response = match proxy.client.request(request).await {
         Ok(response) => response,
         Err(why) => return failed(format!("the project did not answer: {why}")),
     };
     let (parts, body) = response.into_parts();
-    match body.collect().await {
+    match Limited::new(body, BODY_LIMIT_BYTES).collect().await {
         Ok(body) => Answer {
             status: parts.status,
             headers: parts.headers,

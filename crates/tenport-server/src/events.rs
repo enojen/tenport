@@ -14,6 +14,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::db::Db;
 use crate::{accounts, agents, lanes, projects, reports, runs, tasks};
 
+pub(crate) use model::event_enum;
 pub use model::{Actor, ActorError, Entry, Event, EventId};
 
 const APPEND_ATTEMPTS: u32 = 5;

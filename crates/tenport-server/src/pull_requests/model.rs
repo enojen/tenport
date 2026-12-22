@@ -52,6 +52,66 @@ impl CiResult {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrChanged {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+    #[schema(value_type = i64, example = 12)]
+    pub number: PullRequestNumber,
+    #[doc = "The new head of the branch; without `ci`, the CI is `pending` again"]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub head_sha: Option<CommitSha>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "clean")]
+    pub mergeable_state: Option<String>,
+    #[doc = "The CI at `head_sha`"]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<CiResult>,
+    #[doc = "`merged` or `closed` when the pull request ends"]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<PullRequestState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, example = "4b825dc642cb6eb9a060e54bf8d69288fbee4904")]
+    pub merge_commit_sha: Option<CommitSha>,
+    #[doc = "Whether the head of the branch is in the base after the merge"]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_in_base: Option<bool>,
+}
+
+impl PrChanged {
+    pub fn unchanged(project: ProjectId, task: TaskId, number: PullRequestNumber) -> Self {
+        Self {
+            project,
+            task,
+            number,
+            head_sha: None,
+            draft: None,
+            mergeable: None,
+            mergeable_state: None,
+            ci: None,
+            state: None,
+            merge_commit_sha: None,
+            head_in_base: None,
+        }
+    }
+
+    pub fn of(pr: &PullRequest) -> Self {
+        Self::unchanged(pr.project.clone(), pr.task.clone(), pr.number)
+    }
+
+    pub fn has_changes(&self) -> bool {
+        let unchanged = Self::unchanged(self.project.clone(), self.task.clone(), self.number);
+        *self != unchanged
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub project: ProjectId,

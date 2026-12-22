@@ -3,22 +3,11 @@ use serde_json::{Value, json};
 use tenport_server::accounts::{Role, Token};
 use tenport_server::cluster::FakeCluster;
 
-use crate::github_webhooks::{events_of_type, post_webhook, pull_request_changed};
-use crate::pull_requests::{
-    HEAD, MERGE_COMMIT, NEW_HEAD, post_pull_request, task_with_checks, wanted,
-};
-use crate::runs::{get, post_run, project_of, started_run};
+use crate::client;
+use crate::github_webhooks::{post_webhook, pr_changes_with, pull_request_changed, ten_301};
+use crate::pull_requests::{HEAD, MERGE_COMMIT, NEW_HEAD, task_with_checks, wanted};
+use crate::runs::{project_of, started_run};
 use crate::server::{TestServer, buildkitd};
-
-async fn post(server: &TestServer, token: &Token, path: &str, body: &Value) -> reqwest::Response {
-    reqwest::Client::new()
-        .post(server.url(path))
-        .bearer_auth(token.expose())
-        .json(body)
-        .send()
-        .await
-        .unwrap()
-}
 
 async fn try_server() -> (TestServer, Token) {
     let cluster = FakeCluster::default();
@@ -37,68 +26,42 @@ async fn outside_try_mode_every_try_path_is_not_found() {
         .add_user_with_agent("Wegobi", "enojen", Role::Admin)
         .await;
     let (_, name) = started_run(&server, &token).await;
-    let end = post(
-        &server,
-        &token,
-        &format!("/try/jobs/{name}"),
-        &json!({ "phase": "Succeeded" }),
-    )
-    .await;
+    let end = client::end_job(&server, &token, &name, &json!({ "phase": "Succeeded" })).await;
     assert_eq!(end.status(), StatusCode::NOT_FOUND);
-    let tick = post(&server, &token, "/try/tick", &json!({})).await;
+    let tick = client::tick(&server, &token).await;
     assert_eq!(tick.status(), StatusCode::NOT_FOUND);
-    let requests = get(&server, &token, "/try/requests").await;
+    let requests = client::list_fake_requests(&server, &token, &[]).await;
     assert_eq!(requests.status(), StatusCode::NOT_FOUND);
-    let merge = post(
+    let merge = client::merge_pull_request(
         &server,
         &token,
-        "/try/github/pulls/12/merge",
+        "12",
         &json!({ "merge_commit_sha": MERGE_COMMIT }),
     )
     .await;
     assert_eq!(merge.status(), StatusCode::NOT_FOUND);
-    let push = put(
-        &server,
-        &token,
-        "/try/github/branches/TEN-301",
-        &json!({ "sha": HEAD }),
-    )
-    .await;
+    let push = client::push_branch(&server, &token, "TEN-301", &json!({ "sha": HEAD })).await;
     assert_eq!(push.status(), StatusCode::NOT_FOUND);
-}
-
-async fn put(server: &TestServer, token: &Token, path: &str, body: &Value) -> reqwest::Response {
-    reqwest::Client::new()
-        .put(server.url(path))
-        .bearer_auth(token.expose())
-        .json(body)
-        .send()
-        .await
-        .unwrap()
 }
 
 #[tokio::test]
 async fn a_failed_job_ends_its_run_failed_with_the_reason_at_the_tick() {
     let (server, token) = try_server().await;
     let (_, name) = started_run(&server, &token).await;
-    let end = post(
+    let end = client::end_job(
         &server,
         &token,
-        &format!("/try/jobs/{name}"),
+        &name,
         &json!({ "phase": "Failed", "reason": "DeadlineExceeded" }),
     )
     .await;
     assert_eq!(end.status(), StatusCode::NO_CONTENT);
-    let tick: Value = post(&server, &token, "/try/tick", &json!({}))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let tick: Value = client::tick(&server, &token).await.json().await.unwrap();
     assert_eq!(
         tick,
         json!({ "finished_runs": 1, "buildkit_scaled_down": false })
     );
-    let run: Value = get(&server, &token, &format!("/runs/{name}"))
+    let run: Value = client::find_run(&server, &token, &name)
         .await
         .json()
         .await
@@ -111,35 +74,21 @@ async fn a_failed_job_ends_its_run_failed_with_the_reason_at_the_tick() {
 async fn a_succeeded_job_ends_its_run_and_a_second_tick_finds_nothing() {
     let (server, token) = try_server().await;
     let (_, name) = started_run(&server, &token).await;
-    let end = post(
-        &server,
-        &token,
-        &format!("/try/jobs/{name}"),
-        &json!({ "phase": "Succeeded" }),
-    )
-    .await;
+    let end = client::end_job(&server, &token, &name, &json!({ "phase": "Succeeded" })).await;
     assert_eq!(end.status(), StatusCode::NO_CONTENT);
-    let first: Value = post(&server, &token, "/try/tick", &json!({}))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let first: Value = client::tick(&server, &token).await.json().await.unwrap();
     assert_eq!(first["finished_runs"], 1);
-    let second: Value = post(&server, &token, "/try/tick", &json!({}))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let second: Value = client::tick(&server, &token).await.json().await.unwrap();
     assert_eq!(second["finished_runs"], 0);
 }
 
 #[tokio::test]
 async fn an_unknown_job_is_not_found() {
     let (server, token) = try_server().await;
-    let end = post(
+    let end = client::end_job(
         &server,
         &token,
-        "/try/jobs/no-such-job",
+        "no-such-job",
         &json!({ "phase": "Succeeded" }),
     )
     .await;
@@ -151,7 +100,7 @@ async fn the_job_of_a_run_is_shown_as_json() {
     let (server, token) = try_server().await;
     let (_, name) = started_run(&server, &token).await;
 
-    let shown = get(&server, &token, &format!("/try/jobs/{name}")).await;
+    let shown = client::show_job(&server, &token, &name).await;
 
     assert_eq!(shown.status(), StatusCode::OK);
     let job: Value = shown.json().await.unwrap();
@@ -166,7 +115,7 @@ async fn a_check_run_of_any_sha_has_a_job_when_the_fake_github_serves_a_tenbox_y
     server.github.answer_every_sha_with_a_tenbox_yaml();
     let project = project_of(&server, &token).await;
 
-    let created = post_run(
+    let created = client::start_run(
         &server,
         &token,
         &json!({
@@ -181,7 +130,7 @@ async fn a_check_run_of_any_sha_has_a_job_when_the_fake_github_serves_a_tenbox_y
     assert_eq!(created.status(), StatusCode::CREATED);
     let run: Value = created.json().await.unwrap();
     let name = run["name"].as_str().unwrap();
-    let job: Value = get(&server, &token, &format!("/try/jobs/{name}"))
+    let job: Value = client::show_job(&server, &token, name)
         .await
         .json()
         .await
@@ -192,7 +141,7 @@ async fn a_check_run_of_any_sha_has_a_job_when_the_fake_github_serves_a_tenbox_y
 #[tokio::test]
 async fn showing_an_unknown_job_is_not_found() {
     let (server, token) = try_server().await;
-    let shown = get(&server, &token, "/try/jobs/no-such-job").await;
+    let shown = client::show_job(&server, &token, "no-such-job").await;
     assert_eq!(shown.status(), StatusCode::NOT_FOUND);
 }
 
@@ -200,13 +149,12 @@ async fn showing_an_unknown_job_is_not_found() {
 async fn a_running_phase_or_a_reason_with_succeeded_is_a_bad_request() {
     let (server, token) = try_server().await;
     let (_, name) = started_run(&server, &token).await;
-    let path = format!("/try/jobs/{name}");
-    let running = post(&server, &token, &path, &json!({ "phase": "Running" })).await;
+    let running = client::end_job(&server, &token, &name, &json!({ "phase": "Running" })).await;
     assert_eq!(running.status(), StatusCode::BAD_REQUEST);
-    let succeeded_with_reason = post(
+    let succeeded_with_reason = client::end_job(
         &server,
         &token,
-        &path,
+        &name,
         &json!({ "phase": "Succeeded", "reason": "Completed" }),
     )
     .await;
@@ -224,10 +172,11 @@ async fn a_try_path_needs_a_token() {
     assert_eq!(tick.status(), StatusCode::UNAUTHORIZED);
 }
 
-async fn opened_pull_request(server: &TestServer, token: &Token) {
+async fn opened_pull_request(server: &TestServer, token: &Token) -> String {
     let project = task_with_checks(server, token, Some("Open the PR from Tenport")).await;
-    let opened = post_pull_request(server, token, wanted(&project, false)).await;
+    let opened = client::open_pull_request(server, token, &wanted(&project, false)).await;
     assert_eq!(opened.status(), StatusCode::CREATED);
+    project
 }
 
 #[tokio::test]
@@ -235,11 +184,12 @@ async fn the_requests_show_what_tenport_sent_to_the_fakes() {
     let (server, token) = try_server().await;
     opened_pull_request(&server, &token).await;
 
-    let requests: Vec<Value> = get(&server, &token, "/try/requests?service=github")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let requests: Vec<Value> =
+        client::list_fake_requests(&server, &token, &[("service", "github")])
+            .await
+            .json()
+            .await
+            .unwrap();
 
     let pull = requests
         .iter()
@@ -256,30 +206,31 @@ async fn the_requests_show_what_tenport_sent_to_the_fakes() {
             .iter()
             .all(|request| request["service"] == "github")
     );
-    let clickup: Vec<Value> = get(&server, &token, "/try/requests?service=clickup")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let clickup: Vec<Value> =
+        client::list_fake_requests(&server, &token, &[("service", "clickup")])
+            .await
+            .json()
+            .await
+            .unwrap();
     assert_eq!(clickup, Vec::<Value>::new());
 }
 
 #[tokio::test]
 async fn an_unknown_service_is_a_bad_request() {
     let (server, token) = try_server().await;
-    let requests = get(&server, &token, "/try/requests?service=gitlab").await;
+    let requests = client::list_fake_requests(&server, &token, &[("service", "gitlab")]).await;
     assert_eq!(requests.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
 async fn a_merge_shows_the_pull_request_merged_with_its_head_in_its_base() {
     let (server, token) = try_server().await;
-    opened_pull_request(&server, &token).await;
+    let project = opened_pull_request(&server, &token).await;
 
-    let merge = post(
+    let merge = client::merge_pull_request(
         &server,
         &token,
-        "/try/github/pulls/12/merge",
+        "12",
         &json!({ "merge_commit_sha": MERGE_COMMIT }),
     )
     .await;
@@ -290,7 +241,7 @@ async fn a_merge_shows_the_pull_request_merged_with_its_head_in_its_base() {
     assert_eq!(pull["state"], "closed");
     assert_eq!(pull["merge_commit_sha"], MERGE_COMMIT);
     post_webhook(&server, "pull_request", &pull_request_changed("closed", 12)).await;
-    let merged = events_of_type(&server, "pr.merged").await;
+    let merged = pr_changes_with(&server, &ten_301(&token, &project), "merge_commit_sha").await;
     assert_eq!(merged[0]["merge_commit_sha"], MERGE_COMMIT);
     assert_eq!(merged[0]["head_in_base"], true);
 }
@@ -298,10 +249,10 @@ async fn a_merge_shows_the_pull_request_merged_with_its_head_in_its_base() {
 #[tokio::test]
 async fn a_merge_of_an_unknown_pull_request_is_not_found() {
     let (server, token) = try_server().await;
-    let merge = post(
+    let merge = client::merge_pull_request(
         &server,
         &token,
-        "/try/github/pulls/12/merge",
+        "12",
         &json!({ "merge_commit_sha": MERGE_COMMIT }),
     )
     .await;
@@ -313,13 +264,7 @@ async fn a_pushed_branch_is_on_the_fake_github_and_moves_the_head_of_its_pull_re
     let (server, token) = try_server().await;
     opened_pull_request(&server, &token).await;
 
-    let push = put(
-        &server,
-        &token,
-        "/try/github/branches/TEN-301",
-        &json!({ "sha": NEW_HEAD }),
-    )
-    .await;
+    let push = client::push_branch(&server, &token, "TEN-301", &json!({ "sha": NEW_HEAD })).await;
 
     assert_eq!(push.status(), StatusCode::NO_CONTENT);
     assert_eq!(server.github.pull(12)["head"]["sha"], NEW_HEAD);
@@ -328,15 +273,9 @@ async fn a_pushed_branch_is_on_the_fake_github_and_moves_the_head_of_its_pull_re
 #[tokio::test]
 async fn a_branch_with_a_slash_is_pushed_with_the_slash_written_as_percent_2f() {
     let (server, token) = try_server().await;
-    let push = put(
-        &server,
-        &token,
-        "/try/github/branches/feat%2F99",
-        &json!({ "sha": HEAD }),
-    )
-    .await;
+    let push = client::push_branch(&server, &token, "feat%2F99", &json!({ "sha": HEAD })).await;
     assert_eq!(push.status(), StatusCode::NO_CONTENT);
-    let requests: Vec<Value> = get(&server, &token, "/try/requests")
+    let requests: Vec<Value> = client::list_fake_requests(&server, &token, &[])
         .await
         .json()
         .await

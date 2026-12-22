@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 
 use super::*;
 use crate::events::EventId;
+use crate::tasks::model::CheckTier;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OTHER: &str = "1111111111111111111111111111111111111111";
@@ -50,6 +51,11 @@ fn check(tier: &str, ok: bool, at: &str) -> Reported {
         "check.finished",
         json!({ "sha": at, "tier": tier, "ok": ok, "summary": "s" }),
     )
+}
+
+fn made_before(mut reported: Reported, minutes: i64) -> Reported {
+    reported.at -= time::Duration::minutes(minutes);
+    reported
 }
 
 fn full_check(ok: bool, at: &str) -> Reported {
@@ -361,6 +367,23 @@ fn a_last_fast_check_that_is_red_of_another_sha_or_missing_is_the_fast_check_gap
             vec![GateGap::FastCheck]
         );
     }
+}
+
+#[test]
+fn a_check_that_comes_late_does_not_take_the_place_of_a_check_made_after_it() {
+    let late_fast = made_before(check("fast", false, SHA), 5);
+    let late_full = made_before(full_check(true, SHA), 5);
+    let events = with(
+        &ready_events(),
+        &[full_check(false, SHA), late_fast, late_full],
+    );
+    let state = fold(&events);
+    assert!(state.last_fast_check.as_ref().unwrap().ok);
+    assert!(!state.last_full_check.as_ref().unwrap().ok);
+    assert!(!state.since_gate.full_check_since_gate.as_ref().unwrap().ok);
+    let last = state.last_check.as_ref().unwrap();
+    assert_eq!((last.tier, last.ok), (CheckTier::Full, false));
+    assert_eq!(state.gate_gaps(&worktree(SHA, true)), vec![]);
 }
 
 #[test]
@@ -877,6 +900,7 @@ fn the_fold_says_a_task_runs_on_the_cluster_only_when_task_started_says_runs_on_
 
 #[test]
 fn the_last_check_keeps_the_output_of_a_check_finished() {
+    let ready = ready_events();
     let full = event(
         "check.finished",
         json!({
@@ -884,7 +908,7 @@ fn the_last_check_keeps_the_output_of_a_check_finished() {
             "output": "check e2e: exit 3\nboom"
         }),
     );
-    let state = fold(&with(&ready_events(), &[full]));
+    let state = fold(&with(&ready, &[full]));
     assert_eq!(
         state.last_check.unwrap().output.as_deref(),
         Some("check e2e: exit 3\nboom")
@@ -1029,4 +1053,19 @@ fn the_fold_adds_the_errors_of_the_last_report_of_each_scenario_at_its_sha_to_th
         without_client_errors.try_runs[0].errors,
         ["scenario 2 (add an item): POST /items gives 500"]
     );
+}
+
+#[test]
+fn a_task_that_starts_again_after_a_delete_has_none_of_its_old_state() {
+    let green = full_check(true, SHA);
+    let opened = event(
+        "pr.opened",
+        json!({ "number": 12, "url": "https://github.com/a/b/pull/12" }),
+    );
+    let before = [gate(SHA), green, opened];
+    assert_eq!(step_of(&before), NextStep::None);
+
+    let deleted = event("task.deleted", json!({}));
+
+    assert_eq!(step_of(&with(&before, &[deleted])), NextStep::Worker);
 }

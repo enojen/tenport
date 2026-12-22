@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use tenport_server::accounts::{GithubLogin, NewUser, Role, Token};
 use tenport_server::cluster::{Cluster, FakeCluster, KubeCluster, StatefulSetRef};
-use tenport_server::command::{self, Command, USAGE};
+use tenport_server::command::{self, ADDED_TOKEN_NAME, Command, USAGE};
 use tenport_server::config::{Config, Mode};
 use tenport_server::events::Actor;
 use tenport_server::fakes::{FakeClickUp, FakeGithub, FakeRequests};
@@ -27,6 +27,7 @@ const FINISHED_RUNS_PERIOD: Duration = Duration::from_secs(30);
 const BUILDKIT_IDLE_PERIOD: Duration = Duration::from_secs(60);
 const STATUS_CHANGES_PERIOD: Duration = Duration::from_secs(60);
 const COMMIT_STATUSES_PERIOD: Duration = Duration::from_secs(60);
+const OPEN_PULL_REQUESTS_PERIOD: Duration = Duration::from_secs(3600);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -42,6 +43,8 @@ async fn main() -> ExitCode {
     let result = match command {
         Command::Serve => serve().await,
         Command::UserAdd(new_user) => add_user(new_user).await,
+        Command::TokenAdd(github) => add_token(github).await,
+        Command::TokenDelete(github) => delete_tokens(github).await,
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -56,8 +59,27 @@ async fn add_user(new_user: accounts::NewUser) -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let db = db::open(&config.database).await?;
     let added = accounts::add_user(&db, Actor::Server, new_user).await?;
+    write_result(&added)
+}
+
+async fn add_token(github: GithubLogin) -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    let db = db::open(&config.database).await?;
+    let name = Name::parse(ADDED_TOKEN_NAME)?;
+    let added = accounts::add_token(&db, Actor::Server, &github, name).await?;
+    write_result(&added)
+}
+
+async fn delete_tokens(github: GithubLogin) -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    let db = db::open(&config.database).await?;
+    let deleted = accounts::delete_tokens(&db, Actor::Server, &github).await?;
+    write_result(&deleted)
+}
+
+fn write_result(result: &impl serde::Serialize) -> anyhow::Result<()> {
     let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, &added)?;
+    serde_json::to_writer(&mut out, result)?;
     writeln!(out)?;
     Ok(())
 }
@@ -152,7 +174,7 @@ async fn serve() -> anyhow::Result<()> {
     );
     tokio::spawn(
         runs.clone()
-            .scale_down_buildkit_when_idle_every(db.clone(), BUILDKIT_IDLE_PERIOD),
+            .scale_buildkit_to_the_check_runs_every(db.clone(), BUILDKIT_IDLE_PERIOD),
     );
     tokio::spawn(
         trackers
@@ -164,10 +186,11 @@ async fn serve() -> anyhow::Result<()> {
             .clone()
             .write_commit_statuses_every(db.clone(), COMMIT_STATUSES_PERIOD),
     );
-    tokio::spawn(refresh_open_pull_requests(
-        pull_requests.clone(),
-        db.clone(),
-    ));
+    tokio::spawn(
+        pull_requests
+            .clone()
+            .refresh_open_pull_requests_every(db.clone(), OPEN_PULL_REQUESTS_PERIOD),
+    );
     let state = AppState {
         db,
         cluster,
@@ -253,12 +276,6 @@ async fn add_try_user(db: &db::Db, token: Token) -> anyhow::Result<()> {
     accounts::add_user_with_token(db, Actor::Server, try_user, token).await?;
     tracing::info!("TENPORT_MODE is try: the try user is added");
     Ok(())
-}
-
-async fn refresh_open_pull_requests(pull_requests: Arc<PullRequests>, db: db::Db) {
-    if let Err(error) = pull_requests.refresh_open_pull_requests(&db).await {
-        tracing::warn!(%error, "cannot read the open pull requests again from GitHub");
-    }
 }
 
 async fn stopped(mut terminate: Signal) {

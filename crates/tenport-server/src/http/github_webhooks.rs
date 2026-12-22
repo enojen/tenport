@@ -10,7 +10,7 @@ use crate::github::GithubError;
 use crate::github_webhooks::{self, GithubWebhooksError};
 use crate::pull_requests::PullRequestsError;
 
-const WEBHOOK_PATH: &str = "/github/webhook";
+pub(super) const WEBHOOK_PATH: &str = "/github/webhook";
 const SIGNATURE_HEADER: &str = "x-hub-signature-256";
 const EVENT_HEADER: &str = "x-github-event";
 const DELIVERY_HEADER: &str = "x-github-delivery";
@@ -34,6 +34,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         (status = UNAUTHORIZED, description = "No X-Hub-Signature-256, or one that does not match the body", body = Problem, content_type = PROBLEM_JSON),
         (status = NOT_FOUND, description = "Tenport has no webhook secret, so it takes no webhook", body = Problem, content_type = PROBLEM_JSON),
         (status = PAYLOAD_TOO_LARGE, description = "The body is over 2 MB", body = Problem, content_type = PROBLEM_JSON),
+        (status = TOO_MANY_REQUESTS, description = "Tenport takes 8 webhooks at a time, and all 8 places are taken; redeliver the webhook later", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "Seconds to wait before asking again"))),
         (status = BAD_GATEWAY, description = "GitHub did not answer a read of Tenport, or answered with an error; redeliver the webhook later", body = Problem, content_type = PROBLEM_JSON),
         (status = SERVICE_UNAVAILABLE, description = "The request did not end in time (code timeout), the database does not answer (code database-down), or GitHub limits the requests of Tenport (code github-rate-limited, with Retry-After); redeliver the webhook later", body = Problem, content_type = PROBLEM_JSON, headers(("Retry-After" = u64, description = "With code github-rate-limited: seconds to wait before asking again"))),
     ),

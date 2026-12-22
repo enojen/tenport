@@ -5,19 +5,23 @@ use std::time::{Duration, Instant};
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::AppState;
 use super::error::HttpError;
+use super::github_webhooks::WEBHOOK_PATH;
 use crate::accounts::UserId;
 
 #[cfg(test)]
 mod tests;
 
+const WEBHOOK_RETRY_SECONDS: u64 = 1;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub request_timeout: Duration,
     pub concurrent_requests: usize,
+    pub concurrent_webhooks: usize,
     pub requests_per_second: u32,
     pub request_burst: u32,
     pub log_streams_per_user: usize,
@@ -30,6 +34,7 @@ impl Default for Limits {
         Self {
             request_timeout: Duration::from_secs(30),
             concurrent_requests: 64,
+            concurrent_webhooks: 8,
             requests_per_second: 10,
             request_burst: 20,
             log_streams_per_user: 5,
@@ -42,6 +47,7 @@ impl Default for Limits {
 pub struct Limiter {
     limits: Limits,
     requests: Semaphore,
+    webhooks: Semaphore,
     buckets: Mutex<HashMap<UserId, Bucket>>,
     log_streams: OpenStreams,
     event_streams: OpenStreams,
@@ -64,6 +70,7 @@ impl Limiter {
         Self {
             limits,
             requests: Semaphore::new(limits.concurrent_requests),
+            webhooks: Semaphore::new(limits.concurrent_webhooks),
             buckets: Mutex::new(HashMap::new()),
             log_streams: OpenStreams::default(),
             event_streams: OpenStreams::default(),
@@ -72,6 +79,18 @@ impl Limiter {
 
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    async fn take_place(&self, path: &str) -> Result<SemaphorePermit<'_>, HttpError> {
+        if path == WEBHOOK_PATH {
+            return self
+                .webhooks
+                .try_acquire()
+                .map_err(|_| HttpError::TooManyRequests {
+                    retry_after: WEBHOOK_RETRY_SECONDS,
+                });
+        }
+        self.requests.acquire().await.map_err(HttpError::internal)
     }
 
     pub fn take_request(&self, user: &UserId, now: Instant) -> Result<(), HttpError> {
@@ -139,9 +158,9 @@ pub async fn limit_requests(
     next: Next,
 ) -> Response {
     let limiter = &state.limiter;
-    let _place = match limiter.requests.acquire().await {
+    let _place = match limiter.take_place(request.uri().path()).await {
         Ok(place) => place,
-        Err(closed) => return HttpError::internal(closed).into_response(),
+        Err(refused) => return refused.into_response(),
     };
     let timeout = limiter.limits.request_timeout;
     match tokio::time::timeout(timeout, next.run(request)).await {

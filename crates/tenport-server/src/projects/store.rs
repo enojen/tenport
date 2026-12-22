@@ -258,3 +258,31 @@ pub async fn find_tracker(
         parent: row.parent,
     }))
 }
+
+pub async fn list_projects_named(
+    executor: impl SqliteExecutor<'_>,
+    organization: &OrganizationId,
+    name: &Name,
+) -> Result<Vec<ProjectId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select id as "id: ProjectId" from projects
+           where organization_id = ? and name = ?
+           order by id"#,
+        organization,
+        name,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+pub async fn find_organization_of_project(
+    executor: impl SqliteExecutor<'_>,
+    project: &ProjectId,
+) -> Result<Option<OrganizationId>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"select organization_id as "organization_id: OrganizationId" from projects where id = ?"#,
+        project,
+    )
+    .fetch_optional(executor)
+    .await
+}

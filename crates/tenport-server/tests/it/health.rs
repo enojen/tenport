@@ -2,12 +2,13 @@ use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
 use serde_json::{Value, json};
 
+use crate::client;
 use crate::server::TestServer;
 
 #[tokio::test]
 async fn health_is_ok_while_the_database_answers() {
     let server = TestServer::start().await;
-    let response = reqwest::get(server.url("/health")).await.unwrap();
+    let response = client::health(&server).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
@@ -19,7 +20,7 @@ async fn health_is_ok_while_the_database_answers() {
 async fn health_is_unavailable_when_the_database_is_closed() {
     let server = TestServer::start().await;
     server.db.close().await;
-    let response = reqwest::get(server.url("/health")).await.unwrap();
+    let response = client::health(&server).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let problem: Value = response.json().await.unwrap();
     assert_eq!(problem["code"], "database-down");

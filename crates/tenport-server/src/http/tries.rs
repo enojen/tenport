@@ -155,7 +155,7 @@ pub async fn tick(
     state.trackers.send_status_changes(&state.db).await?;
     let buildkit_scaled_down = state
         .runs
-        .scale_down_buildkit_when_idle(&state.db, OffsetDateTime::now_utc())
+        .scale_buildkit_to_the_check_runs(&state.db, OffsetDateTime::now_utc())
         .await?;
     Ok(Json(Tick {
         finished_runs,
