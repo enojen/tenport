@@ -89,9 +89,22 @@ pub(super) struct Session {
 }
 
 impl TaskState {
+    fn event_ends_the_started_step(&self, event: &TasksEvent) -> bool {
+        match event {
+            TasksEvent::GatePassed(_) => true,
+            TasksEvent::TryFinished(_) | TasksEvent::RuntimeFailed(_) => {
+                self.started_step == Some(NextStep::Try)
+            }
+            TasksEvent::CheckFinished(_) if event.ends_a_step() => {
+                self.started_step == Some(NextStep::Check)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn apply(&mut self, reported: &Reported) {
         self.keep_worktree(&reported.event);
-        if reported.event.ends_a_step() {
+        if self.event_ends_the_started_step(&reported.event) {
             self.started_step = None;
         }
         match &reported.event {
