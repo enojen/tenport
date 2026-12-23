@@ -34,10 +34,6 @@ pub enum StepsError {
     NoBase,
     #[error("no user wrote the task.started of {task}, so Tenport has no user to start its runs")]
     NoStarter { task: TaskId },
-    #[error(
-        "the user who started the task has no email, so Tenport has no git identity for its runs"
-    )]
-    NoEmail,
     #[error(transparent)]
     Command(#[from] CommandError),
     #[error(transparent)]
@@ -181,7 +177,7 @@ impl Steps {
         let found = found.ok_or_else(|| StepsError::NoStarter {
             task: at.task.clone(),
         })?;
-        let email = found.email.ok_or(StepsError::NoEmail)?;
+        let email = found.email.unwrap_or_else(|| found.github.noreply_email());
         let author = Author {
             name: found.name,
             email,

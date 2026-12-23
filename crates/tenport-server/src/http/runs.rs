@@ -320,10 +320,9 @@ impl From<StepsError> for HttpError {
             StepsError::Runs(error) => error.into(),
             StepsError::Projects(error) => error.into(),
             StepsError::Tasks(error) => error.into(),
-            StepsError::NoStarter { .. }
-            | StepsError::NoEmail
-            | StepsError::NoBase
-            | StepsError::NoGate { .. } => Self::Conflict(error.to_string()),
+            StepsError::NoStarter { .. } | StepsError::NoBase | StepsError::NoGate { .. } => {
+                Self::Conflict(error.to_string())
+            }
             other => Self::internal(other),
         }
     }

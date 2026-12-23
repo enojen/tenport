@@ -764,7 +764,7 @@ pub struct StartedStep {
         (status = OK, description = "`step` and `run` are the step Tenport started and the name of its run, the project runtime for `try`. Both are null when Tenport starts nothing: the task does not run on the cluster, or its next step is `none`", body = StartedStep),
         (status = BAD_REQUEST, description = "Not a task id or a project id", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token names another task or project", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "A Job of the task still runs (code machine-busy), nothing is started; or Tenport cannot start the run: no user wrote the task.started, the user has no email, the task has no base or no gate.passed (code conflict)", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "A Job of the task still runs (code machine-busy), nothing is started; or Tenport cannot start the run: no user wrote the task.started, the task has no base or no gate.passed (code conflict)", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn start_next_step(
