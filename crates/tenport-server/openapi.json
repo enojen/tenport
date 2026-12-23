@@ -8256,7 +8256,7 @@
                 }
               }
             },
-            "description": "A Job of the task still runs (code machine-busy), nothing is started; or Tenport cannot start the run: no user wrote the task.started, the user has no email, the task has no base or no gate.passed (code conflict)"
+            "description": "A Job of the task still runs (code machine-busy), nothing is started; or Tenport cannot start the run: no user wrote the task.started, the task has no base or no gate.passed (code conflict)"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

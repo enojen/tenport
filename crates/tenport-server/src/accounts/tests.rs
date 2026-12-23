@@ -219,3 +219,13 @@ async fn a_token_of_a_github_login_that_no_user_has_is_refused() {
     assert!(matches!(added, Err(AccountsError::NoUser { .. })));
     assert!(matches!(deleted, Err(AccountsError::NoUser { .. })));
 }
+
+#[test]
+fn the_noreply_email_of_a_github_login_is_an_address_of_github() {
+    let login = GithubLogin::parse("Enojen").unwrap();
+
+    assert_eq!(
+        login.noreply_email().as_str(),
+        "enojen@users.noreply.github.com"
+    );
+}

@@ -39,6 +39,10 @@ impl GithubLogin {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn noreply_email(&self) -> Email {
+        Email(format!("{}@users.noreply.github.com", self.0))
+    }
 }
 
 fn is_github_login(login: &str) -> bool {
