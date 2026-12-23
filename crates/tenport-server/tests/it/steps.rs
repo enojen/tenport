@@ -259,7 +259,6 @@ async fn a_run_that_a_job_keeps_refused_until_the_time_limit_is_written_as_step_
 
     task.post_green_full_check().await;
 
-    wait_for(|| Some(task.server.cluster.jobs()).filter(|_| true)).await;
     for _ in 0..300 {
         if task.count_of("step.run_failed").await == 1 {
             break;
