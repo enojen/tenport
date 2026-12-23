@@ -9,7 +9,7 @@ use super::{
 };
 use crate::db::Db;
 use crate::events::{self, Actor, Event};
-use crate::runs::{NewRun, Run, RunName, RunPhase, RunState, Starter};
+use crate::runs::{NewRun, Run, RunName, RunPhase, RunState, RunsError, Starter};
 use crate::tasks::{self, NextStep, RuntimeFailed, TasksEvent};
 
 struct FollowedRuntime {
@@ -53,7 +53,7 @@ impl Steps {
         db: &Db,
         at: &StepTask,
     ) -> Result<(), StepsError> {
-        self.start_next(db, at, false).await.map(drop)
+        self.start_next_after_step(db, at).await.map(drop)
     }
 
     async fn start_try_agent_when_ready(&self, followed: &FollowedRuntime) -> Result<(), String> {
@@ -97,10 +97,16 @@ impl Steps {
             user,
             own_run: at.own_run.as_ref(),
         };
-        let run = self
-            .runs
-            .start_as(db, &starter, NewRun::TryAgent(new))
-            .await?;
+        let deadline = Instant::now() + self.wait.timeout;
+        let run = loop {
+            let new = NewRun::TryAgent(new.clone());
+            match self.runs.start_as(db, &starter, new).await {
+                Err(RunsError::Busy { .. }) if Instant::now() < deadline => {
+                    sleep(self.wait.poll).await;
+                }
+                started => break started?,
+            }
+        };
         write_step_run_started(db, at, NextStep::Try, &run).await
     }
 

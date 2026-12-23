@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Mutex;
+use tokio::time::{Instant, sleep};
 
 use crate::accounts::{self, AccountsError, UserId};
 use crate::db::Db;
@@ -66,6 +67,12 @@ pub struct StepRun {
     pub run: Run,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartMode {
+    Asked,
+    AfterStep,
+}
+
 pub(super) struct StepStarter {
     user: UserId,
     project: Project,
@@ -107,9 +114,24 @@ impl Steps {
 
     pub async fn start_after(self: &Arc<Self>, db: &Db, ended: &[StepTask]) {
         for at in ended {
-            if let Err(error) = self.start_next(db, at, false).await {
-                tracing::warn!(task = %at.task, %error, "Tenport did not start the next step");
+            let first = self
+                .start_next_once(db, at, StartMode::AfterStep, false)
+                .await;
+            match first {
+                Err(StepsError::Runs(RunsError::Busy { .. })) => {
+                    tokio::spawn(self.clone().start_next_when_idle(db.clone(), at.clone()));
+                }
+                Err(error) => {
+                    tracing::warn!(task = %at.task, %error, "Tenport did not start the next step");
+                }
+                Ok(_) => {}
             }
+        }
+    }
+
+    async fn start_next_when_idle(self: Arc<Self>, db: Db, at: StepTask) {
+        if let Err(error) = self.start_next_after_step(&db, &at).await {
+            tracing::warn!(task = %at.task, %error, "Tenport did not start the next step");
         }
     }
 
@@ -118,7 +140,7 @@ impl Steps {
         db: &Db,
         at: &StepTask,
     ) -> Result<Option<StepRun>, StepsError> {
-        self.start_next(db, at, true).await
+        self.start_next_once(db, at, StartMode::Asked, true).await
     }
 
     pub async fn require_step_not_started(
@@ -140,11 +162,31 @@ impl Steps {
         }
     }
 
-    pub(super) async fn start_next(
+    pub(super) async fn start_next_after_step(
         self: &Arc<Self>,
         db: &Db,
         at: &StepTask,
-        again: bool,
+    ) -> Result<Option<StepRun>, StepsError> {
+        let deadline = Instant::now() + self.wait.timeout;
+        loop {
+            let last_try = Instant::now() >= deadline;
+            let started = self
+                .start_next_once(db, at, StartMode::AfterStep, last_try)
+                .await;
+            let busy = matches!(started, Err(StepsError::Runs(RunsError::Busy { .. })));
+            if !busy || last_try {
+                return started;
+            }
+            sleep(self.wait.poll).await;
+        }
+    }
+
+    async fn start_next_once(
+        self: &Arc<Self>,
+        db: &Db,
+        at: &StepTask,
+        mode: StartMode,
+        last_try: bool,
     ) -> Result<Option<StepRun>, StepsError> {
         let _one_at_a_time = self.lock.lock().await;
         let state = tasks::fold_task_of_server(db, &at.project, &at.task).await?;
@@ -153,6 +195,7 @@ impl Steps {
         }
         let starter = self.starter_of(db, at).await?;
         let step = self.step_of(&state, &starter.project).await?;
+        let again = mode == StartMode::Asked;
         let due = step != NextStep::None && (again || state.started_step != Some(step));
         if !due {
             return Ok(None);
@@ -160,7 +203,10 @@ impl Steps {
         match self.start_step_run(db, at, &state, &starter, step).await {
             Ok(run) => Ok(Some(StepRun { step, run })),
             Err(error) => {
-                write_step_run_failed(db, at, step, &error).await;
+                let busy = matches!(error, StepsError::Runs(RunsError::Busy { .. }));
+                if !busy || (mode == StartMode::AfterStep && last_try) {
+                    write_step_run_failed(db, at, step, &error).await;
+                }
                 Err(error)
             }
         }
@@ -255,9 +301,6 @@ pub(super) async fn write_step_run_failed(
     step: NextStep,
     error: &StepsError,
 ) {
-    if matches!(error, StepsError::Runs(RunsError::Busy { .. })) {
-        return;
-    }
     let failed = StepRunFailed {
         project: at.project.clone(),
         task: at.task.clone(),

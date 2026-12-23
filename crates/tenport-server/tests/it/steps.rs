@@ -3,7 +3,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::{Map, Value, json};
 use tenport_server::accounts::{self, Email, GithubLogin, NewUser, Role, Token};
-use tenport_server::cluster::PodName;
+use tenport_server::cluster::{JobName, JobPhase, PodName};
 use tenport_server::events::{self, Actor, Event};
 use tenport_server::name::Name;
 use tenport_server::projects::ProjectId;
@@ -40,6 +40,10 @@ fn event_id(n: u32) -> String {
 
 impl ClusterTask {
     async fn start(runs_on: &str) -> Self {
+        Self::start_with(runs_on, true).await
+    }
+
+    async fn start_with(runs_on: &str, scenarios: bool) -> Self {
         let server = TestServer::start().await;
         server.github.install("enojen/tenport");
         server.github.add_manifest(SHA, MANIFEST);
@@ -54,8 +58,10 @@ impl ClusterTask {
         };
         let started = json!({ "runs_on": runs_on, "base": "main", "branch": "TEN-301" });
         task.post("task.started", started).await;
-        let scenarios = json!({ "scenarios": ["GET / answers 200"] });
-        task.post("try.written", scenarios).await;
+        if scenarios {
+            let written = json!({ "scenarios": ["GET / answers 200"] });
+            task.post("try.written", written).await;
+        }
         task.write_gate_passed().await;
         task
     }
@@ -196,6 +202,77 @@ async fn a_project_runtime_that_is_not_ready_in_time_is_removed_and_the_worker_s
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_try_agent_refused_while_a_job_runs_starts_when_that_job_ends() {
+    let mut task = ClusterTask::start("cluster").await;
+    assert_eq!(task.post_next().await.status(), StatusCode::OK);
+    let job = JobName::new(
+        task.server.cluster.jobs()[0]
+            .metadata
+            .name
+            .as_deref()
+            .unwrap(),
+    );
+    task.post_green_full_check().await;
+    let runtime = task.server.cluster.project_runtimes().remove(0);
+    let pod = PodName::new(runtime.pod.metadata.name.as_deref().unwrap());
+    task.server.cluster.set_project_runtime_ready(&pod);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(task.server.cluster.jobs().len(), 1);
+
+    task.server.cluster.set_phase(&job, JobPhase::Succeeded);
+
+    wait_for(|| Some(task.server.cluster.jobs()).filter(|jobs| jobs.len() == 2)).await;
+    assert_eq!(task.count_of("step.run_failed").await, 0);
+    assert_eq!(task.count_of("runtime.failed").await, 0);
+    assert_eq!(task.server.cluster.project_runtimes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_worker_run_refused_while_a_job_runs_starts_when_that_job_ends() {
+    let mut task = ClusterTask::start_with("cluster", false).await;
+    assert_eq!(task.post_next().await.status(), StatusCode::OK);
+    let job = JobName::new(
+        task.server.cluster.jobs()[0]
+            .metadata
+            .name
+            .as_deref()
+            .unwrap(),
+    );
+    task.post_green_full_check().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(task.server.cluster.jobs().len(), 1);
+
+    task.server.cluster.set_phase(&job, JobPhase::Succeeded);
+
+    wait_for(|| Some(task.server.cluster.jobs()).filter(|jobs| jobs.len() == 2)).await;
+    assert_eq!(task.count_of("step.run_failed").await, 0);
+}
+
+#[tokio::test]
+async fn a_run_that_a_job_keeps_refused_until_the_time_limit_is_written_as_step_run_failed() {
+    let mut task = ClusterTask::start_with("cluster", false).await;
+    assert_eq!(task.post_next().await.status(), StatusCode::OK);
+    let job = task.server.cluster.jobs()[0].metadata.name.clone().unwrap();
+
+    task.post_green_full_check().await;
+
+    for _ in 0..300 {
+        if task.count_of("step.run_failed").await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(task.count_of("step.run_failed").await, 1);
+    let reason: String = sqlx::query_scalar(
+        "select json_extract(body, '$.reason') from events where type = 'step.run_failed'",
+    )
+    .fetch_one(&task.server.db)
+    .await
+    .unwrap();
+    assert!(reason.contains(&job), "{reason}");
 }
 
 #[tokio::test]
