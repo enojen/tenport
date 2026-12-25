@@ -134,7 +134,7 @@ async fn a_check_run_fills_the_template_from_tenbox_yaml_at_the_sha() {
     assert_eq!(env_value(job, "TENBOX_PROJECT"), "Tenport");
     assert_eq!(env_value(job, "TENBOX_PROJECT_ID"), project);
     let requests = box_container(job).resources.as_ref().unwrap();
-    assert_eq!(requests.limits.as_ref().unwrap()["memory"].0, "2Gi");
+    assert_eq!(requests.limits.as_ref().unwrap()["memory"].0, "3Gi");
     assert_eq!(requests.requests.as_ref().unwrap()["cpu"].0, "500m");
     let started = get_run(&server, &token, name).await;
     assert_eq!(started["kind"], "check-run");
@@ -177,7 +177,7 @@ async fn a_check_run_takes_the_class_of_the_request_and_no_image_when_it_is_not_
     let (server, token, project) = server_with_project().await;
     server.github.add_manifest(SHA, MANIFEST);
     let mut body = check_run(&project);
-    body["class"] = json!("heavy");
+    body["class"] = json!("build");
     body["build_image"] = json!(false);
 
     let response = client::start_run(&server, &token, &body).await;
@@ -186,7 +186,7 @@ async fn a_check_run_takes_the_class_of_the_request_and_no_image_when_it_is_not_
     let job = &server.cluster.jobs()[0];
     assert_eq!(env_value(job, "TENBOX_BUILD_IMAGE"), "no");
     let requests = box_container(job).resources.as_ref().unwrap();
-    assert_eq!(requests.limits.as_ref().unwrap()["memory"].0, "3Gi");
+    assert_eq!(requests.limits.as_ref().unwrap()["memory"].0, "2Gi");
 }
 
 #[tokio::test]
