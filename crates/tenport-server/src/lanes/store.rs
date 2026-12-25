@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 use super::model::{
     DecisionSource, LaneClosed, LaneId, LaneOpened, LanePhaseFinished, LanePhasePlanned,
     LanePhaseSkipped, LanePhaseStarted, LaneProject, LaneTaskAdded, LaneTaskAfterAdded,
-    LaneTaskAfterRemoved, LaneText, PhaseNumber, PhaseState,
+    LaneTaskAfterRemoved, LaneText, PhaseNumber, PhaseState, WaitedFor,
 };
 use crate::accounts::OrganizationId;
 use crate::events::Stamp;
@@ -471,12 +471,14 @@ pub async fn find_open_task_waited_for(
     executor: impl SqliteExecutor<'_>,
     project: &ProjectId,
     task: &TaskId,
-) -> Result<Option<WaitedForRow>, sqlx::Error> {
+) -> Result<Option<WaitedFor>, sqlx::Error> {
     sqlx::query_as!(
-        WaitedForRow,
+        WaitedFor,
         r#"select lane_task_after.on_project_id as "project: ProjectId",
+                  projects.name as "project_name: Name",
                   lane_task_after.on_task_id as "task: TaskId"
            from lane_task_after
+           join projects on projects.id = lane_task_after.on_project_id
            left join tasks as waited_for
                   on waited_for.project_id = lane_task_after.on_project_id
                  and waited_for.id = lane_task_after.on_task_id

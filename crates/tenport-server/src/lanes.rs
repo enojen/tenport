@@ -26,7 +26,7 @@ pub use model::{
     LanePhasePlanned, LanePhaseSkipped, LanePhaseStarted, LaneProject, LaneState, LaneStates,
     LaneSummary, LaneTask, LaneTaskAdded, LaneTaskAfter, LaneTaskAfterAdded, LaneTaskAfterRemoved,
     LaneTaskProgress, LaneTaskState, LaneText, LanesEvent, Phase, PhaseNumber, PhaseState,
-    PhaseSummary,
+    PhaseSummary, WaitedFor,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +119,14 @@ pub async fn find_task_project(
         Some(PhaseState::Finished) => Err(refused_by_lane("the phase is finished")),
         Some(_) => project_named(db, organization, project_name).await,
     }
+}
+
+pub async fn find_open_task_waited_for(
+    db: &Db,
+    project: &ProjectId,
+    task: &TaskId,
+) -> Result<Option<WaitedFor>, LanesError> {
+    Ok(store::find_open_task_waited_for(db, project, task).await?)
 }
 
 pub async fn find_task_url(

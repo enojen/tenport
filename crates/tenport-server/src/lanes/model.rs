@@ -451,6 +451,16 @@ pub struct LaneTask {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct WaitedFor {
+    #[schema(value_type = String)]
+    pub project: ProjectId,
+    #[schema(value_type = String, example = "Tenport")]
+    pub project_name: Name,
+    #[schema(value_type = String, example = "TEN-301")]
+    pub task: TaskId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LaneTaskAfter {
     #[schema(value_type = String)]
     pub project: ProjectId,
