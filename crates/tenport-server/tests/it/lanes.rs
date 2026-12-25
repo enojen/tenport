@@ -930,6 +930,41 @@ async fn task_started_is_refused_while_a_task_it_waits_for_is_open_and_accepted_
     assert_eq!(task_of(&lane, "TEN-2")["progress"], "working");
 }
 
+async fn waits_for_of(server: &TestServer, org: &Org, task: &str) -> Value {
+    let query = [("project", &org.project[..]), ("full_checks", "false")];
+    let response = client::fold_task(server, &org.token, task, &query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let folded: Value = response.json().await.unwrap();
+    folded["waits_for"].clone()
+}
+
+#[tokio::test]
+async fn the_state_of_a_task_names_the_open_task_it_waits_for_until_that_task_closes() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_of_tasks(&server, &org, &["TEN-1", "TEN-2"]).await;
+    post_ok(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+
+    assert_eq!(
+        waits_for_of(&server, &org, "TEN-2").await,
+        json!({ "project": org.project, "project_name": "Tenport", "task": "TEN-1" })
+    );
+    assert_eq!(waits_for_of(&server, &org, "TEN-1").await, Value::Null);
+
+    let started = vec![task_event(&org, "task.started", "TEN-1")];
+    post_ok(&server, &org, started).await;
+    let closed = vec![task_event(&org, "task.closed", "TEN-1")];
+    post_ok(&server, &org, closed).await;
+    assert_eq!(waits_for_of(&server, &org, "TEN-2").await, Value::Null);
+}
+
+#[tokio::test]
+async fn the_state_of_a_task_in_no_lane_has_no_waits_for() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    assert_eq!(waits_for_of(&server, &org, "TEN-9").await, Value::Null);
+}
+
 #[tokio::test]
 async fn an_order_is_removed_once_and_the_task_starts_after_it() {
     let server = TestServer::start().await;

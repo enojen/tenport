@@ -17,7 +17,7 @@ use super::sse::{self, FollowedTask};
 use crate::accounts::{self, OrganizationId};
 use crate::events::{Actor, EventId, EventsError, Positioned};
 use crate::github::GithubError;
-use crate::lanes::{self, LanesEvent, ReportedLaneEvent};
+use crate::lanes::{self, LanesEvent, ReportedLaneEvent, WaitedFor};
 use crate::name::Name;
 use crate::projects::{self, ProjectId};
 use crate::runs::RunName;
@@ -549,6 +549,7 @@ pub struct FoldedTask {
     card: Option<OpenCard>,
     failed_full_check: Option<LastCheck>,
     try_failure: Option<TryFailure>,
+    waits_for: Option<WaitedFor>,
     state: TaskState,
 }
 
@@ -563,8 +564,13 @@ impl FoldedTask {
             card: state.open_card(),
             failed_full_check: state.failed_full_check(worktree).cloned(),
             try_failure: state.try_failure(worktree),
+            waits_for: None,
             state,
         }
+    }
+
+    fn waiting_for(self, waits_for: Option<WaitedFor>) -> Self {
+        Self { waits_for, ..self }
     }
 }
 
@@ -575,7 +581,7 @@ impl FoldedTask {
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskWorktree),
     responses(
-        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. With no full checks in the manifest, the step after the gate is `try` or `pr-worker` by the same Try rules as after a green full check, never `check`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `state` is the fold of the events", body = FoldedTask),
+        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. With no full checks in the manifest, the step after the gate is `try` or `pr-worker` by the same Try rules as after a green full check, never `check`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `waits_for` is the first open task that the task waits for in the order of its lane, with the name of its project, or null when it waits for none. `state` is the fold of the events", body = FoldedTask),
         (status = BAD_REQUEST, description = "Not a task id, a project id or a commit sha, clean or full_checks is not true or false, or only one of head and clean is given", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the state of another task or project", body = Problem, content_type = PROBLEM_JSON),
     ),
@@ -592,11 +598,10 @@ pub async fn fold_task(
     let given = query.given()?;
     let folded = tasks::fold_task(&state.db, caller.user_id(), &query.project, &task).await?;
     let worktree = tasks::worktree_of(&folded, given);
-    Ok(Json(FoldedTask::of(
-        folded,
-        worktree.as_ref(),
-        query.full_checks,
-    )))
+    let waits_for = lanes::find_open_task_waited_for(&state.db, &query.project, &task).await?;
+    Ok(Json(
+        FoldedTask::of(folded, worktree.as_ref(), query.full_checks).waiting_for(waits_for),
+    ))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -657,9 +662,11 @@ pub async fn pass_gate(
         own_run: own_run_of(&caller),
     };
     state.steps.start_after(&state.db, &[ended]).await;
+    let waits_for = lanes::find_open_task_waited_for(&state.db, &query.project, &task).await?;
     Ok(Json(PassedGate {
         warnings: passed.warnings,
-        task: FoldedTask::of(passed.state, Some(&worktree), body.full_checks),
+        task: FoldedTask::of(passed.state, Some(&worktree), body.full_checks)
+            .waiting_for(waits_for),
     }))
 }
 

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "select lane_task_after.on_project_id as \"project: ProjectId\",\n                  projects.name as \"project_name: Name\",\n                  lane_task_after.on_task_id as \"task: TaskId\"\n           from lane_task_after\n           join projects on projects.id = lane_task_after.on_project_id\n           left join tasks as waited_for\n                  on waited_for.project_id = lane_task_after.on_project_id\n                 and waited_for.id = lane_task_after.on_task_id\n           where lane_task_after.project_id = ? and lane_task_after.task_id = ?\n             and waited_for.closed_at is null\n           order by lane_task_after.added_at, lane_task_after.on_task_id\n           limit 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "project: ProjectId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "on_project_id"
+          }
+        }
+      },
+      {
+        "name": "project_name: Name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "task: TaskId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lane_task_after",
+            "name": "on_task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7a10cb79b9f154cca4925ddb76bb1f7a987840ae5d83703bded626420a320833"
+}
