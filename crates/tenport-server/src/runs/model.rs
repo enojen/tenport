@@ -101,7 +101,7 @@ impl ClassName {
 }
 
 const WORKER_AGENT_CLASS: &str = "build";
-const CHECK_RUN_CLASS: &str = "build";
+const CHECK_RUN_CLASS: &str = "heavy";
 const PROJECT_RUNTIME_CLASS: &str = "build";
 const TRY_AGENT_CLASS: &str = "build";
 
