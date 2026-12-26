@@ -11,7 +11,7 @@ use tenport_server::tasks::{CommitSha, GatePassed, TaskId, TasksEvent};
 
 use crate::client;
 use crate::runs::project_of;
-use crate::server::TestServer;
+use crate::server::{TestServer, buildkitd};
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const RUN_NAME_PERIOD: Duration = Duration::from_millis(1100);
@@ -55,7 +55,9 @@ impl ClusterTask {
     }
 
     async fn start_with_a_worker_agent() -> Self {
-        let server = TestServer::start_in_try_mode(FakeCluster::default()).await;
+        let cluster = FakeCluster::default();
+        cluster.set_scale(&buildkitd(), 0);
+        let server = TestServer::start_in_try_mode(cluster).await;
         let task = Self::start_on(server, "cluster").await;
         assert_eq!(task.post_next().await.status(), StatusCode::OK);
         task
