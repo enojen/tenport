@@ -140,7 +140,7 @@ pub async fn show_job(
     path = "/try/tick",
     security(("bearer" = [])),
     responses(
-        (status = OK, description = "The background work ran once, in this order: the finished runs are recorded, the queued commit statuses are written, the queued tracker status changes are sent, and buildkitd is scaled down when it is idle. `finished_runs` counts the runs whose finish was recorded", body = Tick),
+        (status = OK, description = "The background work ran once, in this order: the finished runs are recorded, a worker agent that ended before its step is replaced, the queued commit statuses are written, the queued tracker status changes are sent, and buildkitd is scaled down when it is idle. `finished_runs` counts the runs whose finish was recorded", body = Tick),
         (status = NOT_FOUND, description = "The server is not in try mode", body = Problem, content_type = PROBLEM_JSON),
         (status = BAD_GATEWAY, description = "GitHub or ClickUp did not answer, or answered with an error", body = Problem, content_type = PROBLEM_JSON),
     ),
@@ -151,6 +151,7 @@ pub async fn tick(
 ) -> Result<Json<Tick>, HttpError> {
     in_try_mode(&state.fake_cluster, Method::POST, TICK_PATH)?;
     let finished_runs = state.runs.record_finished_runs(&state.db).await?;
+    state.steps.replace_ended_worker_agents(&state.db).await?;
     state.pull_requests.write_commit_statuses(&state.db).await?;
     state.trackers.send_status_changes(&state.db).await?;
     let buildkit_scaled_down = state

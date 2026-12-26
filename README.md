@@ -33,7 +33,9 @@ reads its CI from the webhooks of GitHub.
    `check`, `try`, `pr-worker` or `none`. Tenbox runs that step. For a task that runs on the cluster,
    Tenport starts the run of the next step itself when it stores an event that ends a step
    (`gate.passed`, a `check.finished` of the `full` tier, `try.finished` or `runtime.failed`), and
-   writes `step.run_started` or `step.run_failed`. `POST /tasks/{task}/next` starts the step again
+   writes `step.run_started` or `step.run_failed`. A worker agent that ends before its step is done,
+   with no open card, is replaced within a minute, up to three runs in a row; then Tenport writes
+   `step.run_failed`. `POST /tasks/{task}/next` starts the step again
    for a chain that stopped.
 6. `check`: a run of kind `check-run` runs the `full` tier of the checks at the gate sha. Tenbox
    sends its `check.finished`.

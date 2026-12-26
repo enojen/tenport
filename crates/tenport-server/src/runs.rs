@@ -643,6 +643,13 @@ impl Runs {
     }
 }
 
+pub async fn list_last_worker_agents_ended_since(
+    db: &Db,
+    since: OffsetDateTime,
+) -> Result<Vec<Run>, RunsError> {
+    Ok(store::list_last_worker_agents_ended_since(db, since, model::STOPPED).await?)
+}
+
 async fn find_run_for_member(db: &Db, user: &UserId, name: &RunName) -> Result<Run, RunsError> {
     let run = find_run(db, name).await?;
     projects::require_member(db, user, &run.project).await?;

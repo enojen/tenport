@@ -214,6 +214,35 @@ pub async fn list_unfinished_runs(
     rows.into_iter().map(RunRow::into_run).collect()
 }
 
+pub async fn list_last_worker_agents_ended_since(
+    executor: impl SqliteExecutor<'_>,
+    since: OffsetDateTime,
+    stopped: &str,
+) -> Result<Vec<Run>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        RunRow,
+        r#"select name as "name: _", project_id as "project: _", task_id as "task: _",
+                  kind as "kind: _", command as "command?: _", class as "class: _", agent_id as "agent: _",
+                  created_at as "created: _",
+                  phase as "phase: _", reason, exit_code as "exit_code: _", oom_kill, output
+           from runs
+           where kind = 'worker-agent' and finished_at >= ? and reason is not ?
+             and not exists (select 1 from runs as newer
+                             where newer.project_id = runs.project_id
+                               and newer.task_id = runs.task_id
+                               and (newer.created_at, newer.name) > (runs.created_at, runs.name))
+             and exists (select 1 from tasks
+                         where tasks.project_id = runs.project_id and tasks.id = runs.task_id
+                           and tasks.closed_at is null)
+           order by finished_at, name"#,
+        since,
+        stopped,
+    )
+    .fetch_all(executor)
+    .await?;
+    rows.into_iter().map(RunRow::into_run).collect()
+}
+
 pub async fn count_unfinished_check_runs(
     executor: impl SqliteExecutor<'_>,
 ) -> Result<i64, sqlx::Error> {

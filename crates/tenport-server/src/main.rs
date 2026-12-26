@@ -179,6 +179,11 @@ async fn serve() -> anyhow::Result<()> {
             .record_finished_runs_every(db.clone(), FINISHED_RUNS_PERIOD),
     );
     tokio::spawn(
+        steps
+            .clone()
+            .replace_ended_worker_agents_every(db.clone(), FINISHED_RUNS_PERIOD),
+    );
+    tokio::spawn(
         runs.clone()
             .scale_buildkit_to_the_check_runs_every(db.clone(), BUILDKIT_IDLE_PERIOD),
     );

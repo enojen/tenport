@@ -3,7 +3,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::{Map, Value, json};
 use tenport_server::accounts::{self, Email, GithubLogin, NewUser, Role, Token};
-use tenport_server::cluster::{JobName, JobPhase, PodName};
+use tenport_server::cluster::{FakeCluster, JobName, JobPhase, PodName};
 use tenport_server::events::{self, Actor, Event};
 use tenport_server::name::Name;
 use tenport_server::projects::ProjectId;
@@ -11,9 +11,10 @@ use tenport_server::tasks::{CommitSha, GatePassed, TaskId, TasksEvent};
 
 use crate::client;
 use crate::runs::project_of;
-use crate::server::TestServer;
+use crate::server::{TestServer, buildkitd};
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const RUN_NAME_PERIOD: Duration = Duration::from_millis(1100);
 const MANIFEST: &str = "id: \"0bh4gb\"
 project: demo
 checks:
@@ -44,7 +45,25 @@ impl ClusterTask {
     }
 
     async fn start_with(runs_on: &str, scenarios: bool) -> Self {
-        let server = TestServer::start().await;
+        let mut task = Self::start_on(TestServer::start().await, runs_on).await;
+        if scenarios {
+            let written = json!({ "scenarios": ["GET / answers 200"] });
+            task.post("try.written", written).await;
+        }
+        task.write_gate_passed().await;
+        task
+    }
+
+    async fn start_with_a_worker_agent() -> Self {
+        let cluster = FakeCluster::default();
+        cluster.set_scale(&buildkitd(), 0);
+        let server = TestServer::start_in_try_mode(cluster).await;
+        let task = Self::start_on(server, "cluster").await;
+        assert_eq!(task.post_next().await.status(), StatusCode::OK);
+        task
+    }
+
+    async fn start_on(server: TestServer, runs_on: &str) -> Self {
         server.github.install("enojen/tenport");
         server.github.add_manifest(SHA, MANIFEST);
         server.github.add_compose(SHA, COMPOSE);
@@ -58,12 +77,30 @@ impl ClusterTask {
         };
         let started = json!({ "runs_on": runs_on, "base": "main", "branch": "TEN-301" });
         task.post("task.started", started).await;
-        if scenarios {
-            let written = json!({ "scenarios": ["GET / answers 200"] });
-            task.post("try.written", written).await;
-        }
-        task.write_gate_passed().await;
         task
+    }
+
+    fn running_job(&self) -> JobName {
+        let jobs = self.server.cluster.jobs();
+        let last = jobs
+            .iter()
+            .filter_map(|job| job.metadata.name.as_deref())
+            .max()
+            .unwrap();
+        JobName::new(last)
+    }
+
+    async fn end_worker_agent(&self) {
+        self.server
+            .cluster
+            .set_phase(&self.running_job(), JobPhase::Succeeded);
+        tokio::time::sleep(RUN_NAME_PERIOD).await;
+        self.tick().await;
+    }
+
+    async fn tick(&self) {
+        let tick = client::tick(&self.server, &self.token).await;
+        assert_eq!(tick.status(), StatusCode::OK);
     }
 
     async fn post(&mut self, kind: &str, fields: Value) -> StatusCode {
@@ -349,4 +386,63 @@ async fn the_next_endpoint_starts_nothing_for_a_local_task() {
     .await;
     let runs: Value = runs.json().await.unwrap();
     assert!(runs.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_worker_agent_that_ends_before_the_gate_is_replaced_until_three_ended_in_a_row() {
+    let task = ClusterTask::start_with_a_worker_agent().await;
+
+    task.end_worker_agent().await;
+    task.tick().await;
+    assert_eq!(task.server.cluster.jobs().len(), 2);
+    task.end_worker_agent().await;
+    assert_eq!(task.server.cluster.jobs().len(), 3);
+    assert_eq!(task.count_of("step.run_failed").await, 0);
+
+    task.end_worker_agent().await;
+    task.tick().await;
+
+    assert_eq!(task.server.cluster.jobs().len(), 3);
+    assert_eq!(task.count_of("step.run_started").await, 3);
+    assert_eq!(task.count_of("step.run_failed").await, 1);
+}
+
+#[tokio::test]
+async fn an_answer_that_arrives_while_the_worker_agent_ends_starts_the_next_one() {
+    let mut task = ClusterTask::start_with_a_worker_agent().await;
+    let card = event_id(task.next_event);
+    let question = json!({ "question": "Keep it?", "options": ["yes", "no"] });
+    assert_eq!(task.post("card.opened", question).await, StatusCode::OK);
+    task.end_worker_agent().await;
+    assert_eq!(task.server.cluster.jobs().len(), 1);
+
+    let answer = json!({ "card": card, "answer": "yes" });
+    assert_eq!(task.post("card.answered", answer).await, StatusCode::OK);
+    task.tick().await;
+
+    assert_eq!(task.server.cluster.jobs().len(), 2);
+    assert_eq!(task.count_of("step.run_failed").await, 0);
+}
+
+#[tokio::test]
+async fn a_worker_agent_of_a_closed_task_is_not_replaced() {
+    let mut task = ClusterTask::start_with_a_worker_agent().await;
+    assert_eq!(task.post("task.closed", json!({})).await, StatusCode::OK);
+
+    task.end_worker_agent().await;
+
+    assert_eq!(task.server.cluster.jobs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_worker_agent_that_a_user_stopped_is_not_replaced() {
+    let task = ClusterTask::start_with_a_worker_agent().await;
+    let run = task.running_job();
+
+    let stopped = client::stop_run(&task.server, &task.token, run.as_str()).await;
+    assert!(stopped.status().is_success());
+    task.tick().await;
+
+    assert_eq!(task.count_of("step.run_started").await, 1);
+    assert!(task.server.cluster.jobs().is_empty());
 }

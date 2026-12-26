@@ -50,6 +50,10 @@ pub struct TaskState {
     pub worktree: Option<WorktreeHead>,
     #[serde(skip)]
     pub started_step: Option<NextStep>,
+    #[serde(skip)]
+    pub worker_runs_in_a_row: u32,
+    #[serde(skip)]
+    pub step_run_failed: bool,
     #[serde(flatten)]
     pub since_gate: SinceGate,
 }
@@ -107,18 +111,34 @@ impl TaskState {
         if self.event_ends_the_started_step(&reported.event) {
             self.started_step = None;
         }
+        if matches!(
+            reported.event,
+            TasksEvent::GatePassed(_) | TasksEvent::CardAnswered(_)
+        ) {
+            self.worker_runs_in_a_row = 0;
+            self.step_run_failed = false;
+        }
         match &reported.event {
             TasksEvent::TaskStarted(started) => self.start(started),
             TasksEvent::CheckFinished(finished) => self.finish_check(finished, reported.at),
             TasksEvent::GatePassed(e) => self.pass_gate(e.sha.as_ref()),
             TasksEvent::PrOpened(_) => self.since_gate.pull_request_since_gate = true,
-            TasksEvent::StepRunStarted(started) => self.started_step = Some(started.step),
+            TasksEvent::StepRunStarted(started) => self.start_step_run(started.step),
+            TasksEvent::StepRunFailed(_) => self.step_run_failed = true,
             TasksEvent::TaskDeleted(_) => *self = Self::default(),
             event => {
                 if let Ok(Some(fields)) = TaskFields::read(event) {
                     self.apply_fields(reported.id, fields);
                 }
             }
+        }
+    }
+
+    fn start_step_run(&mut self, step: NextStep) {
+        self.started_step = Some(step);
+        self.step_run_failed = false;
+        if step.is_worker_agent() {
+            self.worker_runs_in_a_row += 1;
         }
     }
 
