@@ -1087,3 +1087,36 @@ fn a_second_full_check_keeps_the_started_try_step_and_a_gate_clears_it() {
     assert_eq!(second_check.started_step, Some(NextStep::Try));
     assert_eq!(new_gate.started_step, None);
 }
+
+fn run_failed() -> Reported {
+    event(
+        "step.run_failed",
+        json!({ "step": "worker", "reason": "no agent" }),
+    )
+}
+
+#[test]
+fn worker_runs_in_a_row_count_until_a_gate_or_an_answered_card() {
+    let two = [run_started("worker"), run_started("worker")];
+    let opened = card_opened();
+    let answered = card_answered(&opened);
+
+    assert_eq!(fold(&two).worker_runs_in_a_row, 2);
+    assert_eq!(fold(&with(&two, &[gate(SHA)])).worker_runs_in_a_row, 0);
+    assert_eq!(
+        fold(&with(&two, &[opened, answered])).worker_runs_in_a_row,
+        0
+    );
+    assert_eq!(
+        fold(&with(&two, &[run_started("check")])).worker_runs_in_a_row,
+        2
+    );
+}
+
+#[test]
+fn a_failed_step_run_is_kept_until_the_next_run_starts() {
+    let failed = [run_started("worker"), run_failed()];
+
+    assert!(fold(&failed).step_run_failed);
+    assert!(!fold(&with(&failed, &[run_started("worker")])).step_run_failed);
+}

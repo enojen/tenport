@@ -8703,7 +8703,7 @@
                 }
               }
             },
-            "description": "The background work ran once, in this order: the finished runs are recorded, the queued commit statuses are written, the queued tracker status changes are sent, and buildkitd is scaled down when it is idle. `finished_runs` counts the runs whose finish was recorded"
+            "description": "The background work ran once, in this order: the finished runs are recorded, a worker agent that ended before its step is replaced, the queued commit statuses are written, the queued tracker status changes are sent, and buildkitd is scaled down when it is idle. `finished_runs` counts the runs whose finish was recorded"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

@@ -4,6 +4,7 @@ mod try_runtime;
 use std::sync::Arc;
 use std::time::Duration;
 
+use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep};
 
@@ -11,7 +12,7 @@ use crate::accounts::{self, AccountsError, UserId};
 use crate::db::Db;
 use crate::events::{self, Actor, Event, EventsError};
 use crate::projects::{self, Project, ProjectId, ProjectsError};
-use crate::runs::{Author, CommandError, Run, RunKind, RunName, Runs, RunsError, Starter};
+use crate::runs::{self, Author, CommandError, Run, RunKind, RunName, Runs, RunsError, Starter};
 use crate::tasks::{
     self, NextStep, Reported, RunsOn, StepRunFailed, StepRunStarted, TaskId, TaskState, TasksError,
     TasksEvent,
@@ -31,6 +32,10 @@ pub enum StepsError {
     NoRunForStep { step: NextStep },
     #[error("the step {} needs a gate.passed, and the task has none", step.name())]
     NoGate { step: NextStep },
+    #[error(
+        "{runs} worker agents in a row ended before their step was done; ask POST /tasks/{{task}}/next to start one more"
+    )]
+    WorkerAgentsEnded { runs: u32 },
     #[error("the task has no base: its task.started gave none")]
     NoBase,
     #[error("no user wrote the task.started of {task}, so Tenport has no user to start its runs")]
@@ -71,6 +76,28 @@ pub struct StepRun {
 pub(super) enum StartMode {
     Asked,
     AfterStep,
+    AfterWorkerAgent,
+}
+
+const MAX_WORKER_RUNS_IN_A_ROW: u32 = 3;
+const ENDED_WORKER_AGENT_AGE: Duration = Duration::from_secs(600);
+
+impl StartMode {
+    fn is_due(self, state: &TaskState, step: NextStep) -> bool {
+        match self {
+            Self::Asked => step != NextStep::None,
+            Self::AfterStep => step != NextStep::None && state.started_step != Some(step),
+            Self::AfterWorkerAgent => step.is_worker_agent() && !state.step_run_failed,
+        }
+    }
+
+    fn require_runs_left(self, state: &TaskState) -> Result<(), StepsError> {
+        let runs = state.worker_runs_in_a_row;
+        if self == Self::AfterWorkerAgent && runs >= MAX_WORKER_RUNS_IN_A_ROW {
+            return Err(StepsError::WorkerAgentsEnded { runs });
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct StepStarter {
@@ -135,6 +162,34 @@ impl Steps {
         }
     }
 
+    pub async fn replace_ended_worker_agents_every(self: Arc<Self>, db: Db, period: Duration) {
+        let mut ticks = tokio::time::interval(period);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = self.replace_ended_worker_agents(&db).await {
+                tracing::warn!(%error, "cannot replace the ended worker agents");
+            }
+        }
+    }
+
+    pub async fn replace_ended_worker_agents(self: &Arc<Self>, db: &Db) -> Result<(), StepsError> {
+        let since = OffsetDateTime::now_utc() - ENDED_WORKER_AGENT_AGE;
+        for run in runs::list_last_worker_agents_ended_since(db, since).await? {
+            let at = StepTask {
+                project: run.project,
+                task: run.task,
+                own_run: None,
+            };
+            let started = self
+                .start_next_once(db, &at, StartMode::AfterWorkerAgent, false)
+                .await;
+            if let Err(error) = started {
+                tracing::warn!(task = %at.task, %error, "Tenport did not replace the ended worker agent");
+            }
+        }
+        Ok(())
+    }
+
     pub async fn restart(
         self: &Arc<Self>,
         db: &Db,
@@ -195,12 +250,14 @@ impl Steps {
         }
         let starter = self.starter_of(db, at).await?;
         let step = self.step_of(&state, &starter.project).await?;
-        let again = mode == StartMode::Asked;
-        let due = step != NextStep::None && (again || state.started_step != Some(step));
-        if !due {
+        if !mode.is_due(&state, step) {
             return Ok(None);
         }
-        match self.start_step_run(db, at, &state, &starter, step).await {
+        let started = match mode.require_runs_left(&state) {
+            Ok(()) => self.start_step_run(db, at, &state, &starter, step).await,
+            Err(error) => Err(error),
+        };
+        match started {
             Ok(run) => Ok(Some(StepRun { step, run })),
             Err(error) => {
                 let busy = matches!(error, StepsError::Runs(RunsError::Busy { .. }));
@@ -273,7 +330,7 @@ impl Steps {
 fn is_run_of_step(kind: RunKind, step: NextStep) -> bool {
     match kind {
         RunKind::CheckRun => step == NextStep::Check,
-        RunKind::WorkerAgent => matches!(step, NextStep::Worker | NextStep::PrWorker),
+        RunKind::WorkerAgent => step.is_worker_agent(),
         RunKind::ProjectRuntime | RunKind::TryAgent => step == NextStep::Try,
     }
 }

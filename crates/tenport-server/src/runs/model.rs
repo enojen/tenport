@@ -266,7 +266,7 @@ impl Finish {
     }
 }
 
-const STOPPED: &str = "Stopped";
+pub(super) const STOPPED: &str = "Stopped";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 pub enum FinishedPhase {

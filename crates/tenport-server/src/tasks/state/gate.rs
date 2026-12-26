@@ -58,6 +58,10 @@ impl NextStep {
             Self::None => "none",
         }
     }
+
+    pub fn is_worker_agent(self) -> bool {
+        matches!(self, Self::Worker | Self::PrWorker)
+    }
 }
 
 impl TaskState {
