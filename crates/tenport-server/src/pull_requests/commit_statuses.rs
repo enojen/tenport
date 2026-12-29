@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
 use crate::events::{self, Actor, Event};
 use crate::github::GithubError;
-use crate::projects::{self, Repo};
+use crate::projects::{self, ProjectId, Repo};
 use crate::tasks::{CommitStatusWritten, TasksEvent};
 
 const FAILED_PREFIX: &str = "failed: ";
@@ -29,9 +30,18 @@ impl PullRequests {
         db: &Db,
         repo: &Repo,
     ) -> Result<(), PullRequestsError> {
-        for queued in store::list_commit_statuses(db).await? {
-            let project = projects::find(db, &queued.status.project).await?;
-            if project.is_some_and(|project| &project.repo == repo) {
+        let queued = store::list_commit_statuses(db).await?;
+        let mut in_repo: HashMap<ProjectId, bool> = HashMap::new();
+        for queued in &queued {
+            let project = &queued.status.project;
+            if !in_repo.contains_key(project) {
+                let found = projects::find(db, project).await?;
+                in_repo.insert(
+                    project.clone(),
+                    found.is_some_and(|found| &found.repo == repo),
+                );
+            }
+            if in_repo[project] {
                 self.commit_status_retries.forget(queued.event);
             }
         }
