@@ -39,15 +39,12 @@ reads its CI from the webhooks of GitHub.
    for a chain that stopped.
 6. `check`: a run of kind `check-run` runs the `full` tier of the checks at the gate sha. Tenbox
    sends its `check.finished`.
-7. `try`: a run of kind `project-runtime` starts the project at that sha with the try sidecar
-   next to it. A run of kind `try-agent` then tries the change and records `try.call_made`,
-   `try.db_queried`, `try.logs_read`, `try.scenario_finished` and `try.finished`.
-8. `pr-worker`: `POST /pull-requests` opens the pull request of the task's branch, or updates
+7. `pr-worker`: `POST /pull-requests` opens the pull request of the task's branch, or updates
    it. Tenport writes the body from the events of the task and writes `pr.opened`. It also
    writes each `check.finished` to GitHub as the commit status `tenbox/fast` or `tenbox/full`.
-9. GitHub calls `POST /github/webhook`. Tenport reads the pull request and its CI, and writes
+8. GitHub calls `POST /github/webhook`. Tenport reads the pull request and its CI, and writes
    `pr.changed` with the fields that changed: the head, the CI, the draft and the mergeable.
-10. A person merges the pull request; Tenport never merges. On the webhook Tenport writes
+9. A person merges the pull request; Tenport never merges. On the webhook Tenport writes
     `pr.changed` with `state` `merged`, then `task.closed`, and sets the `done` status of the
     tracker on the task. For a project with a `github` tracker, the `issues` webhook also
     closes the task of a closed issue.
@@ -70,7 +67,7 @@ the `tenbox` namespace from the templates in `TENPORT_RUN_TEMPLATE`. A run has o
 | `worker-agent` | One tenbox command in a box, with an agent of the user |
 | `check-run` | The `full` tier of the checks of one commit; Tenport scales BuildKit up for it |
 | `project-runtime` | The running project of one commit, with its backing services and the try sidecar |
-| `try-agent` | The try agent, which tries a project runtime |
+| `try-agent` | Tenport starts none any more; the runs that are stored stay readable |
 
 The box never sees a real token. It gets a placeholder (`tbxph_...`), and the injector asks
 Tenport for the real GitHub token while the run is open (`POST /run-credentials`). A run also

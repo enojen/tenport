@@ -755,7 +755,7 @@ pub struct StartedStep {
 #[utoipa::path(
     post,
     path = "/tasks/{task}/next",
-    description = "Tenport folds the events of the task, as GET /tasks/{task}/state does, and starts the run of its next step again: a check run (step `check`), a project runtime and then a try agent (step `try`), or a worker agent (steps `worker` and `pr-worker`). It uses it for a chain of runs that stopped. The run is started with the user of the last task.started of the task",
+    description = "Tenport folds the events of the task, as GET /tasks/{task}/state does, and starts the run of its next step again: a check run (step `check`) or a worker agent (steps `worker` and `pr-worker`). It uses it for a chain of runs that stopped. The run is started with the user of the last task.started of the task",
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskProject),
     responses(

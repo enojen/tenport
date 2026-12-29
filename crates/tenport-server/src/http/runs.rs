@@ -60,10 +60,10 @@ pub struct NewRun {
     sha: Option<CommitSha>,
     #[serde(default)]
     build_image: bool,
-    /// Only a try agent: the name of the project runtime run of the same task that it calls.
+    /// Kept for the old try agent. Tenport starts no try agent any more, and refuses the kind `try-agent`.
     #[schema(value_type = Option<String>, example = "project-runtime-ten-301-1213-101500")]
     runtime: Option<RunName>,
-    /// Only a try agent: the text of its first prompt.
+    /// Kept for the old try agent: Tenport ignores it.
     #[schema(
         example = "Try the running project of task TEN-301. Run `tenbox try show TEN-301` first."
     )]
@@ -339,11 +339,10 @@ impl From<RunsError> for HttpError {
             RunsError::JobGone { .. } => Self::JobGone(error.to_string()),
             RunsError::Busy { .. } => Self::MachineBusy(error.to_string()),
             RunsError::Cluster(ClusterError::PodExists(_)) => Self::Conflict(error.to_string()),
-            RunsError::NotOwnTask { .. }
-            | RunsError::NotProjectRuntime { .. }
-            | RunsError::RuntimeOfOtherTask { .. } => Self::Forbidden(error.to_string()),
+            RunsError::NotOwnTask { .. } | RunsError::NotProjectRuntime { .. } => {
+                Self::Forbidden(error.to_string())
+            }
             RunsError::NotConfigured { .. }
-            | RunsError::RuntimeNotReady { .. }
             | RunsError::Manifest(_)
             | RunsError::Compose(_)
             | RunsError::Template(
@@ -380,12 +379,14 @@ impl From<runs::RunState> for RunState {
     }
 }
 
+const TRY_AGENT_REFUSED: &str = "Tenport starts no try agent any more";
+
 fn new_run(body: NewRun) -> Result<runs::NewRun, HttpError> {
     match body.kind {
         RunKind::WorkerAgent => worker_agent_run(body).map(runs::NewRun::WorkerAgent),
         RunKind::CheckRun => check_run(body).map(runs::NewRun::CheckRun),
         RunKind::ProjectRuntime => project_runtime(body).map(runs::NewRun::ProjectRuntime),
-        RunKind::TryAgent => try_agent(body).map(runs::NewRun::TryAgent),
+        RunKind::TryAgent => Err(HttpError::BadRequest(TRY_AGENT_REFUSED.to_owned())),
     }
 }
 
@@ -438,25 +439,6 @@ fn project_runtime(body: NewRun) -> Result<runs::NewProjectRuntime, HttpError> {
         task: body.task,
         class: body.class.unwrap_or_else(ClassName::of_project_runtime),
         sha: required(body.sha, "sha")?,
-    })
-}
-
-fn try_agent(body: NewRun) -> Result<runs::NewTryAgent, HttpError> {
-    let not_taken = given_fields(&body, &["agent", "runtime", "prompt"]);
-    if !not_taken.is_empty() {
-        return Err(HttpError::BadRequest(format!(
-            "a try agent does not take {}: it reads the project through its project runtime",
-            not_taken.join(", ")
-        )));
-    }
-    Ok(runs::NewTryAgent {
-        project: body.project,
-        task: body.task,
-        class: body.class.unwrap_or_else(ClassName::of_try_agent),
-        sha: required(body.sha, "sha")?,
-        runtime: required(body.runtime, "runtime")?,
-        prompt: required(body.prompt, "prompt")?,
-        agent: body.agent,
     })
 }
 

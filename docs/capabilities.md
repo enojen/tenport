@@ -56,10 +56,10 @@ Init does not open a lane.
 ### The steps of a task (replaced)
 
 Replaced on 2026-12-07: there is no babysitter that picks the steps of a task. Tenbox runs the
-steps of every task in one chain (`worker`, `check`, `try`, `pr-worker`), and `tenbox next`
+steps of every task in one chain (`worker`, `check`, `pr-worker`), and `tenbox next`
 picks the next step from the events of the task. A project with no full checks goes from the gate
-to `try` when the task has Try scenarios and no Try run at the gate sha, else to `pr-worker`;
-the Try rules are the same as after a green full check.
+to `pr-worker`. There is no step `try` and no try agent: Tenport starts no run of kind
+`try-agent` and refuses it with 400.
 
 Since 2026-12-09 Tenport folds the events of the task and names the next step
 (`GET /tasks/{task}/state`). `tenbox next` starts the step that Tenport names. Since 2026-12-15 Tenport starts the run of the next step of a cluster task itself. It also replaces a worker agent that ended before its step was done, up to three runs in a row, and `POST /tasks/{task}/next` starts it again for a chain that stopped.
