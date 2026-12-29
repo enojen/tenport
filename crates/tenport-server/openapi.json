@@ -2196,7 +2196,7 @@
             "type": "string"
           },
           "prompt": {
-            "description": "Only a try agent: the text of its first prompt.",
+            "description": "Kept for the old try agent: Tenport ignores it.",
             "example": "Try the running project of task TEN-301. Run `tenbox try show TEN-301` first.",
             "type": [
               "string",
@@ -2204,7 +2204,7 @@
             ]
           },
           "runtime": {
-            "description": "Only a try agent: the name of the project runtime run of the same task that it calls.",
+            "description": "Kept for the old try agent. Tenport starts no try agent any more, and refuses the kind `try-agent`.",
             "example": "project-runtime-ten-301-1213-101500",
             "type": [
               "string",
@@ -6687,7 +6687,7 @@
               }
             }
           },
-          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is the description that Tenport writes from the events of the task (the sections Intent, Decisions, Proofs, New words, Try and Review; a `description` that an older client sends is not read), then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.changed with `ci` `none` at once; else the CI stays `pending` until it finishes. Tenport never merges",
+          "description": "Opens the pull request of the task's branch, or updates the open one. The branch and base are those of the task's task.started. The title is the task's title, else the title in the tracker, else the task id. The body is the description that Tenport writes from the events of the task (the sections Intent, Decisions, Proofs, New words, Try and Review, where Try is only there when the task has a Try record or a Try run; a `description` that an older client sends is not read), then a Checks section with the summary of the last check.finished of the fast tier and, when there is one, of the full tier. A new pull request is a draft unless `ready`; `ready` also marks an open draft ready. Then Tenport reads the CI that the repository expects at the branch head: when the rules of the base branch require no status checks and no workflow in .github/workflows runs on pull_request or pull_request_target, and the head has no checks, Tenport writes pr.changed with `ci` `none` at once; else the CI stays `pending` until it finishes. Tenport never merges",
           "required": true
         },
         "responses": {
@@ -8197,7 +8197,7 @@
     },
     "/tasks/{task}/next": {
       "post": {
-        "description": "Tenport folds the events of the task, as GET /tasks/{task}/state does, and starts the run of its next step again: a check run (step `check`), a project runtime and then a try agent (step `try`), or a worker agent (steps `worker` and `pr-worker`). It uses it for a chain of runs that stopped. The run is started with the user of the last task.started of the task",
+        "description": "Tenport folds the events of the task, as GET /tasks/{task}/state does, and starts the run of its next step again: a check run (step `check`) or a worker agent (steps `worker` and `pr-worker`). It uses it for a chain of runs that stopped. The run is started with the user of the last task.started of the task",
         "operationId": "start_next_step",
         "parameters": [
           {

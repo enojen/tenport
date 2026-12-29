@@ -409,9 +409,9 @@ impl From<LanesError> for HttpError {
             LanesError::NotMember { .. } => Self::Forbidden(error.to_string()),
             LanesError::NotFound { .. } => Self::NotFound(error.to_string()),
             LanesError::Refused { .. } => Self::Conflict(error.to_string()),
-            LanesError::NoProject { .. } | LanesError::ProjectNameTaken { .. } => {
-                Self::BadRequest(error.to_string())
-            }
+            LanesError::NoProject { .. }
+            | LanesError::ProjectNameTaken { .. }
+            | LanesError::UnreadableEvent { .. } => Self::BadRequest(error.to_string()),
             LanesError::Events(EventsError::Conflict { .. }) => {
                 Self::EventConflict(error.to_string())
             }

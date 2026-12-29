@@ -5,6 +5,7 @@ mod check_runs;
 #[allow(dead_code)]
 mod client;
 mod commands;
+mod event_effects;
 mod events;
 mod github_webhooks;
 mod health;

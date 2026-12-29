@@ -40,6 +40,8 @@ pub enum LanesError {
     },
     #[error("{reason}")]
     Refused { reason: String },
+    #[error("{kind} cannot be read: {reason}")]
+    UnreadableEvent { kind: &'static str, reason: String },
     #[error("the organization {organization} has no project named {name}")]
     NoProject {
         organization: OrganizationId,
@@ -77,6 +79,7 @@ pub async fn record_events(
     reported: Vec<ReportedLaneEvent>,
 ) -> Result<Recorded, LanesError> {
     require_member_of_all(db, user, &reported).await?;
+    require_readable_events(&reported)?;
     let entries: Vec<Entry> = reported
         .into_iter()
         .map(|reported| Entry {
@@ -92,6 +95,22 @@ pub async fn record_events(
         stored,
         skipped: appended.len() - stored,
     })
+}
+
+fn require_readable_events(reported: &[ReportedLaneEvent]) -> Result<(), LanesError> {
+    reported
+        .iter()
+        .try_for_each(|reported| match &reported.event {
+            LanesEvent::DecisionMade(made)
+                if !made.fields.get("text").is_some_and(Value::is_string) =>
+            {
+                Err(LanesError::UnreadableEvent {
+                    kind: reported.event.kind(),
+                    reason: "needs `text`".to_owned(),
+                })
+            }
+            _ => Ok(()),
+        })
 }
 
 #[derive(Debug, Clone)]

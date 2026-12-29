@@ -57,7 +57,7 @@ pub fn wanted(project: &str, ready: bool) -> Value {
 }
 
 const DECISION_ID: &str = "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f43";
-const DESCRIPTION: &str = "## Intent\n\nNo intent was recorded.\n\n## Decisions\n\n- keep the slot table\n\n## Proofs\n\nNo proof was recorded.\n\n## New words\n\nNo new words.\n\n## Try\n\nNo Try record was written.\n\n## Review\n\nNo review was recorded.";
+const DESCRIPTION: &str = "## Intent\n\nNo intent was recorded.\n\n## Decisions\n\n- keep the slot table\n\n## Proofs\n\nNo proof was recorded.\n\n## New words\n\nNo new words.\n\n## Review\n\nNo review was recorded.";
 const CHECKS: &str =
     "## Checks\n\n### fast tier\n\nall 3 check(s) pass\n\n### full tier\n\nall 9 check(s) pass";
 
@@ -157,6 +157,41 @@ async fn a_new_pull_request_is_a_draft_with_the_checks_in_its_body_and_writes_pr
     );
     assert_eq!(opened[0]["draft"], true);
     assert_eq!(opened[0]["sha"], HEAD);
+}
+
+#[tokio::test]
+async fn a_task_with_try_scenarios_and_a_try_run_has_the_section_try() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks(&server, &token, Some("Open the PR from Tenport")).await;
+    let mut written = event(
+        "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f44",
+        "try.written",
+        &project,
+    );
+    written["scenarios"] = json!(["list the items"]);
+    let mut finished = event(
+        "019a8f2e-7c4b-7d21-9a3e-5b8c1d2e3f45",
+        "try.finished",
+        &project,
+    );
+    finished["sha"] = json!(HEAD);
+    finished["ok"] = json!(true);
+    finished["errors"] = json!([]);
+    assert_eq!(
+        client::record_events(&server, &token, &json!([written, finished]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = server.github.pull(12)["body"].as_str().unwrap().to_owned();
+    assert!(
+        body.contains("## Try\n\nScenarios:\n- list the items\n\nTry run: green.\n\n## Review")
+    );
 }
 
 #[tokio::test]
