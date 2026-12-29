@@ -225,7 +225,13 @@ async fn every_table_is_compared_or_listed_with_its_reason() {
         .chain(NOT_FROM_THE_LOG.iter().map(|(table, _)| table))
         .map(|table| (*table).to_owned())
         .collect();
-    assert_eq!(table_names(&server.db).await, known);
+    let tables = table_names(&server.db).await;
+    let unlisted: Vec<_> = tables.difference(&known).collect();
+    let missing: Vec<_> = known.difference(&tables).collect();
+    assert!(
+        unlisted.is_empty() && missing.is_empty(),
+        "tables neither compared nor listed: {unlisted:?}; listed but not in the database: {missing:?}"
+    );
 }
 
 #[tokio::test]
