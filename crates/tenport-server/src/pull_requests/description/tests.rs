@@ -112,7 +112,7 @@ fn without_records_each_section_says_that_nothing_was_recorded() {
     assert!(description.contains("## Intent\n\nNo intent was recorded."));
     assert!(description.contains("## Decisions\n\nNo decision was recorded."));
     assert!(description.contains("## Proofs\n\nNo proof was recorded."));
-    assert!(description.contains("## Try\n\nNo Try record was written."));
+    assert!(!description.contains("## Try"));
 }
 
 #[test]
