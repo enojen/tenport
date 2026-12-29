@@ -56,7 +56,7 @@ impl Case {
     }
 }
 
-struct Ctx {
+struct Context {
     token: Token,
     organization: String,
     project: String,
@@ -312,7 +312,7 @@ fn is_lane_kind(kind: &str) -> bool {
     kind.starts_with("lane.")
 }
 
-fn scope_fields(ctx: &Ctx, kind: &str, task: &str, lane: &str) -> Value {
+fn scope_fields(ctx: &Context, kind: &str, task: &str, lane: &str) -> Value {
     if is_lane_kind(kind) {
         return json!({ "organization": ctx.organization, "lane": lane });
     }
@@ -326,7 +326,7 @@ fn card_id_of(name: &str) -> String {
     Uuid::from_u128(number | (7 << 76) | (2 << 62)).to_string()
 }
 
-fn event_of(ctx: &Ctx, kind: &str, fields: &Value, name: &str) -> Value {
+fn event_of(ctx: &Context, kind: &str, fields: &Value, name: &str) -> Value {
     let mut event = scope_fields(ctx, kind, name, name);
     let object = event.as_object_mut().unwrap();
     object.insert("id".to_owned(), json!(Uuid::now_v7().to_string()));
@@ -343,13 +343,13 @@ fn event_of(ctx: &Ctx, kind: &str, fields: &Value, name: &str) -> Value {
     .unwrap()
 }
 
-async fn post(server: &TestServer, ctx: &Ctx, event: Value) -> StatusCode {
+async fn post(server: &TestServer, ctx: &Context, event: Value) -> StatusCode {
     client::record_events(server, &ctx.token, &json!([event]))
         .await
         .status()
 }
 
-async fn stored_count(server: &TestServer, ctx: &Ctx, kind: &str, name: &str) -> usize {
+async fn stored_count(server: &TestServer, ctx: &Context, kind: &str, name: &str) -> usize {
     if is_lane_kind(kind) {
         let query = [("organization", ctx.organization.as_str())];
         let response = client::list_lane_events(server, &ctx.token, name, &query).await;
@@ -367,7 +367,7 @@ async fn stored_count(server: &TestServer, ctx: &Ctx, kind: &str, name: &str) ->
     stored_events(server, &scope).await.len()
 }
 
-async fn stored_kinds(server: &TestServer, ctx: &Ctx, kind: &str, name: &str) -> Vec<String> {
+async fn stored_kinds(server: &TestServer, ctx: &Context, kind: &str, name: &str) -> Vec<String> {
     if is_lane_kind(kind) {
         let query = [("organization", ctx.organization.as_str())];
         let response = client::list_lane_events(server, &ctx.token, name, &query).await;
@@ -389,7 +389,12 @@ async fn stored_kinds(server: &TestServer, ctx: &Ctx, kind: &str, name: &str) ->
         .collect()
 }
 
-async fn read_effect_source(server: &TestServer, ctx: &Ctx, effect: &Effect, name: &str) -> Value {
+async fn read_effect_source(
+    server: &TestServer,
+    ctx: &Context,
+    effect: &Effect,
+    name: &str,
+) -> Value {
     match effect {
         Effect::TaskState(..) => {
             let query = [
@@ -412,7 +417,7 @@ async fn read_effect_source(server: &TestServer, ctx: &Ctx, effect: &Effect, nam
     }
 }
 
-async fn assert_effect(server: &TestServer, ctx: &Ctx, case: &Case, name: &str) {
+async fn assert_effect(server: &TestServer, ctx: &Context, case: &Case, name: &str) {
     let kind = case.kind;
     match &case.effect {
         Effect::TaskState(pointer, expected) | Effect::Lane(pointer, expected) => {
@@ -436,7 +441,7 @@ async fn assert_effect(server: &TestServer, ctx: &Ctx, case: &Case, name: &str) 
     }
 }
 
-async fn run_case(server: &TestServer, ctx: &Ctx, case: &Case, name: &str) {
+async fn run_case(server: &TestServer, ctx: &Context, case: &Case, name: &str) {
     let kind = case.kind;
     for (before_kind, fields) in &case.before {
         let status = post(server, ctx, event_of(ctx, before_kind, fields, name)).await;
@@ -456,7 +461,7 @@ async fn run_case(server: &TestServer, ctx: &Ctx, case: &Case, name: &str) {
     assert!(stored_after > stored_before, "{kind} is stored");
 }
 
-async fn run_without_each_field(server: &TestServer, ctx: &Ctx, case: &Case, name: &str) {
+async fn run_without_each_field(server: &TestServer, ctx: &Context, case: &Case, name: &str) {
     let kind = case.kind;
     let full = event_of(ctx, kind, &case.fields, name);
     let needed = full.as_object().unwrap().keys().filter(|key| {
@@ -502,18 +507,18 @@ async fn server_for_many_calls() -> TestServer {
     TestServer::start_with(FakeCluster::default(), limits).await
 }
 
-async fn context(server: &TestServer) -> Ctx {
+async fn context(server: &TestServer) -> Context {
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
     let project = project_of(server, &token).await;
     let organization = organization_of(server, &token).await;
-    Ctx {
+    Context {
         token,
         organization,
         project,
     }
 }
 
-fn all_cases(ctx: &Ctx) -> Vec<Case> {
+fn all_cases(ctx: &Context) -> Vec<Case> {
     let mut cases = task_cases();
     cases.extend(lane_cases(&ctx.project));
     cases
