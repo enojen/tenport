@@ -11,17 +11,28 @@ pub fn pull_request_description(state: &TaskState) -> String {
         .iter()
         .map(new_word_line)
         .collect();
+    let try_section = (state.try_record.is_some() || !state.try_runs.is_empty())
+        .then(|| section("Try", try_lines(state)));
     [
-        section("Intent", intent_lines(state.intent.as_ref())),
-        section(
+        Some(section("Intent", intent_lines(state.intent.as_ref()))),
+        Some(section(
             "Decisions",
             list_lines(&state.decisions, "No decision was recorded."),
-        ),
-        section("Proofs", list_lines(&proofs, "No proof was recorded.")),
-        section("New words", list_lines(&new_words, "No new words.")),
-        section("Try", try_lines(state)),
-        section("Review", review_lines(&state.reviews)),
+        )),
+        Some(section(
+            "Proofs",
+            list_lines(&proofs, "No proof was recorded."),
+        )),
+        Some(section(
+            "New words",
+            list_lines(&new_words, "No new words."),
+        )),
+        try_section,
+        Some(section("Review", review_lines(&state.reviews))),
     ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
     .join("\n\n")
 }
 
