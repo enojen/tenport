@@ -80,10 +80,21 @@ pub async fn update_task_closed(
     stamp: &Stamp<'_>,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
-        "update tasks set closed_at = ?, closed_by = ?
-         where project_id = ? and id = ? and closed_at is null",
+        "insert into tasks (project_id, id, created_at, created_by, closed_at, closed_by)
+         select ?, ?, ?, ?, ?, ?
+         where exists (select 1 from tasks where project_id = ? and id = ?)
+            or exists (select 1 from lane_tasks where project_id = ? and task_id = ?)
+         on conflict (project_id, id) do update set closed_at = excluded.closed_at,
+             closed_by = excluded.closed_by
+         where tasks.closed_at is null",
+        closed.project,
+        closed.task,
         stamp.at,
         stamp.actor,
+        stamp.at,
+        stamp.actor,
+        closed.project,
+        closed.task,
         closed.project,
         closed.task,
     )

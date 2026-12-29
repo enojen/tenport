@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into tasks (project_id, id, created_at, created_by, closed_at, closed_by)\n         select ?, ?, ?, ?, ?, ?\n         where exists (select 1 from tasks where project_id = ? and id = ?)\n            or exists (select 1 from lane_tasks where project_id = ? and task_id = ?)\n         on conflict (project_id, id) do update set closed_at = excluded.closed_at,\n             closed_by = excluded.closed_by\n         where tasks.closed_at is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "0384db78c639dc5856680d6863096dc2791d4587dfff11a7497ea990e1433c8b"
+}
