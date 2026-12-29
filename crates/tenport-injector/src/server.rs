@@ -30,7 +30,7 @@ impl AskError {
         }
     }
 
-    fn final_(message: String) -> AskError {
+    fn not_retryable(message: String) -> AskError {
         AskError {
             retryable: false,
             message,
@@ -93,7 +93,7 @@ impl Tenport {
             let error = match timeout(TIMEOUT, self.ask(placeholder, host)).await {
                 Ok(Ok(value)) => return Ok(value),
                 Ok(Err(error)) => error,
-                Err(_) => AskError::final_("Tenport did not answer in time".to_string()),
+                Err(_) => AskError::not_retryable("Tenport did not answer in time".to_string()),
             };
             if !error.retryable || started.elapsed() >= self.retry_for {
                 return Err(error.message);
@@ -117,7 +117,7 @@ impl Tenport {
             .header(AUTHORIZATION, format!("Bearer {}", self.token))
             .header(CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)))
-            .map_err(|e| AskError::final_(format!("Tenport: {e}")))?;
+            .map_err(|e| AskError::not_retryable(format!("Tenport: {e}")))?;
         let response = sender.send_request(request).await.map_err(|e| down(&e))?;
         let status = response.status();
         let bytes = response
@@ -136,12 +136,12 @@ impl Tenport {
             });
         }
         let answer: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| AskError::final_(format!("Tenport: {e}")))?;
+            .map_err(|e| AskError::not_retryable(format!("Tenport: {e}")))?;
         answer
             .get("value")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| AskError::final_("Tenport: no value in the answer".to_string()))
+            .ok_or_else(|| AskError::not_retryable("Tenport: no value in the answer".to_string()))
     }
 }
 
