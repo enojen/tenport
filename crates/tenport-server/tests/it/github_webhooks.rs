@@ -462,6 +462,50 @@ async fn a_repository_without_workflows_or_rules_has_no_ci_right_after_the_pull_
 }
 
 #[tokio::test]
+async fn a_403_for_the_branch_rules_counts_as_no_rules_for_the_pull_request_event() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks_and_no_ci(&server, &token, None).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.github.forbid_branch_rules();
+    server.github.push_branch("TEN-301", NEW_HEAD);
+
+    post_webhook(
+        &server,
+        "pull_request",
+        &pull_request_changed("synchronize", 12),
+    )
+    .await;
+
+    assert_eq!(
+        pr_changes_with(&server, &ten_301(&token, &project), "ci")
+            .await
+            .last(),
+        Some(&ci_finished(&project, NEW_HEAD, "none"))
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limited_answer_for_the_branch_rules_is_still_an_error() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = task_with_checks_and_no_ci(&server, &token, None).await;
+    let response = client::open_pull_request(&server, &token, &wanted(&project, false)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.github.rate_limit_branch_rules(37);
+    server.github.push_branch("TEN-301", NEW_HEAD);
+    let payload = pull_request_changed("synchronize", 12);
+    let signed = signature(GITHUB_WEBHOOK_SECRET, payload.to_string().as_bytes());
+
+    let response =
+        client::receive_github_webhook(&server, "pull_request", Some(&signed), &payload).await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["retry-after"], "37");
+}
+
+#[tokio::test]
 async fn a_workflow_on_pull_request_keeps_the_ci_pending() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
