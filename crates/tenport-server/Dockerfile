@@ -12,6 +12,7 @@ COPY LICENSE ./
 COPY --from=plan /src/recipe.json recipe.json
 
 FROM deps AS check
+RUN apk add --no-cache git
 ENV CARGO_PROFILE_DEV_DEBUG=0
 RUN cargo chef cook --locked --all-targets -p tenport-server -p tenport-run-credentials --recipe-path recipe.json
 RUN cargo chef cook --clippy --locked --all-targets -p tenport-server -p tenport-run-credentials --recipe-path recipe.json
@@ -19,6 +20,8 @@ ENV SQLX_OFFLINE=true
 COPY Cargo.toml Cargo.lock ./
 COPY .sqlx .sqlx
 COPY crates crates
+COPY --from=main-api . /main-api
+ENV TENPORT_MAIN_API_DIR=/main-api
 RUN cargo fmt --check -p tenport-server -p tenport-run-credentials && cargo clippy --locked -p tenport-server -p tenport-run-credentials --all-targets -- -D warnings && cargo test --locked -p tenport-server -p tenport-run-credentials
 
 FROM deps AS build

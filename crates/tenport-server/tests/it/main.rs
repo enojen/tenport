@@ -1,5 +1,6 @@
 mod accounts;
 mod agents;
+mod api_only_adds;
 mod check_runs;
 #[allow(dead_code)]
 mod client;

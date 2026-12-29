@@ -62,6 +62,9 @@ the rule that asks for it.
 - A change only adds: a new endpoint, a new event type, a new optional field. A field is never
   renamed, removed, made required or given a new meaning: old clients still send it, and the
   event log keeps it for good.
+- The test `the_api_only_adds_to_what_main_has` compares `openapi.json` with the one of `origin/main` and
+  names each break. A break the user wants is listed with a reason in
+  `crates/tenport-server/allowed-api-breaks.json`, so that the PR diff shows it.
 - A new meaning is a new event type with a new name; the old type keeps its meaning.
 - The server goes first: a client sends a new event type only after a server that knows it is
   deployed. Before that the server answers 400, and tenbox drops the event.
