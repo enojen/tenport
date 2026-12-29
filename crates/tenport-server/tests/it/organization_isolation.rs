@@ -92,6 +92,7 @@ struct World {
     run: String,
     report: String,
     agent: String,
+    pull_request: String,
 }
 
 fn event(kind: &str, fields: Value) -> Value {
@@ -169,10 +170,18 @@ impl World {
         let run: Value = json_of(client::start_run(&server, &owner, &build(&project)).await).await;
         let report = new_report(&project);
         let report = json_of(client::file_report(&server, &owner, &report).await).await;
+        let opened = client::open_pull_request(&server, &owner, &wanted(&project, false)).await;
+        assert_eq!(opened.status(), StatusCode::CREATED);
+        let pull_request = json_of(opened).await["number"].to_string();
+        let found =
+            client::find_pull_request(&server, &owner, &pull_request, &[("project", &project)])
+                .await;
+        assert_eq!(found.status(), StatusCode::OK);
         let agents = json_of(client::list_agents(&server, &owner).await).await;
         Self {
             run: run["name"].as_str().unwrap().to_owned(),
             report: report["id"].as_str().unwrap().to_owned(),
+            pull_request,
             agent: agents[0]["id"].as_str().unwrap().to_owned(),
             server,
             owner,
@@ -309,9 +318,9 @@ impl World {
             "POST /pull-requests" => {
                 refused(client::open_pull_request(server, token, &wanted(project, false)).await)
             }
-            "GET /pull-requests/{number}" => {
-                refused(client::find_pull_request(server, token, "12", &own_project).await)
-            }
+            "GET /pull-requests/{number}" => refused(
+                client::find_pull_request(server, token, &self.pull_request, &own_project).await,
+            ),
             "GET /reports" => lists_nothing(client::list_reports(server, token, &[]).await),
             "POST /reports" => {
                 refused(client::file_report(server, token, &new_report(project)).await)
