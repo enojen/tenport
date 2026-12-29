@@ -210,48 +210,6 @@ async fn queue_fast_status_while_github_answers_422(server: &TestServer, token: 
 }
 
 #[tokio::test]
-async fn a_push_webhook_of_the_repo_writes_its_queued_commit_statuses_at_once() {
-    let server = TestServer::start().await;
-    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
-    let project = queue_fast_status_while_github_answers_422(&server, &token).await;
-    let slow = StatusRetry {
-        first_wait: Duration::from_secs(3600),
-        longest_wait: Duration::from_secs(3600),
-        give_up_after: time::Duration::hours(24),
-    };
-    let writer = server.new_pull_requests_retrying(slow);
-    assert!(
-        writer
-            .write_commit_statuses(&server.db)
-            .await
-            .unwrap()
-            .is_some()
-    );
-
-    server.github.unprocessable_commit_status_writes(0);
-    writer
-        .retry_commit_statuses_of_repo(&server.db, &Repo::parse(REPO).unwrap())
-        .await
-        .unwrap();
-    assert!(
-        writer
-            .write_commit_statuses(&server.db)
-            .await
-            .unwrap()
-            .is_none()
-    );
-
-    assert_eq!(server.github.statuses(HEAD).len(), 1);
-    assert_eq!(queued_statuses(&server).await, 0);
-    assert_eq!(
-        written_events(&server, &ten_301(&token, &project))
-            .await
-            .len(),
-        1
-    );
-}
-
-#[tokio::test]
 async fn a_push_webhook_request_of_the_repo_writes_its_queued_commit_statuses_before_the_retry_wait_ends()
  {
     let slow = StatusRetry {
