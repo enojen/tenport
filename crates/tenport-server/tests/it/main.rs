@@ -1,5 +1,6 @@
 mod accounts;
 mod agents;
+mod another_organization;
 mod check_runs;
 #[allow(dead_code)]
 mod client;
@@ -10,7 +11,6 @@ mod health;
 mod http;
 mod lanes;
 mod openapi;
-mod organization_isolation;
 mod project_runtimes;
 mod projects;
 mod pull_requests;
