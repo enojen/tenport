@@ -10,6 +10,7 @@ mod health;
 mod http;
 mod lanes;
 mod openapi;
+mod organization_isolation;
 mod project_runtimes;
 mod projects;
 mod pull_requests;
