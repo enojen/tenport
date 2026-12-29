@@ -9,7 +9,6 @@ mod project_runtime;
 mod run_token;
 mod runtime;
 mod store;
-mod try_agent;
 
 #[cfg(test)]
 mod tests;
@@ -53,7 +52,6 @@ pub use model::{
     RunFinished, RunKind, RunName, RunNameError, RunPhase, RunStarted, RunState, RunTokenAdded,
     RunsEvent,
 };
-pub use try_agent::TryAgentObjects;
 
 const MANIFEST_FILE: &str = "tenbox.yaml";
 const COMPOSE_FILE: &str = "compose.yaml";
@@ -75,10 +73,6 @@ pub enum RunsError {
     NotOwnTask { run: RunName },
     #[error("the run {run} is not a project runtime: a run token reaches only those")]
     NotProjectRuntime { run: RunName },
-    #[error("the project runtime {run} belongs to another task than the try agent")]
-    RuntimeOfOtherTask { run: RunName },
-    #[error("the project runtime {run} is not ready: a try agent needs a ready project runtime")]
-    RuntimeNotReady { run: RunName },
     #[error("Tenport has no {name} set, so it cannot start a project runtime")]
     NotConfigured { name: &'static str },
     #[error("task {task} still runs on the cluster: {}; wait until it ends", jobs.join(", "))]
@@ -121,7 +115,6 @@ pub enum NewRun {
     WorkerAgent(NewWorkerAgent),
     CheckRun(NewCheckRun),
     ProjectRuntime(NewProjectRuntime),
-    TryAgent(NewTryAgent),
 }
 
 impl NewRun {
@@ -130,7 +123,6 @@ impl NewRun {
             Self::WorkerAgent(new) => &new.project,
             Self::CheckRun(new) => &new.project,
             Self::ProjectRuntime(new) => &new.project,
-            Self::TryAgent(new) => &new.project,
         }
     }
 
@@ -139,7 +131,6 @@ impl NewRun {
             Self::WorkerAgent(new) => &new.task,
             Self::CheckRun(new) => &new.task,
             Self::ProjectRuntime(new) => &new.task,
-            Self::TryAgent(new) => &new.task,
         }
     }
 }
@@ -160,17 +151,6 @@ pub struct NewProjectRuntime {
     pub task: TaskId,
     pub class: ClassName,
     pub sha: CommitSha,
-}
-
-#[derive(Debug, Clone)]
-pub struct NewTryAgent {
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub class: ClassName,
-    pub sha: CommitSha,
-    pub runtime: RunName,
-    pub prompt: String,
-    pub agent: Option<AgentId>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -290,10 +270,6 @@ impl Runs {
                     .await?
             }
             NewRun::CheckRun(new) => self.launch_check_run(&project, new).await?,
-            NewRun::TryAgent(new) => {
-                self.launch_try_agent(db, starter.user, &project, new)
-                    .await?
-            }
             NewRun::ProjectRuntime(new) => {
                 return self
                     .start_project_runtime(db, starter.user, &project, new)
