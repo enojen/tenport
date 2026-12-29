@@ -140,6 +140,10 @@ impl TestServer {
     }
 
     pub fn new_pull_requests(&self) -> PullRequests {
+        self.new_pull_requests_retrying(TEST_STATUS_RETRY)
+    }
+
+    pub fn new_pull_requests_retrying(&self, status_retry: StatusRetry) -> PullRequests {
         let github_app =
             Arc::new(GithubApp::new(GITHUB_APP_ID, GITHUB_APP_KEY, &self.github.url).unwrap());
         let trackers = Arc::new(
@@ -147,11 +151,11 @@ impl TestServer {
                 self.cluster.clone(),
                 github_app.clone(),
                 &self.clickup.url,
-                TEST_STATUS_RETRY,
+                status_retry,
             )
             .unwrap(),
         );
-        PullRequests::new(github_app, trackers, TEST_STATUS_RETRY).unwrap()
+        PullRequests::new(github_app, trackers, status_retry).unwrap()
     }
 
     pub fn url(&self, path: &str) -> String {

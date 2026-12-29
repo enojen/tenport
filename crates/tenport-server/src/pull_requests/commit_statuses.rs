@@ -8,6 +8,7 @@ use super::{PullRequests, PullRequestsError, store};
 use crate::db::Db;
 use crate::events::{self, Actor, Event};
 use crate::github::GithubError;
+use crate::projects::{self, Repo};
 use crate::tasks::{CommitStatusWritten, TasksEvent};
 
 const FAILED_PREFIX: &str = "failed: ";
@@ -21,6 +22,21 @@ enum Outcome {
 impl PullRequests {
     pub fn wake_commit_status_writer(&self) {
         self.commit_statuses_waiting.notify_one();
+    }
+
+    pub async fn retry_commit_statuses_of_repo(
+        &self,
+        db: &Db,
+        repo: &Repo,
+    ) -> Result<(), PullRequestsError> {
+        for queued in store::list_commit_statuses(db).await? {
+            let project = projects::find(db, &queued.status.project).await?;
+            if project.is_some_and(|project| &project.repo == repo) {
+                self.commit_status_retries.forget(queued.event);
+            }
+        }
+        self.wake_commit_status_writer();
+        Ok(())
     }
 
     pub async fn write_commit_statuses_every(self: Arc<Self>, db: Db, period: Duration) {
@@ -98,7 +114,8 @@ impl PullRequests {
         match self.try_write_commit_status(db, &queued.status).await {
             Ok(()) => Outcome::Written,
             Err(error)
-                if error.is_temporary() && !self.commit_status_retries.is_too_late(queued.at) =>
+                if (error.is_temporary() || error.is_commit_not_found_yet())
+                    && !self.commit_status_retries.is_too_late(queued.at) =>
             {
                 Outcome::TryAgain(error)
             }

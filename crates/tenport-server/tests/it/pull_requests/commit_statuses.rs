@@ -1,3 +1,8 @@
+use std::time::Duration;
+
+use tenport_server::projects::Repo;
+use tenport_server::retries::StatusRetry;
+
 use super::*;
 use crate::github_webhooks::ten_301;
 use crate::stored_events::{TaskScope, stored_events_of_type};
@@ -177,4 +182,127 @@ async fn a_client_cannot_send_task_commit_status_written() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_commit_status_that_github_answers_with_422_stays_queued_and_is_written_later() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = installed_project(&server, &token).await;
+    server.github.unprocessable_commit_status_writes(2);
+
+    let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
+    client::record_events(&server, &token, &json!([check])).await;
+
+    let statuses = statuses_after_writing(&server, HEAD, 1).await;
+    assert_eq!(statuses[0]["context"], "tenbox/fast");
+    let written = written_events_after_writing(&server, &ten_301(&token, &project), 1).await;
+    assert_eq!(written[0]["result"], "success");
+}
+
+async fn queue_fast_status_while_github_answers_422(server: &TestServer, token: &Token) -> String {
+    let project = installed_project(server, token).await;
+    server.github.unprocessable_commit_status_writes(1_000);
+    let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
+    client::record_events(server, token, &json!([check])).await;
+    assert_eq!(queued_statuses(server).await, 1);
+    project
+}
+
+#[tokio::test]
+async fn a_push_webhook_of_the_repo_writes_its_queued_commit_statuses_at_once() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = queue_fast_status_while_github_answers_422(&server, &token).await;
+    let slow = StatusRetry {
+        first_wait: Duration::from_secs(3600),
+        longest_wait: Duration::from_secs(3600),
+        give_up_after: time::Duration::hours(24),
+    };
+    let writer = server.new_pull_requests_retrying(slow);
+    assert!(
+        writer
+            .write_commit_statuses(&server.db)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    server.github.unprocessable_commit_status_writes(0);
+    writer
+        .retry_commit_statuses_of_repo(&server.db, &Repo::parse(REPO).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        writer
+            .write_commit_statuses(&server.db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    assert_eq!(server.github.statuses(HEAD).len(), 1);
+    assert_eq!(queued_statuses(&server).await, 0);
+    assert_eq!(
+        written_events(&server, &ten_301(&token, &project))
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_push_webhook_of_another_repo_leaves_the_queued_commit_statuses_waiting() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    queue_fast_status_while_github_answers_422(&server, &token).await;
+    let slow = StatusRetry {
+        first_wait: Duration::from_secs(3600),
+        longest_wait: Duration::from_secs(3600),
+        give_up_after: time::Duration::hours(24),
+    };
+    let writer = server.new_pull_requests_retrying(slow);
+    writer.write_commit_statuses(&server.db).await.unwrap();
+
+    writer
+        .retry_commit_statuses_of_repo(&server.db, &Repo::parse("enojen/other").unwrap())
+        .await
+        .unwrap();
+
+    assert!(
+        writer
+            .write_commit_statuses(&server.db)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_commit_status_that_github_keeps_answering_with_422_fails_after_the_give_up_time() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = queue_fast_status_while_github_answers_422(&server, &token).await;
+    let giving_up = StatusRetry {
+        first_wait: Duration::from_secs(3600),
+        longest_wait: Duration::from_secs(3600),
+        give_up_after: time::Duration::ZERO,
+    };
+
+    server
+        .new_pull_requests_retrying(giving_up)
+        .write_commit_statuses(&server.db)
+        .await
+        .unwrap();
+
+    let written = written_events(&server, &ten_301(&token, &project)).await;
+    assert_eq!(written.len(), 1);
+    assert!(
+        written[0]["result"]
+            .as_str()
+            .unwrap()
+            .starts_with("failed: ")
+    );
+    assert!(server.github.statuses(HEAD).is_empty());
+    assert_eq!(queued_statuses(&server).await, 0);
 }

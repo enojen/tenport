@@ -38,6 +38,7 @@ struct Seen {
     check_runs: BTreeMap<String, Vec<Value>>,
     statuses: BTreeMap<String, Vec<Value>>,
     status_writes_rate_limited: usize,
+    status_writes_unprocessable: usize,
     status_writes_retry_after: u64,
     comparisons: BTreeMap<String, String>,
     workflows: BTreeMap<String, String>,
@@ -206,6 +207,14 @@ impl FakeGithub {
         let mut seen = lock(&self.seen);
         seen.status_writes_rate_limited = times;
         seen.status_writes_retry_after = retry_after;
+    }
+
+    pub fn unprocessable_commit_status_writes(&self, times: usize) {
+        lock(&self.seen).status_writes_unprocessable = times;
+    }
+
+    pub fn unprocessable_commit_status_writes_left(&self) -> usize {
+        lock(&self.seen).status_writes_unprocessable
     }
 
     pub fn rate_limited_status_writes_left(&self) -> usize {
@@ -566,6 +575,10 @@ async fn write_status(
     if seen.status_writes_rate_limited > 0 {
         seen.status_writes_rate_limited -= 1;
         return rate_limited(seen.status_writes_retry_after);
+    }
+    if seen.status_writes_unprocessable > 0 {
+        seen.status_writes_unprocessable -= 1;
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
     seen.statuses.entry(sha).or_default().push(body.clone());
     (StatusCode::CREATED, Json(body)).into_response()
