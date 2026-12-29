@@ -201,13 +201,6 @@ impl TaskState {
         })
     }
 
-    pub fn has_try_scenarios(&self) -> bool {
-        matches!(
-            &self.try_record,
-            Some(TryRecord::Scenarios { scenarios }) if !scenarios.is_empty()
-        )
-    }
-
     pub fn try_failure(&self, worktree: Option<&WorktreeHead>) -> Option<TryFailure> {
         if !self.is_at_gate(worktree) {
             return None;
