@@ -5,6 +5,6 @@ checks:
     format: cargo fmt --check
     lint: SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings
   full:
-    test: SQLX_OFFLINE=true cargo test --workspace
+    test: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main && SQLX_OFFLINE=true cargo test --workspace
 
 id: "0bh4gb"
