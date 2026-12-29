@@ -16,6 +16,7 @@ mod project_runtimes;
 mod projects;
 mod pull_requests;
 mod query_record;
+mod rebuild;
 mod reports;
 mod run_credentials;
 mod run_tokens;

@@ -136,6 +136,11 @@ pub async fn list_of_subject(
     rows.iter().map(positioned_entry).collect()
 }
 
+pub async fn list_all(db: &Db) -> Result<Vec<Entry>, EventsError> {
+    let rows = store::list_events(db).await?;
+    rows.iter().map(entry).collect()
+}
+
 pub async fn list_of_subject_and_kind(
     db: &Db,
     subject: &str,
