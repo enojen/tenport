@@ -220,7 +220,17 @@ impl<'a> GithubPulls<'a> {
             self.api,
             self.repo.as_str()
         );
-        Ok(self.get(&url).await?.unwrap_or_default())
+        match self.get(&url).await {
+            Ok(rules) => Ok(rules.unwrap_or_default()),
+            Err(PullRequestsError::Answer {
+                status: StatusCode::FORBIDDEN,
+                ..
+            }) => {
+                tracing::warn!(url, "the plan of the repository has no branch rules");
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn read_folder(

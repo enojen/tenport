@@ -46,6 +46,13 @@ struct Seen {
     manifest_of_every_sha: Option<&'static str>,
     composes: BTreeMap<String, String>,
     branches_with_required_checks: BTreeSet<String>,
+    branch_rules_answer: Option<BranchRulesAnswer>,
+}
+
+#[derive(Clone, Copy)]
+enum BranchRulesAnswer {
+    Forbidden,
+    RateLimited(u64),
 }
 
 #[derive(Clone)]
@@ -280,6 +287,14 @@ impl FakeGithub {
     pub fn require_status_checks(&self, branch: &str) {
         let mut seen = lock(&self.seen);
         seen.branches_with_required_checks.insert(branch.to_owned());
+    }
+
+    pub fn forbid_branch_rules(&self) {
+        lock(&self.seen).branch_rules_answer = Some(BranchRulesAnswer::Forbidden);
+    }
+
+    pub fn rate_limit_branch_rules(&self, retry_after: u64) {
+        lock(&self.seen).branch_rules_answer = Some(BranchRulesAnswer::RateLimited(retry_after));
     }
 
     pub fn add_issue(&self, number: u64, issue: Value, comments: Vec<Value>) {
@@ -604,15 +619,21 @@ const TENBOX_YAML_OF_EVERY_SHA: &str = "checks:
 async fn branch_rules(
     State(seen): State<Arc<Mutex<Seen>>>,
     Path((_, _, branch)): Path<(String, String, String)>,
-) -> Json<Value> {
+) -> Response {
     let seen = lock(&seen);
+    match seen.branch_rules_answer {
+        Some(BranchRulesAnswer::Forbidden) => return StatusCode::FORBIDDEN.into_response(),
+        Some(BranchRulesAnswer::RateLimited(retry_after)) => return rate_limited(retry_after),
+        None => {}
+    }
     if !seen.branches_with_required_checks.contains(&branch) {
-        return Json(json!([]));
+        return Json(json!([])).into_response();
     }
     Json(json!([{
         "type": "required_status_checks",
         "parameters": { "required_status_checks": [{ "context": "build" }] }
     }]))
+    .into_response()
 }
 
 async fn contents(
