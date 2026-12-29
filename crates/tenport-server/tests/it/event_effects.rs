@@ -468,7 +468,6 @@ async fn run_without_each_field(server: &TestServer, ctx: &Ctx, case: &Case, nam
         let mut broken = full.clone();
         broken.as_object_mut().unwrap().remove(field);
         let rest = format!("{name}-without-{}", field.replace('_', "-"));
-        let mut broken = broken;
         replace_name(&mut broken, name, &rest);
         for (before_kind, fields) in &case.before {
             let status = post(server, ctx, event_of(ctx, before_kind, fields, &rest)).await;
