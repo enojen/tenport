@@ -209,6 +209,17 @@ async fn rows_of(db: &Db, table: &str) -> BTreeSet<String> {
         .collect()
 }
 
+async fn copy_at_one_moment(live: &Db) -> (Db, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live.db");
+    sqlx::query("vacuum into ?")
+        .bind(path.to_str().unwrap())
+        .execute(live)
+        .await
+        .unwrap();
+    (db::open(&path).await.unwrap(), dir)
+}
+
 async fn rebuilt_from_the_log(live: &Db) -> (Db, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let rebuilt = db::open(&dir.path().join("rebuilt.db")).await.unwrap();
@@ -238,9 +249,10 @@ async fn every_table_is_compared_or_listed_with_its_reason() {
 async fn the_tables_built_again_from_the_log_equal_the_live_tables() {
     let server = TestServer::start().await;
     mixed_calls(&server).await;
-    let (rebuilt, _dir) = rebuilt_from_the_log(&server.db).await;
+    let (live_db, _live_dir) = copy_at_one_moment(&server.db).await;
+    let (rebuilt, _dir) = rebuilt_from_the_log(&live_db).await;
     for table in COMPARED {
-        let live = rows_of(&server.db, table).await;
+        let live = rows_of(&live_db, table).await;
         let again = rows_of(&rebuilt, table).await;
         let queue = EMPTY_WHEN_THE_SENDS_ARE_DONE
             .iter()
