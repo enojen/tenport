@@ -111,6 +111,10 @@ impl PullRequestsError {
         }
     }
 
+    fn is_commit_not_found_yet(&self) -> bool {
+        matches!(self, Self::Answer { status, .. } if *status == StatusCode::UNPROCESSABLE_ENTITY)
+    }
+
     fn asked_wait(&self) -> Duration {
         match self {
             Self::Github(GithubError::RateLimited { retry_after, .. }) => {

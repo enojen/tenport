@@ -272,6 +272,9 @@ async fn on_push(
         return Ok(());
     };
     let repo = pushed.repository.full_name;
+    pull_requests
+        .retry_commit_statuses_of_repo(db, &repo)
+        .await?;
     let found = pull_requests::list_open_of_repo_and_base(db, &repo, &branch).await?;
     let mut results = Vec::with_capacity(found.len());
     for pr in &found {
