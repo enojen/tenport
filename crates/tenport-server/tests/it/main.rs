@@ -1,5 +1,6 @@
 mod accounts;
 mod agents;
+mod another_organization;
 mod api_only_adds;
 mod check_runs;
 #[allow(dead_code)]
@@ -16,6 +17,7 @@ mod project_runtimes;
 mod projects;
 mod pull_requests;
 mod query_record;
+mod rebuild;
 mod reports;
 mod run_credentials;
 mod run_tokens;

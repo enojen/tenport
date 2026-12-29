@@ -379,6 +379,16 @@ fn read_git_file(repo: &Path, reference: &str, name: &str) -> Result<Option<Stri
         .map_err(|error| format!("{object} is not text: {error}"))
 }
 
+fn commit_where_the_branch_left(repo: &Path, reference: &str) -> Result<String, String> {
+    let base = git(repo, &["merge-base", "HEAD", reference])?;
+    if !base.status.success() {
+        return Err(format!(
+            "git finds no commit that HEAD and {reference} share"
+        ));
+    }
+    Ok(String::from_utf8_lossy(&base.stdout).trim().to_owned())
+}
+
 fn places(old: &Value, new: &Value) -> Vec<String> {
     breaks(old, new).into_iter().map(|b| b.place).collect()
 }
@@ -737,6 +747,31 @@ fn main_cannot_be_read_from_a_ref_that_does_not_exist() {
 }
 
 #[test]
+fn what_main_got_after_the_branch_left_it_is_not_compared() {
+    let repo = repo_with_a_file();
+    let run = |arguments: &[&str]| git(repo.path(), arguments).unwrap();
+    let left = run(&["rev-parse", "HEAD"]).stdout;
+    assert!(run(&["branch", "later-main"]).status.success());
+    assert!(run(&["checkout", "--quiet", "later-main"]).status.success());
+    let commit = [
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "two",
+    ];
+    assert!(run(&commit).status.success());
+    assert!(run(&["checkout", "--quiet", "-"]).status.success());
+    let base = commit_where_the_branch_left(repo.path(), "later-main").unwrap();
+    assert_eq!(base, String::from_utf8(left).unwrap().trim());
+    assert!(commit_where_the_branch_left(repo.path(), "no-such-ref").is_err());
+}
+
+#[test]
 fn main_cannot_be_read_from_a_folder_that_does_not_exist() {
     let dir = tempfile::tempdir().unwrap();
     assert!(read_dir_file(&dir.path().join("gone"), "openapi.json").is_err());
@@ -764,13 +799,18 @@ fn a_file_of_a_commit_is_read_from_git() {
     );
 }
 
+fn read_of_main(name: &str) -> Result<Option<String>, String> {
+    if let Some(dir) = std::env::var_os("TENPORT_MAIN_API_DIR") {
+        return read_dir_file(Path::new(&dir), name);
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let base = commit_where_the_branch_left(repo, "origin/main")?;
+    read_git_file(repo, &base, name)
+}
+
 fn main_versions() -> Result<Versions, String> {
-    let read = |name: &str| match std::env::var_os("TENPORT_MAIN_API_DIR") {
-        Some(dir) => read_dir_file(Path::new(&dir), name),
-        None => read_git_file(Path::new(env!("CARGO_MANIFEST_DIR")), "origin/main", name),
-    };
-    let api = read("openapi.json")?.ok_or("main has no openapi.json")?;
-    let allowed = read("allowed-api-breaks.json")?.unwrap_or_else(|| "[]".to_owned());
+    let api = read_of_main("openapi.json")?.ok_or("main has no openapi.json")?;
+    let allowed = read_of_main("allowed-api-breaks.json")?.unwrap_or_else(|| "[]".to_owned());
     let parse = |text: &str| serde_json::from_str(text).map_err(|error| format!("main: {error}"));
     Ok(Versions {
         api: parse(&api)?,

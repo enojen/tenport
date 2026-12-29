@@ -184,3 +184,22 @@ fn an_actor_reads_back_as_it_was_written() {
     assert_eq!(Actor::parse("run:"), Err(ActorError));
     assert_eq!(Actor::parse("nobody"), Err(ActorError));
 }
+
+#[tokio::test]
+async fn the_whole_log_is_read_in_the_order_it_was_stored() {
+    let (db, _dir) = db::temp().await;
+    assert!(list_all(&db).await.unwrap().is_empty());
+    let first = fixtures::add_user(&db, "Wegobi", "enojen", Role::Admin).await;
+    fixtures::add_user(&db, "Other", "veli", Role::Member).await;
+    let all = list_all(&db).await.unwrap();
+    assert_eq!(all.len() as i64, events_in(&db).await);
+    let organization = OrganizationId::parse(&first.organization.to_string()).unwrap();
+    assert!(matches!(
+        &all[0].event,
+        Event::Accounts(AccountsEvent::OrganizationAdded(added)) if added.id == organization
+    ));
+    let ids: Vec<EventId> = all.iter().map(|entry| entry.id).collect();
+    let mut sorted = ids.clone();
+    sorted.sort();
+    assert_eq!(ids, sorted);
+}
