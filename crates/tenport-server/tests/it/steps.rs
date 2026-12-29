@@ -3,7 +3,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::{Map, Value, json};
 use tenport_server::accounts::{self, Email, GithubLogin, NewUser, Role, Token};
-use tenport_server::cluster::{FakeCluster, JobName, JobPhase, PodName};
+use tenport_server::cluster::{FakeCluster, JobName, JobPhase};
 use tenport_server::events::{self, Actor, Event};
 use tenport_server::name::Name;
 use tenport_server::projects::ProjectId;
@@ -188,14 +188,19 @@ async fn wait_for<T>(mut found: impl FnMut() -> Option<T>) -> T {
 }
 
 #[tokio::test]
-async fn a_full_check_of_a_cluster_task_starts_one_project_runtime_and_a_second_starts_nothing() {
+async fn a_full_check_of_a_cluster_task_with_scenarios_starts_one_worker_agent_and_no_project_runtime()
+ {
     let mut task = ClusterTask::start("cluster").await;
 
     task.post_green_full_check().await;
     let second = json!({ "sha": SHA, "tier": "full", "ok": true, "summary": "all pass" });
     task.post("check.finished", second).await;
 
-    assert_eq!(task.server.cluster.project_runtimes().len(), 1);
+    assert!(task.server.cluster.project_runtimes().is_empty());
+    let jobs = task.server.cluster.jobs();
+    assert_eq!(jobs.len(), 1);
+    let labels = jobs[0].metadata.labels.as_ref().unwrap();
+    assert_eq!(labels["kind"], "worker-agent");
     assert_eq!(task.count_of("step.run_started").await, 1);
     assert_eq!(task.count_of("step.run_failed").await, 0);
 }
@@ -209,62 +214,6 @@ async fn a_full_check_of_a_local_task_starts_no_run() {
     assert!(task.server.cluster.project_runtimes().is_empty());
     assert!(task.server.cluster.jobs().is_empty());
     assert_eq!(task.count_of("step.run_started").await, 0);
-}
-
-#[tokio::test]
-async fn the_project_runtime_that_becomes_ready_gets_a_try_agent() {
-    let mut task = ClusterTask::start("cluster").await;
-    task.post_green_full_check().await;
-    let runtime = task.server.cluster.project_runtimes().remove(0);
-    let pod = PodName::new(runtime.pod.metadata.name.as_deref().unwrap());
-
-    task.server.cluster.set_project_runtime_ready(&pod);
-
-    wait_for(|| task.server.cluster.jobs().first().cloned()).await;
-    assert_eq!(task.count_of("step.run_started").await, 2);
-}
-
-#[tokio::test]
-async fn a_project_runtime_that_is_not_ready_in_time_is_removed_and_the_worker_step_starts() {
-    let mut task = ClusterTask::start("cluster").await;
-
-    task.post_green_full_check().await;
-
-    let jobs = wait_for(|| Some(task.server.cluster.jobs()).filter(|jobs| !jobs.is_empty())).await;
-    let labels = jobs[0].metadata.labels.as_ref().unwrap();
-    assert_eq!(labels["kind"], "worker-agent");
-    assert_eq!(task.count_of("runtime.failed").await, 1);
-    assert!(
-        wait_for(|| Some(task.server.cluster.project_runtimes()).filter(Vec::is_empty))
-            .await
-            .is_empty()
-    );
-}
-
-#[tokio::test]
-async fn a_try_agent_refused_while_a_job_runs_starts_when_that_job_ends() {
-    let mut task = ClusterTask::start("cluster").await;
-    assert_eq!(task.post_next().await.status(), StatusCode::OK);
-    let job = JobName::new(
-        task.server.cluster.jobs()[0]
-            .metadata
-            .name
-            .as_deref()
-            .unwrap(),
-    );
-    task.post_green_full_check().await;
-    let runtime = task.server.cluster.project_runtimes().remove(0);
-    let pod = PodName::new(runtime.pod.metadata.name.as_deref().unwrap());
-    task.server.cluster.set_project_runtime_ready(&pod);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(task.server.cluster.jobs().len(), 1);
-
-    task.server.cluster.set_phase(&job, JobPhase::Succeeded);
-
-    wait_for(|| Some(task.server.cluster.jobs()).filter(|jobs| jobs.len() == 2)).await;
-    assert_eq!(task.count_of("step.run_failed").await, 0);
-    assert_eq!(task.count_of("runtime.failed").await, 0);
-    assert_eq!(task.server.cluster.project_runtimes().len(), 1);
 }
 
 #[tokio::test]
@@ -310,36 +259,6 @@ async fn a_run_that_a_job_keeps_refused_until_the_time_limit_is_written_as_step_
     .await
     .unwrap();
     assert!(reason.contains(&job), "{reason}");
-}
-
-#[tokio::test]
-async fn a_run_that_tenport_cannot_start_is_written_as_step_run_failed() {
-    let mut task = ClusterTask::start("cluster").await;
-    task.server.github.add_compose(SHA, "services: {}");
-
-    task.post_green_full_check().await;
-
-    assert_eq!(task.count_of("step.run_failed").await, 1);
-    assert!(task.server.cluster.project_runtimes().is_empty());
-}
-
-#[tokio::test]
-async fn a_run_post_for_a_step_that_tenport_started_is_refused_with_step_already_started() {
-    let mut task = ClusterTask::start("cluster").await;
-    task.post_green_full_check().await;
-    let body = json!({
-        "kind": "project-runtime",
-        "project": task.project,
-        "task": "TEN-301",
-        "sha": SHA,
-    });
-
-    let response = client::start_run(&task.server, &task.token, &body).await;
-
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let problem: Value = response.json().await.unwrap();
-    assert_eq!(problem["code"], "step-already-started");
-    assert_eq!(task.server.cluster.project_runtimes().len(), 1);
 }
 
 #[tokio::test]

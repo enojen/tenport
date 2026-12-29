@@ -88,10 +88,6 @@ pub struct Reported {
 }
 
 impl TasksEvent {
-    pub fn has_try_rules(&self) -> bool {
-        matches!(self, Self::TryScenarioFinished(_) | Self::TryFinished(_))
-    }
-
     pub fn ends_a_step(&self) -> bool {
         match self {
             Self::GatePassed(_) | Self::TryFinished(_) | Self::RuntimeFailed(_) => true,

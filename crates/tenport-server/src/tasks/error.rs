@@ -1,6 +1,5 @@
-use super::model::{CommitSha, TaskId};
+use super::model::TaskId;
 use super::state::GateGap;
-use super::try_rules::TryRefusal;
 use crate::events::EventsError;
 use crate::projects::ProjectsError;
 use crate::runs::{Branch, RunsError};
@@ -27,20 +26,6 @@ pub enum TasksError {
         missing: Vec<GateGap>,
         unproved: Vec<String>,
     },
-    #[error(
-        "scenario {scenario} of {task} has no call, query or log read of its own since the last gate.passed"
-    )]
-    ScenarioWithoutRecords { task: TaskId, scenario: i64 },
-    #[error("scenario {} of {task} has no report at {sha}", joined(scenarios))]
-    UnreportedScenarios {
-        task: TaskId,
-        sha: CommitSha,
-        scenarios: Vec<i64>,
-    },
-    #[error(
-        "{task} has a Try run at {sha} for its last Try record already; write a new Try record or make a new commit"
-    )]
-    TryFinished { task: TaskId, sha: CommitSha },
     #[error("{task} is in progress: it has a task.started and no task.closed after it")]
     TaskInProgress {
         task: TaskId,
@@ -58,28 +43,6 @@ pub enum TasksError {
     Events(#[from] EventsError),
     #[error("cannot read the tasks: {0}")]
     Database(#[from] sqlx::Error),
-}
-
-impl TasksError {
-    pub(super) fn of_try_refusal(task: &TaskId, refusal: TryRefusal) -> Self {
-        let task = task.clone();
-        match refusal {
-            TryRefusal::ScenarioWithoutRecords { scenario } => {
-                Self::ScenarioWithoutRecords { task, scenario }
-            }
-            TryRefusal::UnreportedScenarios { sha, scenarios } => Self::UnreportedScenarios {
-                task,
-                sha,
-                scenarios,
-            },
-            TryRefusal::TryFinished { sha } => Self::TryFinished { task, sha },
-        }
-    }
-}
-
-fn joined(scenarios: &[i64]) -> String {
-    let named: Vec<String> = scenarios.iter().map(i64::to_string).collect();
-    named.join(", ")
 }
 
 fn named_gaps(missing: &[GateGap], unproved: &[String]) -> String {

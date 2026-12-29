@@ -623,7 +623,7 @@ async fn the_state_of_a_task_is_the_fold_of_its_events_with_the_next_step_and_th
 
     assert_eq!(response.status(), StatusCode::OK);
     let folded: Value = response.json().await.unwrap();
-    assert_eq!(folded["step"], json!("try"));
+    assert_eq!(folded["step"], json!("pr-worker"));
     assert_eq!(folded["sha"], json!(HEAD));
     assert_eq!(
         folded["gaps"],
@@ -776,7 +776,7 @@ async fn the_state_without_any_head_gives_the_step_and_misses_the_check_and_the_
     assert_eq!(folded["step"], json!("worker"));
     assert_eq!(
         folded["gaps"],
-        json!(["intent", "fast-check", "review", "try", "note"])
+        json!(["intent", "fast-check", "review", "note"])
     );
     assert_eq!(folded["state"]["worktree"], Value::Null);
 }
@@ -877,6 +877,90 @@ async fn a_gate_with_every_record_writes_gate_passed_and_answers_the_next_step_a
 }
 
 #[tokio::test]
+async fn a_gate_with_no_try_record_passes() {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let mut events = ready_for_the_gate(&project);
+    events.as_array_mut().unwrap().pop();
+    let posted = client::record_events(&server, &token, &events).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+
+    let body = json!({ "head": HEAD, "clean": true, "full_checks": true });
+    let response =
+        client::pass_gate(&server, &token, "TEN-301", &[("project", &project)], &body).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let passed: Value = response.json().await.unwrap();
+    assert_eq!(passed["warnings"], json!(["intent", "note"]));
+    assert_eq!(passed["step"], json!("check"));
+}
+
+async fn step_after_a_green_full_check(try_events: Vec<(&str, Value)>) -> Value {
+    let server = TestServer::start().await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = project_of(&server, &token).await;
+    let mut body: Vec<Value> = try_events
+        .into_iter()
+        .enumerate()
+        .map(|(n, (kind, fields))| task_event_with(&event_id(n + 1), kind, &project, fields))
+        .collect();
+    let started = json!({ "branch": "TEN-301", "base": "main" });
+    body.push(task_event_with(
+        &event_id(20),
+        "task.started",
+        &project,
+        started,
+    ));
+    let posted = client::record_events(&server, &token, &json!(body)).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+    write_gate_passed(&server, &project, HEAD).await;
+    let full_check = json!({ "sha": HEAD, "tier": "full", "ok": true, "summary": "s" });
+    let checked = task_event_with(&event_id(21), "check.finished", &project, full_check);
+    let posted = client::record_events(&server, &token, &json!([checked])).await;
+    assert_eq!(posted.status(), StatusCode::OK);
+    let query = [("project", project.as_str()), ("full_checks", "true")];
+    let response = client::fold_task(&server, &token, "TEN-301", &query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_step_after_a_green_full_check_is_pr_worker_with_no_try_record() {
+    let folded = step_after_a_green_full_check(vec![]).await;
+
+    assert_eq!(folded["step"], json!("pr-worker"));
+    assert_eq!(folded["sha"], json!(HEAD));
+}
+
+#[tokio::test]
+async fn the_step_after_a_green_full_check_is_pr_worker_with_try_scenarios() {
+    let written = json!({ "scenarios": ["list the items"] });
+
+    let folded = step_after_a_green_full_check(vec![("try.written", written)]).await;
+
+    assert_eq!(folded["step"], json!("pr-worker"));
+}
+
+#[tokio::test]
+async fn the_step_after_a_green_full_check_is_pr_worker_after_a_red_try_and_a_runtime_failed() {
+    let events = vec![
+        ("try.written", json!({ "scenarios": ["list the items"] })),
+        (
+            "try.finished",
+            json!({ "sha": HEAD, "ok": false, "errors": ["e"] }),
+        ),
+        ("runtime.failed", json!({ "sha": HEAD, "reason": "r" })),
+    ];
+
+    let folded = step_after_a_green_full_check(events).await;
+
+    assert_eq!(folded["step"], json!("pr-worker"));
+    assert_eq!(folded["state"]["try_runs"][0]["errors"], json!(["e"]));
+    assert_eq!(folded["state"]["runtime_failures"][0]["reason"], json!("r"));
+}
+
+#[tokio::test]
 async fn a_gate_with_a_gap_is_refused_with_the_missing_gaps_and_the_unproved_behaviours() {
     let server = TestServer::start().await;
     let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
@@ -903,13 +987,13 @@ async fn a_gate_with_a_gap_is_refused_with_the_missing_gaps_and_the_unproved_beh
     assert_eq!(problem["code"], json!("gate-refused"));
     assert_eq!(
         problem["missing"],
-        json!(["proof", "clean-worktree", "fast-check", "review", "try"])
+        json!(["proof", "clean-worktree", "fast-check", "review"])
     );
     assert_eq!(problem["unproved"], json!(["b1", "a cancel sends no mail"]));
     assert_eq!(
         problem["detail"],
         json!(
-            "the gate refuses TEN-301: missing proof (\"b1\", \"a cancel sends no mail\"), clean-worktree, fast-check, review, try"
+            "the gate refuses TEN-301: missing proof (\"b1\", \"a cancel sends no mail\"), clean-worktree, fast-check, review"
         )
     );
     let query = [

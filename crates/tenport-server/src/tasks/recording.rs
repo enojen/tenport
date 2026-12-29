@@ -7,8 +7,7 @@ use super::error::TasksError;
 use super::model::{
     CheckFinished, Reported, TaskClosed, TaskCreated, TaskDeleted, TaskId, TasksEvent,
 };
-use super::reading::{ALL_EVENTS, positioned_reported};
-use super::{check_outcomes, model, readable_events, review_messages, state, store};
+use super::{check_outcomes, readable_events, review_messages, store};
 use crate::accounts::UserId;
 use crate::db::Db;
 use crate::events::{self, Actor, Appended, Entry, Event, EventId, EventsError};
@@ -94,7 +93,6 @@ async fn record_events_of(
     let reported = judged_all(reported);
     readable_events::require_readable_events(&reported)?;
     let _checking_and_writing = CHECKING_AND_WRITING.lock().await;
-    require_try_rules(db, &reported).await?;
     let entries: Vec<Entry> = reported
         .into_iter()
         .map(|reported| Entry {
@@ -157,46 +155,6 @@ async fn task_in_progress(db: &Db, entries: &[Entry], id: EventId) -> TasksError
         },
         Err(error) => TasksError::Database(error),
     }
-}
-
-async fn require_try_rules(db: &Db, reported: &[Reported]) -> Result<(), TasksError> {
-    let mut checked = HashSet::new();
-    for sent in reported.iter().filter(|sent| sent.event.has_try_rules()) {
-        let subject = subject_of(sent);
-        if checked.insert(subject.clone()) {
-            require_try_rules_of_task(db, &subject, reported).await?;
-        }
-    }
-    Ok(())
-}
-
-async fn require_try_rules_of_task(
-    db: &Db,
-    subject: &str,
-    reported: &[Reported],
-) -> Result<(), TasksError> {
-    let stored: Vec<Reported> = events::list_of_subject(db, subject, None, ALL_EVENTS)
-        .await?
-        .into_iter()
-        .filter_map(positioned_reported)
-        .map(|positioned| positioned.value)
-        .collect();
-    let stored_ids: HashSet<EventId> = stored.iter().map(|event| event.id).collect();
-    let mut state = state::fold(&stored);
-    let new_of_task = reported
-        .iter()
-        .filter(|sent| subject_of(sent) == subject && !stored_ids.contains(&sent.id));
-    for sent in new_of_task {
-        if let Some(refusal) = state.try_refusal(&sent.event) {
-            return Err(TasksError::of_try_refusal(sent.event.task(), refusal));
-        }
-        state.apply(sent);
-    }
-    Ok(())
-}
-
-fn subject_of(reported: &Reported) -> String {
-    model::task_subject(reported.event.project(), reported.event.task())
 }
 
 pub async fn close_of_issue(db: &Db, closed: TaskClosed) -> Result<(), TasksError> {
