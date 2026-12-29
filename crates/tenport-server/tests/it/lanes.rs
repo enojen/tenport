@@ -1633,3 +1633,76 @@ async fn an_event_that_is_not_a_lane_event_does_not_become_one_without_organizat
     let response = client::record_events(&server, &org.token, &events).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+async fn tracker_changes_of(server: &TestServer) -> i64 {
+    sqlx::query_scalar(
+        "select (select count(*) from tracker_status_changes)
+              + (select count(*) from events where type = 'task.tracker_status_changed')",
+    )
+    .fetch_one(&server.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_task_of_a_lane_that_never_started_closes_like_any_closed_task() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_with_task_in_started_phase(&server, &org, "TEN-1").await;
+    post_ok(&server, &org, vec![task_added(&org, 1, "TEN-2")]).await;
+    post_ok(&server, &org, vec![after_added(&org, "TEN-2", "TEN-1")]).await;
+
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-1")],
+    )
+    .await;
+
+    let lane = read_lane(&server, &org).await;
+    assert_eq!(task_of(&lane, "TEN-1")["state"], "closed");
+    assert_eq!(tracker_changes_of(&server).await, 1);
+    let state = client::fold_task(
+        &server,
+        &org.token,
+        "TEN-1",
+        &[("project", &org.project[..]), ("full_checks", "false")],
+    )
+    .await;
+    assert_eq!(state.status(), StatusCode::OK);
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.started", "TEN-2")],
+    )
+    .await;
+    post_ok(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-2")],
+    )
+    .await;
+    post_ok(&server, &org, vec![phase_finished(&org)]).await;
+    let again = refusal_of(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-1")],
+    )
+    .await;
+    assert_eq!(again["code"], "event-refused");
+}
+
+#[tokio::test]
+async fn a_task_that_tenport_does_not_know_is_not_closed() {
+    let server = TestServer::start().await;
+    let org = org(&server, "Wegobi", "enojen").await;
+    lane_with_task_in_started_phase(&server, &org, "TEN-1").await;
+    let refused = refusal_of(
+        &server,
+        &org,
+        vec![task_event(&org, "task.closed", "TEN-9")],
+    )
+    .await;
+    assert_eq!(refused["code"], "event-refused");
+    assert_eq!(tracker_changes_of(&server).await, 0);
+}

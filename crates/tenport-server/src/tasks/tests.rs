@@ -82,7 +82,7 @@ async fn the_same_events_sent_again_are_skipped() {
 }
 
 #[tokio::test]
-async fn closing_a_task_that_never_started_is_refused() {
+async fn closing_a_task_that_tenport_does_not_know_is_refused() {
     let (db, _dir) = db::temp().await;
     let owner = add_user(&db, "Wegobi", "enojen", Role::Admin).await;
     let project = project_of(&db, &owner).await;
