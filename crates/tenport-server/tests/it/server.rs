@@ -48,11 +48,25 @@ impl TestServer {
     }
 
     pub async fn start_with(cluster: FakeCluster, limits: Limits) -> Self {
-        Self::start_with_options(cluster, limits, Some(GITHUB_WEBHOOK_SECRET), false).await
+        Self::start_with_options(
+            cluster,
+            limits,
+            Some(GITHUB_WEBHOOK_SECRET),
+            false,
+            TEST_STATUS_RETRY,
+        )
+        .await
     }
 
     pub async fn start_without_github_webhook_secret() -> Self {
-        Self::start_with_options(FakeCluster::default(), Limits::default(), None, false).await
+        Self::start_with_options(
+            FakeCluster::default(),
+            Limits::default(),
+            None,
+            false,
+            TEST_STATUS_RETRY,
+        )
+        .await
     }
 
     pub async fn start_in_try_mode(cluster: FakeCluster) -> Self {
@@ -61,6 +75,18 @@ impl TestServer {
             Limits::default(),
             Some(GITHUB_WEBHOOK_SECRET),
             true,
+            TEST_STATUS_RETRY,
+        )
+        .await
+    }
+
+    pub async fn start_with_status_retry(status_retry: StatusRetry) -> Self {
+        Self::start_with_options(
+            FakeCluster::default(),
+            Limits::default(),
+            Some(GITHUB_WEBHOOK_SECRET),
+            false,
+            status_retry,
         )
         .await
     }
@@ -70,6 +96,7 @@ impl TestServer {
         limits: Limits,
         webhook_secret: Option<&str>,
         in_try_mode: bool,
+        status_retry: StatusRetry,
     ) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         query_record::install();
@@ -89,12 +116,12 @@ impl TestServer {
                 cluster.clone(),
                 github_app.clone(),
                 &clickup.url,
-                TEST_STATUS_RETRY,
+                status_retry,
             )
             .unwrap(),
         );
         let pull_requests =
-            Arc::new(PullRequests::new(github_app, trackers.clone(), TEST_STATUS_RETRY).unwrap());
+            Arc::new(PullRequests::new(github_app, trackers.clone(), status_retry).unwrap());
         tokio::spawn(
             pull_requests
                 .clone()

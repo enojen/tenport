@@ -4,7 +4,7 @@ use tenport_server::projects::Repo;
 use tenport_server::retries::StatusRetry;
 
 use super::*;
-use crate::github_webhooks::ten_301;
+use crate::github_webhooks::{post_webhook, ten_301};
 use crate::stored_events::{TaskScope, stored_events_of_type};
 
 async fn statuses_after_writing(server: &TestServer, sha: &str, expected: usize) -> Vec<Value> {
@@ -249,6 +249,39 @@ async fn a_push_webhook_of_the_repo_writes_its_queued_commit_statuses_at_once() 
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn a_push_webhook_request_of_the_repo_writes_its_queued_commit_statuses_before_the_retry_wait_ends()
+ {
+    let slow = StatusRetry {
+        first_wait: Duration::from_secs(3600),
+        longest_wait: Duration::from_secs(3600),
+        give_up_after: time::Duration::hours(24),
+    };
+    let server = TestServer::start_with_status_retry(slow).await;
+    let token = server.add_user("Wegobi", "enojen", Role::Admin).await;
+    let project = installed_project(&server, &token).await;
+    server.github.unprocessable_commit_status_writes(1);
+    let check = check_finished(FAST_ID, &project, "fast", HEAD, "all 3 check(s) pass");
+    client::record_events(&server, &token, &json!([check])).await;
+    for _ in 0..100 {
+        if server.github.unprocessable_commit_status_writes_left() == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.github.unprocessable_commit_status_writes_left(), 0);
+    assert!(server.github.statuses(HEAD).is_empty());
+
+    post_webhook(
+        &server,
+        "push",
+        &json!({ "ref": "refs/heads/TEN-301", "repository": { "full_name": REPO } }),
+    )
+    .await;
+
+    assert_eq!(statuses_after_writing(&server, HEAD, 1).await.len(), 1);
 }
 
 #[tokio::test]
