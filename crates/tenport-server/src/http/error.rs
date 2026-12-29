@@ -68,12 +68,6 @@ pub enum HttpError {
         unproved: Vec<String>,
     },
     #[error("{detail}")]
-    ScenarioWithoutRecords { detail: String, scenario: i64 },
-    #[error("{detail}")]
-    UnreportedScenarios { detail: String, scenarios: Vec<i64> },
-    #[error("{0}")]
-    TryFinished(String),
-    #[error("{detail}")]
     TaskInProgress {
         detail: String,
         branch: Option<String>,
@@ -121,9 +115,6 @@ impl HttpError {
             | Self::EventConflict(_)
             | Self::EventRefused(_)
             | Self::GateRefused { .. }
-            | Self::ScenarioWithoutRecords { .. }
-            | Self::UnreportedScenarios { .. }
-            | Self::TryFinished(_)
             | Self::TaskInProgress { .. }
             | Self::MachineBusy(_)
             | Self::StepAlreadyStarted(_)
@@ -156,20 +147,6 @@ impl HttpError {
                 unproved: Some(unproved.clone()),
             },
             _ => GateRefusal::default(),
-        }
-    }
-
-    fn scenario_refusal(&self) -> ScenarioRefusal {
-        match self {
-            Self::ScenarioWithoutRecords { scenario, .. } => ScenarioRefusal {
-                scenario: Some(*scenario),
-                scenarios: None,
-            },
-            Self::UnreportedScenarios { scenarios, .. } => ScenarioRefusal {
-                scenario: None,
-                scenarios: Some(scenarios.clone()),
-            },
-            _ => ScenarioRefusal::default(),
         }
     }
 
@@ -209,9 +186,6 @@ impl HttpError {
             Self::EventConflict(_) => "event-conflict",
             Self::EventRefused(_) => "event-refused",
             Self::GateRefused { .. } => "gate-refused",
-            Self::ScenarioWithoutRecords { .. } => "scenario-without-records",
-            Self::UnreportedScenarios { .. } => "unreported-scenarios",
-            Self::TryFinished(_) => "try-finished",
             Self::TaskInProgress { .. } => "task-in-progress",
             Self::MachineBusy(_) => "machine-busy",
             Self::StepAlreadyStarted(_) => "step-already-started",
@@ -315,8 +289,6 @@ pub struct Problem {
     #[serde(flatten)]
     gate_refusal: GateRefusal,
     #[serde(flatten)]
-    scenario_refusal: ScenarioRefusal,
-    #[serde(flatten)]
     start_refusal: StartRefusal,
     #[serde(flatten)]
     organization_refusal: OrganizationRefusal,
@@ -348,16 +320,6 @@ pub struct GateRefusal {
 }
 
 #[derive(Default, Serialize, ToSchema)]
-pub struct ScenarioRefusal {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[doc = "Only with code scenario-without-records: the scenario of the report, 1 for the first"]
-    scenario: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[doc = "Only with code unreported-scenarios: the scenarios without a report at the sha of the Try run"]
-    scenarios: Option<Vec<i64>>,
-}
-
-#[derive(Default, Serialize, ToSchema)]
 pub struct StartRefusal {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[doc = "Only with code task-in-progress: the branch of the task in progress, when its task.started gave one"]
@@ -377,7 +339,6 @@ impl IntoResponse for HttpError {
             detail: self.to_string(),
             code: self.code(),
             gate_refusal: self.gate_refusal(),
-            scenario_refusal: self.scenario_refusal(),
             start_refusal: self.start_refusal(),
             organization_refusal: self.organization_refusal(),
         };

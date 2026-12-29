@@ -208,17 +208,6 @@ impl TaskState {
         )
     }
 
-    pub(super) fn needs_try(&self, gate: &CommitSha) -> bool {
-        let has_scenarios = self.has_try_scenarios();
-        let ran_at_gate = !self.try_written_since_last_run
-            && self
-                .since_gate
-                .try_runs_since_gate
-                .iter()
-                .any(|run| run.sha == *gate);
-        has_scenarios && self.try_runs.len() < MAX_TRY_RUNS && !ran_at_gate
-    }
-
     pub fn try_failure(&self, worktree: Option<&WorktreeHead>) -> Option<TryFailure> {
         if !self.is_at_gate(worktree) {
             return None;

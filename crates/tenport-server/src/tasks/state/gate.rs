@@ -89,7 +89,6 @@ impl TaskState {
             ),
             (GateGap::FastCheck, !at_head(Self::has_green_fast_check_at)),
             (GateGap::Review, !at_head(Self::has_review_for)),
-            (GateGap::Try, self.try_record.is_none()),
             (GateGap::Note, self.last_note.is_none()),
         ];
         open.into_iter()
@@ -109,7 +108,7 @@ impl TaskState {
             return NextStep::None;
         }
         if !full_checks {
-            return self.try_step(gate);
+            return NextStep::PrWorker;
         }
         self.full_check_step(gate)
     }
@@ -125,18 +124,7 @@ impl TaskState {
         if !full.ok {
             return self.step_after_red_full_check();
         }
-        self.try_step(gate)
-    }
-
-    fn try_step(&self, gate: &CommitSha) -> NextStep {
-        if self.try_failure_at_gate().is_some() {
-            return NextStep::Worker;
-        }
-        if self.needs_try(gate) {
-            NextStep::Try
-        } else {
-            NextStep::PrWorker
-        }
+        NextStep::PrWorker
     }
 
     fn step_after_red_full_check(&self) -> NextStep {

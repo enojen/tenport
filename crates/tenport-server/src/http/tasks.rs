@@ -365,7 +365,7 @@ pub struct Recorded {
         (status = OK, description = "The new events are stored; an id Tenport has is skipped. One request has task events or lane events, never both", body = Recorded),
         (status = BAD_REQUEST, description = "The body is not a list of valid events, or it has task events and lane events together, or a task event has fields that the fold of the task state cannot read (it names the event and the missing or wrong field; see the fields each event type needs in its schema). Nothing is stored", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project or of the organization of the lane, or a run token sends an event of another task or project, or a lane event", body = Problem, content_type = PROBLEM_JSON),
-        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a task.started of a task in progress (code task-in-progress, with the branch of the task), or a Try event breaks a Try rule: a try.scenario_finished whose scenario has no try.call_made, try.command_run, try.db_queried or try.logs_read since the last gate.passed (code scenario-without-records), a try.finished with a scenario that has no try.scenario_finished at its sha (code unreported-scenarios), or a second try.finished for one sha with no try.written between them (code try-finished; a try.written after the last try.finished of a sha opens a new Try run at that sha). The rules read the events before it in the same request too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
+        (status = CONFLICT, description = "An id came before with other content (code event-conflict), or an event does not fit the state (code event-refused), or a task.started of a task in progress (code task-in-progress, with the branch of the task). The events before it in the same request count too; nothing is stored", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 pub async fn record_events(
@@ -581,7 +581,7 @@ impl FoldedTask {
     security(("bearer" = [])),
     params(("task" = String, Path, description = "The task id, such as TEN-301"), TaskWorktree),
     responses(
-        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. With no full checks in the manifest, the step after the gate is `try` or `pr-worker` by the same Try rules as after a green full check, never `check`. `sha` is the sha of the last gate.passed for `check`, `try` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `waits_for` is the first open task that the task waits for in the order of its lane, with the name of its project, or null when it waits for none. `state` is the fold of the events", body = FoldedTask),
+        (status = OK, description = "`step` is the next step of the task: `worker`, `check`, `try`, `pr-worker` or `none`. After a green full check, and with no full checks in the manifest after the gate, the step is `pr-worker`, never `try`; Tenport never gives `try` now, and keeps the value for old clients. `sha` is the sha of the last gate.passed for `check` and `pr-worker`, else null. `gaps` are what the gate still misses at `head`, in the order of the work. `unproved` are the behaviours of the intent without a proof.recorded. `card` is the open card: the last card.opened without a card.answered. `failed_full_check` is the red full check at the last gate, and `try_failure` the errors of a red Try run or the reason of a runtime.failed at the last gate; both only when the worktree is clean at the gate sha, else null. `waits_for` is the first open task that the task waits for in the order of its lane, with the name of its project, or null when it waits for none. `state` is the fold of the events", body = FoldedTask),
         (status = BAD_REQUEST, description = "Not a task id, a project id or a commit sha, clean or full_checks is not true or false, or only one of head and clean is given", body = Problem, content_type = PROBLEM_JSON),
         (status = FORBIDDEN, description = "The user is not a member of the project, or a run token reads the state of another task or project", body = Problem, content_type = PROBLEM_JSON),
     ),
@@ -704,15 +704,6 @@ impl From<TasksError> for HttpError {
                 missing: missing.clone(),
                 unproved: unproved.clone(),
             },
-            TasksError::ScenarioWithoutRecords { scenario, .. } => Self::ScenarioWithoutRecords {
-                detail: error.to_string(),
-                scenario,
-            },
-            TasksError::UnreportedScenarios { ref scenarios, .. } => Self::UnreportedScenarios {
-                detail: error.to_string(),
-                scenarios: scenarios.clone(),
-            },
-            TasksError::TryFinished { .. } => Self::TryFinished(error.to_string()),
             TasksError::TaskInProgress { ref branch, .. } => Self::TaskInProgress {
                 detail: error.to_string(),
                 branch: branch.as_ref().map(ToString::to_string),

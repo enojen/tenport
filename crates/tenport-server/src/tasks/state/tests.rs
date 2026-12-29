@@ -7,7 +7,6 @@ use crate::tasks::model::CheckTier;
 
 const SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const OTHER: &str = "1111111111111111111111111111111111111111";
-const THIRD: &str = "2222222222222222222222222222222222222222";
 const NEW_COMMIT: &str = "3333333333333333333333333333333333333333";
 
 fn event(kind: &str, fields: Value) -> Reported {
@@ -320,20 +319,12 @@ fn the_gaps_of_the_gate_come_in_the_order_of_the_work() {
             GateGap::CleanWorktree,
             GateGap::FastCheck,
             GateGap::Review,
-            GateGap::Try,
             GateGap::Note
         ]
     );
     assert_eq!(
         serde_json::to_value(&gaps).unwrap(),
-        json!([
-            "intent",
-            "clean-worktree",
-            "fast-check",
-            "review",
-            "try",
-            "note"
-        ])
+        json!(["intent", "clean-worktree", "fast-check", "review", "note"])
     );
 }
 
@@ -689,103 +680,34 @@ fn the_fold_keeps_the_scenario_and_the_start_of_a_command_run_since_the_last_gat
 }
 
 #[test]
-fn the_next_step_is_try_after_a_green_full_check_with_scenarios_until_a_try_run_of_this_sha() {
+fn the_next_step_is_pr_worker_after_a_green_full_check_whatever_the_try_events_say() {
     let green = full_check(true, SHA);
     let written = scenarios(&["s"]);
-    assert_eq!(
-        step_of(&[gate(SHA), green.clone(), written.clone()]),
-        NextStep::Try
-    );
-    assert_eq!(
-        step_of(&[written.clone(), gate(SHA), green.clone()]),
-        NextStep::Try
-    );
-    assert_eq!(
-        step_of(&[gate(SHA), green.clone(), no_try()]),
-        NextStep::PrWorker
-    );
-    assert_eq!(
-        step_of(&[gate(SHA), full_check(false, SHA), written.clone()]),
-        NextStep::Worker
-    );
-    assert_eq!(step_of(&[gate(SHA), written.clone()]), NextStep::Check);
-    assert_eq!(
-        step_of(&[gate(SHA), green, written, try_run(SHA, true, &[])]),
-        NextStep::PrWorker
-    );
+    let cases: [&[Reported]; 5] = [
+        &[],
+        &[no_try()],
+        std::slice::from_ref(&written),
+        &[written.clone(), try_run(SHA, false, &["e"])],
+        &[written.clone(), runtime_failure(SHA, "r")],
+    ];
+    for tries in cases {
+        let events = [&[gate(SHA), green.clone()], tries].concat();
+        assert_eq!(step_of(&events), NextStep::PrWorker);
+        let before_gate = [tries, &[gate(SHA), green.clone()]].concat();
+        assert_eq!(step_of(&before_gate), NextStep::PrWorker);
+    }
 }
 
 #[test]
-fn without_a_full_check_the_try_rules_follow_the_gate() {
-    let written = scenarios(&["s"]);
+fn without_a_full_check_the_step_after_the_gate_is_pr_worker_whatever_the_try_events_say() {
     let next = |events: &[Reported]| fold(events).next_step(false);
-    assert_eq!(next(&[gate(SHA), written.clone()]), NextStep::Try);
-    assert_eq!(next(&[written.clone(), gate(SHA)]), NextStep::Try);
-    assert_eq!(next(&[gate(SHA), no_try()]), NextStep::PrWorker);
+    let written = scenarios(&["s"]);
     assert_eq!(next(&[gate(SHA)]), NextStep::PrWorker);
+    assert_eq!(next(&[gate(SHA), written.clone()]), NextStep::PrWorker);
     let red = [gate(SHA), written.clone(), try_run(SHA, false, &["e"])];
-    assert_eq!(next(&red), NextStep::Worker);
-    let green = [gate(SHA), written.clone(), try_run(SHA, true, &[])];
-    assert_eq!(next(&green), NextStep::PrWorker);
-    let second = [
-        gate(SHA),
-        written.clone(),
-        try_run(SHA, false, &["e"]),
-        gate(OTHER),
-    ];
-    assert_eq!(next(&second), NextStep::Try);
-    let second_red = with(&second, &[try_run(OTHER, false, &["e"])]);
-    assert_eq!(next(&second_red), NextStep::PrWorker);
-}
-
-#[test]
-fn the_next_step_is_worker_after_a_first_red_try_run_at_the_gate_sha() {
-    let first = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        try_run(SHA, false, &["e"]),
-    ];
-    assert_eq!(step_of(&first), NextStep::Worker);
-    assert_eq!(step_of(&with(&first, &[pull_request()])), NextStep::None);
-}
-
-#[test]
-fn the_next_step_is_pr_worker_after_a_second_red_try_run_and_after_a_green_one() {
-    let second_run = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        try_run(SHA, false, &["e1"]),
-        gate(OTHER),
-        full_check(true, OTHER),
-        try_run(OTHER, false, &["e2"]),
-    ];
-    assert_eq!(step_of(&second_run), NextStep::PrWorker);
-    let green = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        try_run(SHA, true, &[]),
-    ];
-    assert_eq!(step_of(&green), NextStep::PrWorker);
-}
-
-#[test]
-fn a_second_gate_gets_a_second_try_run_and_a_third_never_starts() {
-    let second = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        try_run(SHA, false, &["e"]),
-        gate(OTHER),
-        full_check(true, OTHER),
-    ];
-    assert_eq!(step_of(&second), NextStep::Try);
-    let second_run = with(&second, &[try_run(OTHER, false, &["e"])]);
-    assert_eq!(step_of(&second_run), NextStep::PrWorker);
-    let third = with(&second_run, &[gate(THIRD), full_check(true, THIRD)]);
-    assert_eq!(step_of(&third), NextStep::PrWorker);
+    assert_eq!(next(&red), NextStep::PrWorker);
+    let failed = [gate(SHA), written, runtime_failure(SHA, "r")];
+    assert_eq!(next(&failed), NextStep::PrWorker);
 }
 
 #[test]
@@ -796,58 +718,6 @@ fn the_fold_keeps_each_runtime_failed_with_its_sha_and_reason_and_it_is_no_try_r
         json!([{ "sha": OTHER, "reason": "r1" }, { "sha": SHA, "reason": "r2" }])
     );
     assert!(state.try_runs.is_empty());
-}
-
-#[test]
-fn the_next_step_is_worker_after_a_runtime_failed_at_the_gate_sha_and_try_after_a_new_gate() {
-    let failed = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        runtime_failure(SHA, "docker is not running"),
-    ];
-    assert_eq!(step_of(&failed), NextStep::Worker);
-    assert_eq!(
-        step_of(&with(&failed, &[gate(OTHER), full_check(true, OTHER)])),
-        NextStep::Try
-    );
-    assert_eq!(
-        step_of(&with(&failed, &[runtime_failure(THIRD, "r")])),
-        NextStep::Worker
-    );
-}
-
-#[test]
-fn a_gate_at_the_same_sha_after_a_red_try_run_gives_a_second_try_and_a_second_red_run_gives_pr_worker()
- {
-    let first = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        try_run(SHA, false, &["e1"]),
-    ];
-    assert_eq!(step_of(&first), NextStep::Worker);
-    assert_eq!(step_of(&with(&first, &[gate(SHA)])), NextStep::Try);
-    assert_eq!(
-        step_of(&with(&first, &[gate(SHA), try_run(SHA, false, &["e2"])])),
-        NextStep::PrWorker
-    );
-    assert_eq!(
-        step_of(&with(&first, &[gate(SHA), try_run(SHA, true, &[])])),
-        NextStep::PrWorker
-    );
-}
-
-#[test]
-fn a_gate_at_the_same_sha_after_a_runtime_failed_gives_try() {
-    let failed = [
-        gate(SHA),
-        full_check(true, SHA),
-        scenarios(&["s"]),
-        runtime_failure(SHA, "r"),
-    ];
-    assert_eq!(step_of(&failed), NextStep::Worker);
-    assert_eq!(step_of(&with(&failed, &[gate(SHA)])), NextStep::Try);
 }
 
 #[test]

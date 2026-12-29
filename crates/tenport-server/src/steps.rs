@@ -1,5 +1,4 @@
 mod new_run;
-mod try_runtime;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,8 +25,6 @@ pub enum StepsError {
         step.name()
     )]
     AlreadyStarted { task: TaskId, step: NextStep },
-    #[error("the project runtime is not ready: {reason}")]
-    RuntimeNotReady { reason: String },
     #[error("the step {} has no run to start", step.name())]
     NoRunForStep { step: NextStep },
     #[error("the step {} needs a gate.passed, and the task has none", step.name())]
@@ -320,9 +317,6 @@ impl Steps {
         };
         let run = self.runs.start_as(db, &as_starter, new).await?;
         write_step_run_started(db, at, step, &run).await?;
-        if step == NextStep::Try {
-            self.follow_runtime(db, at, starter, &run);
-        }
         Ok(run)
     }
 }
